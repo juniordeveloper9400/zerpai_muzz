@@ -1,0 +1,133 @@
+# Migrations / SQL
+
+## Module
+Sales Return — Receive Flow (Full-Stack)
+
+---
+
+## Status
+
+**Applied to remote Supabase project via MCP.**  
+Migration name: `make_warehouse_id_nullable_in_receives`  
+Applied: 2026-05-23
+
+---
+
+## Pre-Existing Tables Used (No Creation Required)
+
+Both target tables existed prior to this session:
+
+| Table | Status |
+|---|---|
+| `public.sales_return_receives` | Pre-existing |
+| `public.sales_return_receive_items` | Pre-existing |
+
+No `CREATE TABLE` statements were generated or needed.
+
+---
+
+## Applied Migration SQL
+
+```sql
+-- Migration: make_warehouse_id_nullable_in_receives
+-- Purpose: warehouse_id on receives is not collected in the receive form;
+--          it is inherited optionally from the parent sales return.
+--          sales_return_item_id on receive items is nullable to handle
+--          cases where the item ID is not available at receive time.
+
+ALTER TABLE public.sales_return_receives
+  ALTER COLUMN warehouse_id DROP NOT NULL;
+
+ALTER TABLE public.sales_return_receive_items
+  ALTER COLUMN sales_return_item_id DROP NOT NULL;
+```
+
+---
+
+## Affected Columns
+
+| Table | Column | Before | After |
+|---|---|---|---|
+| `sales_return_receives` | `warehouse_id` | `NOT NULL` | `NULL` allowed |
+| `sales_return_receive_items` | `sales_return_item_id` | `NOT NULL` | `NULL` allowed |
+
+---
+
+## Rollback SQL
+
+```sql
+-- ROLLBACK: restore NOT NULL constraints
+-- WARNING: Only run this if NO rows exist with NULL in these columns.
+-- Running on live data with existing NULLs will fail.
+
+ALTER TABLE public.sales_return_receives
+  ALTER COLUMN warehouse_id SET NOT NULL;
+
+ALTER TABLE public.sales_return_receive_items
+  ALTER COLUMN sales_return_item_id SET NOT NULL;
+```
+
+**Rollback risk:** If any receives have been created after this migration was applied (with `warehouse_id = NULL`), the rollback will fail with a NOT NULL violation. Verify with:
+
+```sql
+SELECT COUNT(*) FROM public.sales_return_receives WHERE warehouse_id IS NULL;
+SELECT COUNT(*) FROM public.sales_return_receive_items WHERE sales_return_item_id IS NULL;
+```
+
+---
+
+## Columns Written by the Application (Not Schema-Modified)
+
+The `createReceive` service method inserts into both tables. The following columns must exist on the pre-existing tables for the inserts to succeed:
+
+### `sales_return_receives`
+| Column | Type | Required | Notes |
+|---|---|---|---|
+| `id` | UUID | Yes | Generated server-side (`crypto.randomUUID()`) |
+| `sales_return_id` | UUID | Yes | FK to `sales_returns.id` |
+| `entity_id` | UUID | Yes | From `TenantContext` |
+| `receive_number` | Text | Yes | Generated as `RR-XXXXX` |
+| `receive_date` | Text/Date | Yes | ISO yyyy-MM-dd |
+| `warehouse_id` | UUID | No | Nullable (migration applied) |
+| `notes` | Text | No | Optional |
+| `status` | Text | Yes | Hardcoded to `'received'` on insert |
+| `created_at` | Timestamp | Auto | DB default |
+
+### `sales_return_receive_items`
+| Column | Type | Required | Notes |
+|---|---|---|---|
+| `id` | UUID | Yes | Generated server-side |
+| `sales_return_receive_id` | UUID | Yes | FK to `sales_return_receives.id` |
+| `sales_return_id` | UUID | Yes | Same as parent receive |
+| `entity_id` | UUID | Yes | From `TenantContext` |
+| `product_id` | UUID | Yes | From line item |
+| `sales_return_item_id` | UUID | No | Nullable (migration applied) |
+| `receiving_qty` | Numeric | Yes | Quantity received |
+| `return_qty` | Numeric | No | From original return line |
+| `already_received_qty` | Numeric | No | Default 0 |
+| `remarks` | Text | No | Optional |
+
+### `sales_returns` (update, not insert)
+| Column | Type | Value Written | Notes |
+|---|---|---|---|
+| `status` | Text | `'received'` | Updated on every successful receive creation |
+
+---
+
+## Pending Database Work (Not Applied)
+
+1. **RLS on `sales_return_receives`**: Row Level Security policies not yet configured. Must be added before production.
+2. **RLS on `sales_return_receive_items`**: Same as above.
+3. **Unique constraint on `(sales_return_id, receive_number)`**: Not yet added. Required before enabling concurrent receives per return.
+
+---
+
+## No Local Migration Files
+
+This project applies migrations directly via Supabase MCP. No migration file was written to `supabase/migrations/`. If a local migration file record is required for the project's migration tracking, create:
+
+```
+supabase/migrations/20260523000000_make_warehouse_id_nullable_in_receives.sql
+```
+
+With the applied SQL above as content.

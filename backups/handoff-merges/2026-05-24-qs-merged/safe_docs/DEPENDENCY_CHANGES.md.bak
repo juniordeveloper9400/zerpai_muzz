@@ -1,0 +1,52 @@
+# Dependency Changes
+
+## Module
+Sales Return — Receive Flow (Full-Stack)
+
+---
+
+## Status
+
+**No new dependencies added.**
+
+---
+
+## Frontend (Flutter / pubspec.yaml)
+
+No packages were added, removed, or version-bumped.
+
+All new code uses packages already present in `pubspec.yaml`:
+
+| Package | Usage in this feature |
+|---|---|
+| `flutter_riverpod` | `FutureProvider.family`, `ConsumerStatefulWidget`, `ref.invalidate()` |
+| `dio` | HTTP POST/GET via `ApiClient` |
+
+No `flutter pub add` commands were run. No `pubspec.yaml` changes.
+
+---
+
+## Backend (NestJS / package.json)
+
+No packages were added, removed, or version-bumped.
+
+All new code uses packages already present in `package.json`:
+
+| Package | Usage in this feature |
+|---|---|
+| `class-validator` | DTO validation decorators (`@IsUUID`, `@IsString`, `@IsNumber`, `@Min`, `@IsOptional`, `@IsArray`, `@ValidateNested`) |
+| `class-transformer` | `@Type(() => CreateReceiveItemDto)` for nested DTO transformation |
+| `@nestjs/common` | `@Get`, `@Post`, `@Param`, `@Body`, `@Controller` decorators |
+
+No `npm install` commands were run. No `package.json` or `package-lock.json` changes.
+
+---
+
+## Summary
+
+| Layer | Packages Added | Packages Removed | Version Changes |
+|---|---|---|---|
+| Frontend | 0 | 0 | 0 |
+| Backend | 0 | 0 | 0 |
+
+Merge reviewers do not need to inspect `pubspec.lock` or `package-lock.json` for dependency drift introduced by this feature.

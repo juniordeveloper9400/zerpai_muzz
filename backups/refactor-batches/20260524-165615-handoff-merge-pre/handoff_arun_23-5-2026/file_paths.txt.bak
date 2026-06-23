@@ -1,0 +1,37 @@
+# Handoff Copied File Paths
+The following files have been copied into the handoff_arun directory maintaining their relative workspace paths:
+
+- backend/drizzle/relations.ts
+- backend/drizzle/schema.ts
+- backend/src/db/schema.ts
+- backend/src/modules/inventory/services/packages.service.ts
+- backend/src/modules/purchases/purchase-orders/services/purchase-orders.service.ts
+- backend/src/modules/sales/services/sales.service.ts
+- backend/tsconfig.json
+- lib/core/models/org_settings_model.dart
+- lib/core/routing/app_router.dart
+- lib/modules/purchases/purchase_orders/notifiers/purchase_order_notifier.dart
+- lib/modules/purchases/purchase_orders/presentation/purchases_purchase_orders_create.dart
+- lib/modules/sales/controllers/sales_order_controller.dart
+- lib/modules/sales/models/sales_order_item_model.dart
+- lib/modules/sales/models/sales_order_model.dart
+- lib/modules/sales/presentation/sales_invoice_create.dart
+- lib/modules/sales/presentation/sales_invoice_list.dart
+- lib/modules/sales/presentation/sales_order_create.dart
+- lib/modules/sales/presentation/sales_order_list.dart
+- .claude/settings.local.json
+- .flutter-plugins-dependencies
+- .gitignore
+- Invoice backend Connection.docx
+- backend/src/modules/sales/controllers/sales.controller.ts
+- current schema.md
+- handoff.txt
+- lib/modules/purchases/bills/presentation/purchases_bills_create.dart
+- lib/modules/purchases/purchase_receives/presentation/purchases_purchase_receives_create.dart
+- lib/modules/sales/presentation/widgets/sales_order_item_row.dart
+- lib/modules/sales/services/sales_order_api_service.dart
+- lib/shared/widgets/inputs/dropdown_input.dart
+- log.md
+- pubspec.lock
+
+# Missing Files (not found in workspace)

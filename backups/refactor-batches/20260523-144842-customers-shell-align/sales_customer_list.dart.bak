@@ -1,0 +1,416 @@
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'dart:convert';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:zerpai_erp/core/theme/app_theme.dart';
+import 'package:zerpai_erp/core/routing/app_routes.dart';
+import 'package:zerpai_erp/modules/sales/customers/data/models/sales_customer_model.dart';
+import 'package:zerpai_erp/modules/sales/sales_orders/controllers/sales_order_controller.dart';
+import 'package:zerpai_erp/shared/models/column_config.dart';
+import 'package:zerpai_erp/shared/widgets/tables/column_customizer.dart';
+import 'package:zerpai_erp/shared/widgets/tables/z_module_table.dart';
+import 'package:zerpai_erp/shared/widgets/zerpai_layout.dart';
+
+class SalesCustomerListScreen extends ConsumerStatefulWidget {
+  final String? initialSearchQuery;
+
+  const SalesCustomerListScreen({super.key, this.initialSearchQuery});
+
+  @override
+  ConsumerState<SalesCustomerListScreen> createState() =>
+      _SalesCustomerListScreenState();
+}
+
+class _SalesCustomerListScreenState extends ConsumerState<SalesCustomerListScreen> {
+  final TextEditingController _searchController = TextEditingController();
+  final FocusNode _searchFocusNode = FocusNode();
+  final ScrollController _horizontalScrollController = ScrollController();
+  final Set<String> _selectedIds = <String>{};
+  bool _wrapText = false;
+  String _sortKey = 'name';
+  bool _sortAscending = true;
+  late List<ColumnConfig> _columnConfigs;
+  static const String _columnsPrefKey = 'sales_customers_table_columns_config';
+  static const String _wrapPrefKey = 'sales_customers_table_wrap_text';
+
+  @override
+  void initState() {
+    super.initState();
+    _columnConfigs = _defaultColumns();
+    if (widget.initialSearchQuery != null && widget.initialSearchQuery!.isNotEmpty) {
+      _searchController.text = widget.initialSearchQuery!;
+    }
+    _restorePrefs();
+  }
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    _searchFocusNode.dispose();
+    _horizontalScrollController.dispose();
+    super.dispose();
+  }
+
+  List<ColumnConfig> _defaultColumns() => [
+        ColumnConfig(id: 'name', label: 'NAME', orderIndex: 0, isVisible: true, isLocked: true),
+        ColumnConfig(id: 'customer_number', label: 'CUSTOMER NUMBER', orderIndex: 1, isVisible: true),
+        ColumnConfig(id: 'company_name', label: 'COMPANY NAME', orderIndex: 2, isVisible: true),
+        ColumnConfig(id: 'email', label: 'EMAIL', orderIndex: 3, isVisible: true),
+        ColumnConfig(id: 'phone', label: 'PHONE', orderIndex: 4, isVisible: true),
+        ColumnConfig(id: 'gst_treatment', label: 'GST TREATMENT', orderIndex: 5, isVisible: true),
+        ColumnConfig(id: 'source', label: 'SOURCE', orderIndex: 6, isVisible: true),
+        ColumnConfig(id: 'actions', label: 'ACTIONS', orderIndex: 7, isVisible: true, isLocked: true),
+      ];
+
+  Future<void> _restorePrefs() async {
+    final prefs = await SharedPreferences.getInstance();
+    final rawColumns = prefs.getString(_columnsPrefKey);
+    final rawWrap = prefs.getBool(_wrapPrefKey);
+    if (!mounted) return;
+
+    if (rawColumns != null && rawColumns.isNotEmpty) {
+      try {
+        final rows = List<Map<String, dynamic>>.from(jsonDecode(rawColumns));
+        if (rows.isNotEmpty) {
+          setState(() {
+            _columnConfigs = rows.map(ColumnConfig.fromJson).toList()
+              ..sort((a, b) => a.orderIndex.compareTo(b.orderIndex));
+          });
+        }
+      } catch (_) {
+        // Keep defaults.
+      }
+    }
+
+    if (rawWrap != null) {
+      setState(() => _wrapText = rawWrap);
+    }
+  }
+
+  Future<void> _savePrefs() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_wrapPrefKey, _wrapText);
+    final serialized = jsonEncode(_columnConfigs.map((e) => e.toJson()).toList());
+    await prefs.setString(_columnsPrefKey, serialized);
+  }
+
+  List<ColumnConfig> get _visibleColumns => _columnConfigs
+      .where((c) => c.isVisible)
+      .toList()
+    ..sort((a, b) => a.orderIndex.compareTo(b.orderIndex));
+
+  List<SalesCustomer> _applySearch(List<SalesCustomer> input, String query) {
+    final q = query.trim().toLowerCase();
+    if (q.isEmpty) return input;
+    return input.where((c) {
+      return c.displayName.toLowerCase().contains(q) ||
+          (c.customerNumber ?? '').toLowerCase().contains(q) ||
+          (c.companyName ?? '').toLowerCase().contains(q) ||
+          (c.email ?? '').toLowerCase().contains(q) ||
+          (c.phone ?? '').toLowerCase().contains(q);
+    }).toList();
+  }
+
+  List<SalesCustomer> _applySort(List<SalesCustomer> input) {
+    final list = [...input];
+    int compareText(String a, String b) =>
+        _sortAscending ? a.compareTo(b) : b.compareTo(a);
+
+    list.sort((a, b) {
+      switch (_sortKey) {
+        case 'name':
+          return compareText(a.displayName.toLowerCase(), b.displayName.toLowerCase());
+        case 'customer_number':
+          return compareText((a.customerNumber ?? '').toLowerCase(), (b.customerNumber ?? '').toLowerCase());
+        case 'company_name':
+          return compareText((a.companyName ?? '').toLowerCase(), (b.companyName ?? '').toLowerCase());
+        case 'email':
+          return compareText((a.email ?? '').toLowerCase(), (b.email ?? '').toLowerCase());
+        case 'phone':
+          return compareText((a.phone ?? a.mobilePhone ?? '').toLowerCase(), (b.phone ?? b.mobilePhone ?? '').toLowerCase());
+        case 'gst_treatment':
+          return compareText((a.gstTreatment ?? '').toLowerCase(), (b.gstTreatment ?? '').toLowerCase());
+        case 'source':
+          return compareText('user', 'user');
+        default:
+          return 0;
+      }
+    });
+    return list;
+  }
+
+  void _toggleSort(String key) {
+    setState(() {
+      if (_sortKey == key) {
+        _sortAscending = !_sortAscending;
+      } else {
+        _sortKey = key;
+        _sortAscending = true;
+      }
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final customersAsync = ref.watch(salesCustomersProvider);
+    final query = _searchController.text;
+
+    return CallbackShortcuts(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.slash): () {
+          _searchFocusNode.requestFocus();
+        },
+      },
+      child: ZerpaiLayout(
+        pageTitle: '',
+        enableBodyScroll: false,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            _buildTopBanner(context),
+            Expanded(
+              child: customersAsync.when(
+                loading: () => const Center(child: CircularProgressIndicator()),
+                error: (e, _) => Center(child: Text('Failed to load customers: $e')),
+                data: (customers) {
+                  final filtered = _applySort(_applySearch(customers, query));
+                  if (filtered.isEmpty) {
+                    return const Center(child: Text('No customers found'));
+                  }
+                  return _buildTable(context, filtered);
+                },
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildTopBanner(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 10),
+      decoration: const BoxDecoration(
+        color: Colors.white,
+        border: Border(bottom: BorderSide(color: Color(0xFFE5E7EB))),
+      ),
+        child: Row(
+          children: [
+            Row(
+              children: const [
+                Text(
+                  'All Customers',
+                  style: TextStyle(
+                    fontSize: 42,
+                    fontWeight: FontWeight.w500,
+                    color: AppTheme.textPrimary,
+                  ),
+                ),
+                SizedBox(width: 8),
+                Icon(Icons.keyboard_arrow_down, size: 22, color: Color(0xFF4F7FF5)),
+              ],
+            ),
+            const Spacer(),
+            ElevatedButton.icon(
+              onPressed: () => context.push(AppRoutes.salesCustomersCreate),
+              icon: const Icon(Icons.add, size: 18, color: Colors.white),
+              label: const Text(
+                'New',
+                style: TextStyle(color: Colors.white, fontSize: 13),
+              ),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: const Color(0xFF10B981),
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(4)),
+                elevation: 0,
+              ),
+            ),
+            const SizedBox(width: 8),
+            OutlinedButton(
+              onPressed: () {},
+              style: OutlinedButton.styleFrom(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+                minimumSize: const Size(40, 40),
+                side: const BorderSide(color: Color(0xFFD1D5DB)),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
+                backgroundColor: Colors.white,
+              ),
+              child: const Icon(Icons.more_horiz, size: 18, color: AppTheme.textSecondary),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildTable(BuildContext context, List<SalesCustomer> customers) {
+    final orgSystemId = GoRouterState.of(context).pathParameters['orgSystemId'] ?? '';
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final allSelected = customers.isNotEmpty && _selectedIds.length == customers.length;
+        return Scrollbar(
+          controller: _horizontalScrollController,
+          child: SingleChildScrollView(
+            scrollDirection: Axis.vertical,
+            child: SingleChildScrollView(
+              controller: _horizontalScrollController,
+              scrollDirection: Axis.horizontal,
+              child: ConstrainedBox(
+                constraints: BoxConstraints(minWidth: constraints.maxWidth),
+                child: ZModuleTable<SalesCustomer>(
+                  rows: customers,
+                  visibleColumns: _visibleColumns,
+                  rowId: (row) => row.id,
+                  allSelected: allSelected,
+                  isSelected: (id) => _selectedIds.contains(id),
+                  wrapText: _wrapText,
+                  sortKey: _sortKey,
+                  sortAscending: _sortAscending,
+                  headerBuilder: (context, column) => Text(
+                    column.label,
+                    style: const TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: AppTheme.textSecondary,
+                    ),
+                  ),
+                  onHeaderTap: (key) {
+                    if (key != 'actions') _toggleSort(key);
+                  },
+                  onAllSelectedChanged: (selected) {
+                    setState(() {
+                      if (selected) {
+                        _selectedIds
+                          ..clear()
+                          ..addAll(customers.map((e) => e.id));
+                      } else {
+                        _selectedIds.clear();
+                      }
+                    });
+                  },
+                  onRowSelectChanged: (id, selected) {
+                    setState(() {
+                      if (selected) {
+                        _selectedIds.add(id);
+                      } else {
+                        _selectedIds.remove(id);
+                      }
+                    });
+                  },
+                  onWrapTextChanged: (val) async {
+                    setState(() => _wrapText = val);
+                    await _savePrefs();
+                  },
+                  onCustomizeColumns: () {
+                    showDialog<void>(
+                      context: context,
+                      builder: (context) => ColumnCustomizerDialog(
+                        columns: _columnConfigs,
+                        onSave: (items) async {
+                          setState(() => _columnConfigs = items);
+                          Navigator.of(context).pop();
+                          await _savePrefs();
+                        },
+                      ),
+                    );
+                  },
+                  columnWidthBuilder: _columnWidth,
+                  cellBuilder: (context, customer, column) =>
+                      _buildDataCell(context, column, customer, orgSystemId),
+                ),
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildDataCell(
+    BuildContext context,
+    ColumnConfig column,
+    SalesCustomer customer,
+    String orgSystemId,
+  ) {
+    String textFor(String id) {
+      switch (id) {
+        case 'name':
+          return customer.displayName;
+        case 'customer_number':
+          return customer.customerNumber ?? '';
+        case 'company_name':
+          return customer.companyName ?? '';
+        case 'email':
+          return customer.email ?? '';
+        case 'phone':
+          return customer.phone ?? customer.mobilePhone ?? '';
+        case 'gst_treatment':
+          return customer.gstTreatment ?? '';
+        case 'source':
+          return 'User';
+        default:
+          return '';
+      }
+    }
+
+    if (column.id == 'actions') {
+      return Align(
+        alignment: Alignment.centerLeft,
+        child: IconButton(
+          icon: const Icon(Icons.edit_outlined, size: 16),
+          onPressed: () => context.pushNamed(
+            AppRoutes.salesCustomersEdit,
+            pathParameters: {'orgSystemId': orgSystemId, 'id': customer.id},
+          ),
+        ),
+      );
+    }
+
+    final text = textFor(column.id);
+    final isName = column.id == 'name';
+    final child = Text(
+      text,
+      maxLines: _wrapText ? 2 : 1,
+      overflow: _wrapText ? TextOverflow.ellipsis : TextOverflow.clip,
+      style: TextStyle(
+        fontSize: 14,
+        fontWeight: isName ? FontWeight.w500 : FontWeight.w400,
+        color: isName ? const Color(0xFF2563EB) : AppTheme.textPrimary,
+      ),
+    );
+
+    return isName
+        ? InkWell(
+            onTap: () => context.goNamed(
+              AppRoutes.salesCustomersDetail,
+              pathParameters: {'orgSystemId': orgSystemId, 'id': customer.id},
+            ),
+            child: child,
+          )
+        : child;
+  }
+
+  double _columnWidth(String id) {
+    switch (id) {
+      case 'name':
+        return 210;
+      case 'customer_number':
+        return 170;
+      case 'company_name':
+        return 220;
+      case 'email':
+        return 240;
+      case 'phone':
+        return 150;
+      case 'gst_treatment':
+        return 220;
+      case 'source':
+        return 110;
+      case 'actions':
+        return 90;
+      default:
+        return 160;
+    }
+  }
+}

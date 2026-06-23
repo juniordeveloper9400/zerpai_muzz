@@ -1,0 +1,75 @@
+# Files Changed
+
+## Frontend
+
+- `lib/core/constants/api_endpoints.dart`
+  - Added: `static String salesReturnReceives(String salesReturnId)` — dynamic URL builder for `sales-returns/:id/receives`
+  - Reason: New sub-resource endpoint required for receive creation and listing
+
+- `lib/modules/sales/sales_return/models/sales_return_model.dart`
+  - Added: `CreateReceiveItemPayload` class — serialisable payload for a single receive line item
+  - Added: `CreateReceivePayload` class — header payload for creating a receive record
+  - Added: `SalesReturnReceive` class — deserialisable response model from `sales_return_receives` table
+  - Reason: Typed model layer required for repository and provider interactions
+
+- `lib/modules/sales/sales_return/repositories/sales_return_repository.dart`
+  - Added: `createReceive(String salesReturnId, CreateReceivePayload payload)` abstract method
+  - Added: `getReceives(String salesReturnId)` abstract method
+  - Reason: Repository contract extended to cover receive sub-resource
+
+- `lib/modules/sales/sales_return/repositories/sales_return_repository_impl.dart`
+  - Added: `createReceive()` — POST to `sales-returns/:id/receives`, returns `SalesReturnReceive`
+  - Added: `getReceives()` — GET from `sales-returns/:id/receives`, returns `List<SalesReturnReceive>`
+  - Reason: Concrete implementation of the two new repository methods
+
+- `lib/modules/sales/sales_return/providers/sales_return_provider.dart`
+  - Added: `salesReturnReceivesProvider` — `FutureProvider.family<List<SalesReturnReceive>, String>` keyed by `salesReturnId`; loads DB receives and caches per-ID
+  - Added: `createSalesReturnReceiveProvider` — `Provider` exposing a callable function `(salesReturnId, payload) → Future<SalesReturnReceive>` for use inside form widgets
+  - Reason: DB-backed state for receive listing; replaces prior ephemeral in-memory `_localReceipts` map
+
+- `lib/modules/sales/sales_return/presentation/sales_return_overview_page.dart`
+  - Modified: `_SalesReturnRow` — added `salesReturnId` (required String) and `warehouseId` (nullable String); removed `receipts` field and `copyWith()`
+  - Modified: `_LineItem` — added `salesReturnItemId` field (populated from `SalesReturnItemData.id`)
+  - Modified: `_buildRows()` — populates `salesReturnId`, `warehouseId`, `salesReturnItemId` from API data; `receiveStatus` now derived from `r.status == 'received'`
+  - Modified: `_buildDetailPanel()` — watches `salesReturnReceivesProvider(rawRow.salesReturnId)` to obtain DB receives; all header/action references changed from `row` to `rawRow`
+  - Modified: Action bar Receive/Credit Note button — condition changed from `row.receipts.isEmpty` to `dbReceives.isEmpty` (DB-backed, persists across reloads)
+  - Modified: `_buildReceivesTab()` — signature changed to `(_SalesReturnRow row, List<SalesReturnReceive> dbReceives)`; tab content now renders `SalesReturnReceive` objects from DB with date formatting
+  - Modified: `_SrDocumentPreview` — "Receive Status: Received" block now driven by `row.status == 'received'` instead of `row.receipts`
+  - Modified: `_onReceiveSubmitted()` — parameter changed from `(String rmaNumber, String date)` to `(String salesReturnId, SalesReturnReceive receive)`; invalidates `salesReturnReceivesProvider` and `salesReturnsListProvider` instead of updating local map
+  - Modified: `_SrReceiveForm` — converted from `StatefulWidget` to `ConsumerStatefulWidget`; added `salesReturnId` and `warehouseId` parameters; `onSubmit` callback changed to `Function(SalesReturnReceive)`; added `_submitReceive()` async method that builds the payload, calls API, handles loading state
+  - Modified: `initState` — receive date now initialised from `DateTime.now()` instead of hardcoded string
+  - Removed: `_localReceipts` map, `_receiptCounter` counter, `_ReceiptRecord` class, `_rowWithLocalReceipts()` method — entire ephemeral local-receipt mechanism replaced by DB provider
+  - Reason: Full persistence of receive state across page reloads; Receive→Credit Note action bar transition driven by real DB data
+
+- `lib/modules/sales/sales_return/presentation/sales_return_report_page.dart`
+  - Modified: `_buildRows()` — removed `Map<String, String> receiveStatusMap` parameter; `receiveStatus` now set to `r.status == 'received' ? 'Received' : 'Pending'`
+  - Modified: `build()` — removed `ref.watch(salesReturnReceiveStatusProvider)` call; updated `_buildRows()` call to match new signature
+  - Removed: Dependency on `salesReturnReceiveStatusProvider` (in-memory only, lost on reload)
+  - Reason: Report page receive status now persists across reloads using the authoritative `sales_returns.status` column
+
+## Backend
+
+- `backend/src/modules/sales/sales-returns/dto/create-sales-return-receive.dto.ts` *(NEW)*
+  - Added: `CreateReceiveItemDto` (inner class) with fields: `product_id`, `sales_return_item_id?`, `receiving_qty`, `return_qty?`, `already_received_qty?`, `remarks?`
+  - Added: `CreateSalesReturnReceiveDto` with fields: `receive_date`, `warehouse_id?`, `notes?`, `items: CreateReceiveItemDto[]`
+  - Reason: Validated DTO for the new `POST sales-returns/:id/receives` endpoint
+
+- `backend/src/modules/sales/sales-returns/services/sales-returns.service.ts`
+  - Added: `import { CreateSalesReturnReceiveDto }` at top
+  - Added: `createReceive(salesReturnId, dto, tenant)` — generates sequential `RR-XXXXX` receive number scoped per sales return, inserts into `sales_return_receives`, updates parent `sales_returns.status = 'received'`, inserts line items into `sales_return_receive_items`
+  - Added: `getReceives(salesReturnId, tenant)` — selects from `sales_return_receives` with nested `sales_return_receive_items`, filtered by `sales_return_id` + `entity_id`
+  - Reason: Business logic for the complete receive lifecycle
+
+- `backend/src/modules/sales/sales-returns/controllers/sales-returns.controller.ts`
+  - Added: `import { CreateSalesReturnReceiveDto }` at top
+  - Added: `@Get(':id/receives')` → `getReceives()`
+  - Added: `@Post(':id/receives')` → `createReceive()`
+  - Reason: Expose receive sub-resource to the frontend
+
+## Database
+
+- **Migration applied via Supabase MCP**: `make_warehouse_id_nullable_in_receives`
+  - `ALTER TABLE public.sales_return_receives ALTER COLUMN warehouse_id DROP NOT NULL`
+  - `ALTER TABLE public.sales_return_receive_items ALTER COLUMN sales_return_item_id DROP NOT NULL`
+  - Purpose: `warehouse_id` on the receive was NOT NULL but is not collected in the receive form (inherited from parent sales return optionally); `sales_return_item_id` made nullable to handle cases where the item ID is not available
+  - Risk: Low — relaxing NOT NULL constraints is backwards-compatible; no existing data affected

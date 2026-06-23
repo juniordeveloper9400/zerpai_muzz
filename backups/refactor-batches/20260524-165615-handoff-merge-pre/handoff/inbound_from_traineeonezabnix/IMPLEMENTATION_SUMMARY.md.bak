@@ -1,0 +1,155 @@
+# Implementation Summary
+
+## Module
+Sales Return — Receive Flow (Full-Stack)
+
+---
+
+## What Was Implemented
+
+### 1. Sales Return Receive — Full Persistence Layer
+
+Previously, when a user clicked "Receive" on an approved sales return and submitted the form, the receipt was stored only in local widget state (`_localReceipts` map). This meant the receive record vanished on every page reload, route change, or hot restart.
+
+This session replaces the entire ephemeral receive mechanism with a proper database-backed flow:
+
+**Flow:**
+1. User opens a sales return in the split-view detail panel.
+2. User clicks "Receive" in the action bar.
+3. `_SrReceiveForm` appears (right panel replaces detail view).
+4. User confirms receive date, optionally adjusts quantities, adds notes, clicks green "Receive" button.
+5. `_submitReceive()` in the form converts date (dd-MM-yyyy → yyyy-MM-dd ISO), builds `CreateReceivePayload`, calls `POST sales-returns/:id/receives`.
+6. Backend generates receive number (`RR-XXXXX`, scoped per sales return), inserts into `sales_return_receives`, inserts line items into `sales_return_receive_items`, and updates `sales_returns.status = 'received'`.
+7. On success, parent `_onReceiveSubmitted()` is called with the `SalesReturnReceive` response. It invalidates `salesReturnReceivesProvider(salesReturnId)` and `salesReturnsListProvider(null)`, triggering UI refresh from DB.
+8. Action bar immediately switches from "Receive" to "Create Credit Note" (driven by `dbReceives.isNotEmpty` — persists across reloads).
+
+---
+
+### 2. Persistent Action Bar State (Receive → Create Credit Note)
+
+**Before:** The Receive/Create Credit Note toggle was based on `row.receipts.isEmpty` which only reflected local widget state.
+
+**After:** Driven by `salesReturnReceivesProvider(salesReturnId).valueOrNull?.isEmpty`. Since the provider reads from DB and is invalidated after every successful receive creation, the action bar state is correct on every render, including after a full page reload.
+
+**Business rule enforced:** Once a sales return has at least one receive record in the DB, the "Receive" button is permanently replaced by "Create Credit Note" for that return. The product cannot be received again; it is pushed into the credit note flow.
+
+---
+
+### 3. Receives Tab — DB-Backed
+
+**Before:** The "Receives" tab in the detail panel showed `_localReceipts` (empty on reload).
+
+**After:** `_buildReceivesTab(row, dbReceives)` receives `List<SalesReturnReceive>` from `salesReturnReceivesProvider`. Receive numbers (e.g., `RR-00001`) and receive dates are rendered from actual DB records. Date is converted from ISO (yyyy-MM-dd) to dd-MM-yyyy for display.
+
+---
+
+### 4. Receive Status in Overview List and Report Page
+
+**Before:** `receiveStatus` column in both the overview table and report table was either `-` (hardcoded) or read from `salesReturnReceiveStatusProvider` (in-memory StateNotifier, reset on reload).
+
+**After:** Both pages derive `receiveStatus` from `r.status == 'received' ? 'Received' : 'Pending'`. Since `sales_returns.status` is updated to `'received'` server-side on every receive creation, and `salesReturnsListProvider` is invalidated post-receive, this persists permanently.
+
+---
+
+### 5. Receive Date Default
+
+**Before:** Hardcoded to `'19-05-2026'` in `initState`.
+
+**After:** Initialised from `DateTime.now()` formatted as `dd-MM-yyyy`.
+
+---
+
+## Architecture Decisions
+
+### Why `FutureProvider.family` for receives
+`salesReturnReceivesProvider` is keyed by `salesReturnId` (String). This means each sales return gets its own cached provider slice. On invalidation, only that specific sales return's receives are refetched — not all receives system-wide.
+
+### Why not a single `StreamProvider`
+Real-time subscription was not required for this feature. Simple invalidation-on-write (`ref.invalidate(...)`) is sufficient and avoids Supabase Realtime complexity.
+
+### Why `status = 'received'` on parent sales_return
+Avoids a JOIN or subquery to `sales_return_receives` for the list view. The list page (`salesReturnsListProvider`) already fetches the full `sales_returns` list; reading `r.status` for receive status requires no extra DB round-trip. One consistent status field = one source of truth.
+
+### Why `salesReturnReceiveStatusNotifier` (old in-memory notifier) was kept
+`salesReturnReceiveStatusProvider` (the old `StateNotifier`) is still in the provider file but is no longer consumed by either the overview or report page. It is retained to avoid breaking any other consumers that may reference it. It can be safely removed in a future cleanup pass.
+
+### Receive number generation
+`RR-XXXXX` is generated server-side by counting existing receives for the same `sales_return_id` + `entity_id` and incrementing. This is not atomic (no DB sequence or SERIAL). If two concurrent creates happen for the same return, they could generate the same number. Acceptable for V1 (single-user receive per return is the expected flow). A DB sequence or unique constraint on `(sales_return_id, receive_number)` should be added before multi-user concurrent receives are supported.
+
+---
+
+## New Flows Introduced
+
+| Flow | Entry Point | Outcome |
+|---|---|---|
+| Create Receive | Action bar → Receive button | Inserts into `sales_return_receives` + items, updates parent status |
+| List Receives | Auto-fetched when detail panel opens | Displayed in Receives tab |
+| Receive → Credit Note transition | After receive exists in DB | Action bar permanently shows "Create Credit Note" |
+
+---
+
+## Existing Flows Affected
+
+| Flow | Change |
+|---|---|
+| Overview list `receiveStatus` column | Now reads from `r.status` instead of in-memory map |
+| Report page `receiveStatus` column | Same — reads from `r.status` |
+| Detail panel "Receive Status" in document preview | Now checks `row.status == 'received'` |
+| `_SalesReturnRow` constructor | Two new required/optional fields added (`salesReturnId`, `warehouseId`) |
+| `_LineItem` constructor | One new field added (`salesReturnItemId`) |
+
+---
+
+## Dependencies Added
+
+None. All existing packages (`flutter_riverpod`, `dio`, `class-validator`, `class-transformer`) were already in use.
+
+---
+
+## Breaking Changes
+
+- `_SalesReturnRow` constructor now requires `salesReturnId: String`. Any internal (private) code constructing this class must add the field. No public API surface affected — this is a file-private class.
+- `_buildReceivesTab()` signature changed from `(_SalesReturnRow row)` to `(_SalesReturnRow row, List<SalesReturnReceive> dbReceives)`. All callers are inside the same file and have been updated.
+- `SalesReturnRepository` abstract class has two new methods. Any mock or stub implementation used in tests must implement `createReceive()` and `getReceives()`.
+
+---
+
+## Performance Impact
+
+- One additional DB query per detail panel open: `GET sales-returns/:id/receives`. Cached by Riverpod until invalidated. Acceptable for current scale (< 100 concurrent users, V1 targets).
+- `salesReturnsListProvider` is invalidated after each receive creation, triggering a full list refetch. For 100-row pages this is negligible.
+
+---
+
+## Security Considerations
+
+- All receive endpoints filter by `entity_id` from `TenantContext` — multi-tenant isolation maintained.
+- `@Tenant()` decorator used on all new controller methods — consistent with existing pattern.
+- No hardcoded org/entity IDs anywhere.
+
+---
+
+## Edge Cases Handled
+
+- Empty date field in receive form: validated before submission, toast error shown.
+- Date parse failure during display (ISO → dd-MM-yyyy): caught with `try/catch`, raw string shown as fallback.
+- Empty items list sent to backend: `dto.items?.length` guard in service, skips item insert if empty.
+- `salesReturnItemId` empty string in `_LineItem`: checked explicitly (`item.salesReturnItemId.isNotEmpty`) before sending to API.
+- `dbReceivesAsync.valueOrNull ?? []`: provider loading/error states resolve to empty list — UI does not crash, "Receive" button remains available until DB confirms a receive exists.
+
+---
+
+## Pending Work / Known Limitations
+
+1. **Receive number uniqueness**: No DB-level unique constraint on `(sales_return_id, receive_number)`. A DB sequence should replace the count-based approach before enabling concurrent access.
+2. **Delete receive**: Trash icon in the Receives tab shows a confirmation dialog but does not call any delete API. Marked with `// TODO: wire to delete API when needed`.
+3. **Multiple receives per return**: Business rule currently allows only one receive (action bar changes to "Create Credit Note" after first receive). If partial-receive support is needed in the future, this logic must be revisited.
+4. **`salesReturnReceiveStatusProvider`**: Old in-memory StateNotifier still in provider file. No current consumers. Safe to remove in cleanup.
+5. **Warehouse on receive**: `warehouse_id` is passed from the parent sales return's `warehouseId` if available, otherwise `null`. The receive form does not have a dedicated warehouse picker. If the parent return has no warehouse, the receive is saved without one (field is now nullable in DB).
+6. **RLS policies**: Supabase Row Level Security on `sales_return_receives` and `sales_return_receive_items` has not been verified or configured. Must be confirmed before production rollout.
+
+---
+
+## Shortcuts / Temporary Implementations
+
+- Receive number generation is count-based (`existing.length + 1`), not a DB sequence. This is a known temporary approach acceptable for V1 single-user usage.

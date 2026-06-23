@@ -1,0 +1,18 @@
+# QS Handoff Merge Intake Summary (2026-05-24)
+
+- total code files: 33
+- target exists in repo: 16
+- identical with repo: 0
+- exists but different (needs manual merge): 16
+- target missing/new path candidates: 17
+
+Safe docs/txt/json copied to:
+- docs/handoffs/2026-05-24-qs-merged/safe_docs
+
+Code review bucket:
+- docs/handoffs/2026-05-24-qs-merged/code_candidates
+- mapping: docs/handoffs/2026-05-24-qs-merged/code_candidates/mapping.csv
+
+Policy:
+- No runtime code overwrite performed in this batch.
+- Next batch should merge per-file with compatibility + verification gates.

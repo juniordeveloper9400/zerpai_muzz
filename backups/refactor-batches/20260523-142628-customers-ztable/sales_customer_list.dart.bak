@@ -1,0 +1,259 @@
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+import 'package:zerpai_erp/core/routing/app_routes.dart';
+import 'package:zerpai_erp/modules/sales/customers/data/models/sales_customer_model.dart';
+import 'package:zerpai_erp/modules/sales/sales_orders/controllers/sales_order_controller.dart';
+import 'package:zerpai_erp/shared/widgets/zerpai_layout.dart';
+
+class SalesCustomerListScreen extends ConsumerStatefulWidget {
+  final String? initialSearchQuery;
+
+  const SalesCustomerListScreen({super.key, this.initialSearchQuery});
+
+  @override
+  ConsumerState<SalesCustomerListScreen> createState() =>
+      _SalesCustomerListScreenState();
+}
+
+class _SalesCustomerListScreenState extends ConsumerState<SalesCustomerListScreen> {
+  final TextEditingController _searchController = TextEditingController();
+  final FocusNode _searchFocusNode = FocusNode();
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.initialSearchQuery != null && widget.initialSearchQuery!.isNotEmpty) {
+      _searchController.text = widget.initialSearchQuery!;
+    }
+  }
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    _searchFocusNode.dispose();
+    super.dispose();
+  }
+
+  List<SalesCustomer> _applySearch(List<SalesCustomer> input, String query) {
+    final q = query.trim().toLowerCase();
+    if (q.isEmpty) return input;
+    return input.where((c) {
+      return c.displayName.toLowerCase().contains(q) ||
+          (c.customerNumber ?? '').toLowerCase().contains(q) ||
+          (c.companyName ?? '').toLowerCase().contains(q) ||
+          (c.email ?? '').toLowerCase().contains(q) ||
+          (c.phone ?? '').toLowerCase().contains(q);
+    }).toList();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final customersAsync = ref.watch(salesCustomersProvider);
+    final query = _searchController.text;
+
+    return CallbackShortcuts(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.slash): () {
+          _searchFocusNode.requestFocus();
+        },
+      },
+      child: ZerpaiLayout(
+        pageTitle: 'Customers',
+        enableBodyScroll: false,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            _buildTopBanner(context),
+            _buildFilterBar(),
+            Expanded(
+              child: customersAsync.when(
+                loading: () => const Center(child: CircularProgressIndicator()),
+                error: (e, _) => Center(child: Text('Failed to load customers: $e')),
+                data: (customers) {
+                  final filtered = _applySearch(customers, query);
+                  if (filtered.isEmpty) {
+                    return const Center(child: Text('No customers found'));
+                  }
+                  return _buildTable(context, filtered);
+                },
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildTopBanner(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+      decoration: const BoxDecoration(
+        color: Colors.white,
+        border: Border(bottom: BorderSide(color: Color(0xFFE5E7EB))),
+      ),
+      child: Row(
+        children: [
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+            decoration: BoxDecoration(
+              color: const Color(0xFFF3F4F6),
+              borderRadius: BorderRadius.circular(4),
+            ),
+            child: const Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  'All Customers',
+                  style: TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w600,
+                    color: Color(0xFF111827),
+                  ),
+                ),
+                SizedBox(width: 8),
+                Icon(Icons.keyboard_arrow_down, size: 16, color: Color(0xFF2563EB)),
+              ],
+            ),
+          ),
+          const Spacer(),
+          ElevatedButton.icon(
+            onPressed: () => context.push(AppRoutes.salesCustomersCreate),
+            icon: const Icon(Icons.add, size: 18, color: Colors.white),
+            label: const Text(
+              'New',
+              style: TextStyle(color: Colors.white, fontSize: 13),
+            ),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: const Color(0xFF10B981),
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(4)),
+              elevation: 0,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildFilterBar() {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 12),
+      decoration: const BoxDecoration(
+        color: Colors.white,
+        border: Border(bottom: BorderSide(color: Color(0xFFE5E7EB))),
+      ),
+      child: Row(
+        children: [
+          const Icon(Icons.filter_list, size: 18, color: Color(0xFF6B7280)),
+          const SizedBox(width: 12),
+          SizedBox(
+            width: 320,
+            height: 32,
+            child: TextField(
+              controller: _searchController,
+              focusNode: _searchFocusNode,
+              onChanged: (_) => setState(() {}),
+              style: const TextStyle(fontSize: 13),
+              decoration: InputDecoration(
+                hintText: 'Search in Customers ( / )',
+                prefixIcon: const Icon(Icons.search, size: 16),
+                contentPadding: const EdgeInsets.symmetric(horizontal: 12),
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(4),
+                  borderSide: const BorderSide(color: Color(0xFFD1D5DB)),
+                ),
+                enabledBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(4),
+                  borderSide: const BorderSide(color: Color(0xFFD1D5DB)),
+                ),
+                focusedBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(4),
+                  borderSide: const BorderSide(color: Color(0xFF2563EB), width: 1),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildTable(BuildContext context, List<SalesCustomer> customers) {
+    final orgSystemId = GoRouterState.of(context).pathParameters['orgSystemId'] ?? '';
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        return Scrollbar(
+          child: SingleChildScrollView(
+            scrollDirection: Axis.vertical,
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: ConstrainedBox(
+                constraints: BoxConstraints(minWidth: constraints.maxWidth),
+                child: DataTable(
+                  headingRowHeight: 40,
+                  dataRowMaxHeight: 56,
+                  dataRowMinHeight: 48,
+                  headingRowColor: WidgetStateProperty.all(const Color(0xFFF9FAFB)),
+                  columns: const [
+                    DataColumn(label: Text('Name')),
+                    DataColumn(label: Text('Customer Number')),
+                    DataColumn(label: Text('Company Name')),
+                    DataColumn(label: Text('Email')),
+                    DataColumn(label: Text('Phone')),
+                    DataColumn(label: Text('Gst Treatment')),
+                    DataColumn(label: Text('Source')),
+                    DataColumn(label: Text('Actions')),
+                  ],
+                  rows: customers.map((customer) {
+                    return DataRow(
+                      cells: [
+                        DataCell(
+                          InkWell(
+                            onTap: () => context.goNamed(
+                              AppRoutes.salesCustomersDetail,
+                              pathParameters: {
+                                'orgSystemId': orgSystemId,
+                                'id': customer.id,
+                              },
+                            ),
+                            child: Text(
+                              customer.displayName,
+                              style: const TextStyle(
+                                color: Color(0xFF2563EB),
+                                fontWeight: FontWeight.w500,
+                              ),
+                            ),
+                          ),
+                        ),
+                        DataCell(Text(customer.customerNumber ?? '')),
+                        DataCell(Text(customer.companyName ?? '')),
+                        DataCell(Text(customer.email ?? '')),
+                        DataCell(Text(customer.phone ?? customer.mobilePhone ?? '')),
+                        DataCell(Text(customer.gstTreatment ?? '')),
+                        const DataCell(Text('User')),
+                        DataCell(
+                          IconButton(
+                            icon: const Icon(Icons.edit_outlined, size: 16),
+                            onPressed: () => context.pushNamed(
+                              AppRoutes.salesCustomersEdit,
+                              pathParameters: {
+                                'orgSystemId': orgSystemId,
+                                'id': customer.id,
+                              },
+                            ),
+                          ),
+                        ),
+                      ],
+                    );
+                  }).toList(),
+                ),
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+}

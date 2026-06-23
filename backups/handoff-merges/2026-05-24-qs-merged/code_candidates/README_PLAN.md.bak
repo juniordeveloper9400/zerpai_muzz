@@ -1,0 +1,13 @@
+# Canonical Code Merge Plan (QS Handoffs)
+
+Action counts:
+- CREATE_CANONICAL_TARGET_THEN_PATCH: 17
+- DIFF_AND_PATCH: 14
+- MANUAL_ROUTE_REVIEW: 1
+- REVIEW_DB_SCHEMA_FIRST: 1
+
+Next safe execution order:
+1. REVIEW_DB_SCHEMA_FIRST
+2. MANUAL_ROUTE_REVIEW
+3. DIFF_AND_PATCH (existing canonical targets)
+4. CREATE_CANONICAL_TARGET_THEN_PATCH (new canonical files)

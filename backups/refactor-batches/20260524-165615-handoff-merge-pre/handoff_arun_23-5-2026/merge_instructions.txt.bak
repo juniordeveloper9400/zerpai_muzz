@@ -1,0 +1,43 @@
+# MERGE INSTRUCTIONS (HANDOFF TO TEAMMATE)
+
+This folder contains changes implementing:
+1. Complete validation and database sync for creating/updating Sales Invoices from Sales Orders and Packages.
+2. Dynamic, polymorphic details resolution (Branding Logo, attention, street, place, city, state, country, pincode, gstin, phone, email) on simulated A4 Invoice PDF header and the "More Information" overview card.
+3. Aligned table styling, bulk actions support, and layout overflow corrections on Sales Invoices view.
+
+## 🚀 How to Merge
+
+### Step 1: Copy Workspace Files
+Overwrite the files in your local workspace using the corresponding files from this folder. Ensure relative directory structures are kept intact:
+- If a file is in `handoff_arun/backend/src/db/schema.ts`, it must overwrite your `backend/src/db/schema.ts`.
+
+### Step 2: Database Migration (Backend)
+If schema definitions have changed (such as organization branch master, invoice structures):
+1. Navigate to the backend directory:
+   ```bash
+   cd backend
+   ```
+2. Generate migration files via Drizzle Kit:
+   ```bash
+   npx drizzle-kit generate:pg
+   ```
+3. Push or run the database migration (e.g. drizzle-kit push or up) to apply schema changes to your PostgreSQL/Supabase instance.
+
+### Step 3: Clean & Fetch Flutter Dependencies
+1. Navigate to the flutter root directory:
+   ```bash
+   flutter clean
+   flutter pub get
+   ```
+2. Run build runner to generate any required classes or mappings:
+   ```bash
+   flutter pub run build_runner build --delete-conflicting-outputs
+   ```
+
+### Step 4: Run & Verify
+- Start the NestJS dev server: `npm run start:dev`
+- Run the Flutter application: `flutter run -d chrome`
+- Verify that opening an Invoice shows correct polymorphic logo and entity details with zero layout errors.
+
+---
+Handoff prepared on: 2026-05-23T13:04:18.868Z

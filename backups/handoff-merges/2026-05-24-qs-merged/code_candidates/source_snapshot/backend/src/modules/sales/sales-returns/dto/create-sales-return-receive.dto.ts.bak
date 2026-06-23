@@ -1,0 +1,53 @@
+import {
+  IsString,
+  IsOptional,
+  IsArray,
+  ValidateNested,
+  IsNumber,
+  IsUUID,
+  Min,
+} from 'class-validator';
+import { Type } from 'class-transformer';
+
+class CreateReceiveItemDto {
+  @IsUUID()
+  product_id: string;
+
+  @IsUUID()
+  @IsOptional()
+  sales_return_item_id?: string;
+
+  @IsNumber()
+  @Min(0)
+  receiving_qty: number;
+
+  @IsNumber()
+  @IsOptional()
+  return_qty?: number;
+
+  @IsNumber()
+  @IsOptional()
+  already_received_qty?: number;
+
+  @IsString()
+  @IsOptional()
+  remarks?: string;
+}
+
+export class CreateSalesReturnReceiveDto {
+  @IsString()
+  receive_date: string;
+
+  @IsUUID()
+  @IsOptional()
+  warehouse_id?: string;
+
+  @IsString()
+  @IsOptional()
+  notes?: string;
+
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => CreateReceiveItemDto)
+  items: CreateReceiveItemDto[];
+}

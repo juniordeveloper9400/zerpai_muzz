@@ -1,0 +1,180 @@
+# API Contract Changes
+
+## Module
+Sales Return — Receive Flow (Full-Stack)
+
+---
+
+## Summary
+
+Two new endpoints added to the Sales Returns sub-resource. No existing endpoints modified. No endpoints removed.
+
+---
+
+## New Endpoints
+
+### `GET /sales-returns/:id/receives`
+
+**Purpose:** List all receive records for a given sales return.
+
+**Auth:** Required (existing JWT guard on the controller).  
+**Tenant:** Resolved from `@Tenant()` decorator — queries filtered by `entity_id`.
+
+**Path Parameters:**
+
+| Parameter | Type | Description |
+|---|---|---|
+| `id` | UUID (string) | The `sales_returns.id` of the parent return |
+
+**Request Body:** None
+
+**Response — 200 OK:**
+
+```json
+[
+  {
+    "id": "uuid",
+    "sales_return_id": "uuid",
+    "entity_id": "uuid",
+    "receive_number": "RR-00001",
+    "receive_date": "2026-05-23",
+    "warehouse_id": "uuid | null",
+    "notes": "string | null",
+    "status": "received",
+    "created_at": "2026-05-23T10:00:00.000Z",
+    "items": [
+      {
+        "id": "uuid",
+        "sales_return_receive_id": "uuid",
+        "sales_return_id": "uuid",
+        "entity_id": "uuid",
+        "product_id": "uuid",
+        "sales_return_item_id": "uuid | null",
+        "receiving_qty": 2,
+        "return_qty": 2,
+        "already_received_qty": 0,
+        "remarks": "string | null"
+      }
+    ]
+  }
+]
+```
+
+**Response — Empty (no receives):**
+```json
+[]
+```
+
+**Errors:**
+- `401 Unauthorized` — missing or invalid auth token
+- `403 Forbidden` — entity isolation violation (should not occur under normal operation)
+
+---
+
+### `POST /sales-returns/:id/receives`
+
+**Purpose:** Create a receive record for an approved sales return.
+
+**Auth:** Required.  
+**Tenant:** Resolved from `@Tenant()` decorator.
+
+**Path Parameters:**
+
+| Parameter | Type | Description |
+|---|---|---|
+| `id` | UUID (string) | The `sales_returns.id` of the parent return |
+
+**Request Body — `application/json`:**
+
+```json
+{
+  "receive_date": "2026-05-23",
+  "warehouse_id": "uuid",
+  "notes": "string",
+  "items": [
+    {
+      "product_id": "uuid",
+      "sales_return_item_id": "uuid",
+      "receiving_qty": 2,
+      "return_qty": 2,
+      "already_received_qty": 0,
+      "remarks": "string"
+    }
+  ]
+}
+```
+
+**Required fields:** `receive_date`, `items` (array, may be empty).  
+**Optional fields:** `warehouse_id`, `notes`, `items[].sales_return_item_id`, `items[].return_qty`, `items[].already_received_qty`, `items[].remarks`.
+
+**Field Constraints:**
+
+| Field | Constraint |
+|---|---|
+| `receive_date` | `@IsString()` — ISO date string expected (yyyy-MM-dd) |
+| `warehouse_id` | `@IsUUID()` `@IsOptional()` |
+| `notes` | `@IsString()` `@IsOptional()` |
+| `items[].product_id` | `@IsUUID()` — required |
+| `items[].sales_return_item_id` | `@IsUUID()` `@IsOptional()` |
+| `items[].receiving_qty` | `@IsNumber()` `@Min(0)` — required |
+| `items[].return_qty` | `@IsNumber()` `@IsOptional()` |
+| `items[].already_received_qty` | `@IsNumber()` `@IsOptional()` |
+| `items[].remarks` | `@IsString()` `@IsOptional()` |
+
+**Response — 201 Created:**
+
+```json
+{
+  "id": "uuid",
+  "sales_return_id": "uuid",
+  "entity_id": "uuid",
+  "receive_number": "RR-00001",
+  "receive_date": "2026-05-23",
+  "warehouse_id": "uuid | null",
+  "notes": "string | null",
+  "status": "received",
+  "created_at": "2026-05-23T10:00:00.000Z"
+}
+```
+
+**Side Effects:**
+- Inserts rows into `sales_return_receive_items` for each item in `dto.items`
+- Updates `sales_returns.status = 'received'` on the parent record
+
+**Errors:**
+- `400 Bad Request` — DTO validation failure (missing `receive_date`, invalid UUID, etc.)
+- `401 Unauthorized` — missing or invalid auth token
+- `500 Internal Server Error` — DB insert failure
+
+---
+
+## Unchanged Endpoints
+
+All existing `sales-returns` endpoints remain unchanged:
+
+| Method | Path | Status |
+|---|---|---|
+| `GET` | `/sales-returns` | Unchanged |
+| `POST` | `/sales-returns` | Unchanged |
+| `GET` | `/sales-returns/:id` | Unchanged |
+| `PATCH` | `/sales-returns/:id` | Unchanged |
+| `DELETE` | `/sales-returns/:id` | Unchanged |
+
+---
+
+## Frontend Integration Notes
+
+- The Flutter client calls `GET sales-returns/:id/receives` via `salesReturnReceivesProvider` (FutureProvider.family).
+- The Flutter client calls `POST sales-returns/:id/receives` via `createSalesReturnReceiveProvider`.
+- Date sent to API: converted from dd-MM-yyyy display format to yyyy-MM-dd ISO inside `_submitReceive()`.
+- Date received from API: converted from yyyy-MM-dd ISO to dd-MM-yyyy display inside `_buildReceivesTab()`.
+
+---
+
+## Receive Number Format
+
+Receive numbers follow the format `RR-XXXXX` where `XXXXX` is a zero-padded 5-digit integer.
+
+Examples: `RR-00001`, `RR-00002`, `RR-00099`
+
+Numbers are scoped per `(sales_return_id, entity_id)` — the same number may appear for different returns across the system. They are not globally unique.
