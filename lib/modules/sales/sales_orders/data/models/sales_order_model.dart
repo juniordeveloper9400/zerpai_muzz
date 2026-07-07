@@ -29,6 +29,13 @@ class SalesOrder {
   final String? paymentTermId;
   final String? priceListId;
   final bool isDelete;
+  final String? entityId;
+  final String? salesOrderId;
+  final String? tdsTcsType;
+  final String? tdsTcsTaxId;
+  final double tdsTcsAmount;
+  final double tdsTotal;
+  final double tcsTotal;
 
   SalesOrder({
     required this.id,
@@ -58,6 +65,13 @@ class SalesOrder {
     this.paymentTermId,
     this.priceListId,
     this.isDelete = false,
+    this.entityId,
+    this.salesOrderId,
+    this.tdsTcsType,
+    this.tdsTcsTaxId,
+    this.tdsTcsAmount = 0.0,
+    this.tdsTotal = 0.0,
+    this.tcsTotal = 0.0,
   });
 
   factory SalesOrder.fromJson(Map<String, dynamic> json) {
@@ -128,6 +142,16 @@ class SalesOrder {
       warehouseId: json['warehouse_id'] ?? json['warehouseId'],
       paymentTermId: json['payment_term_id'] ?? json['paymentTermId'],
       priceListId: json['price_list_id'] ?? json['priceListId'],
+      entityId: json['entity_id'] ?? json['entityId'],
+      salesOrderId: (json['sales_order_id'] ?? json['salesOrderId'])
+          ?.toString(),
+      tdsTcsType: json['tds_tcs_type']?.toString() ?? json['tdsTcsType']?.toString(),
+      tdsTcsTaxId:
+          json['tds_tcs_tax_id']?.toString() ?? json['tdsTcsTaxId']?.toString(),
+      tdsTcsAmount:
+          (json['tds_tcs_amount'] ?? json['tdsTcsAmount'] ?? 0.0).toDouble(),
+      tdsTotal: (json['tds_total'] ?? json['tdsTotal'] ?? 0.0).toDouble(),
+      tcsTotal: (json['tcs_total'] ?? json['tcsTotal'] ?? 0.0).toDouble(),
     );
   }
 
@@ -156,7 +180,13 @@ class SalesOrder {
       'warehouseId': warehouseId,
       'paymentTermId': paymentTermId,
       'priceListId': priceListId,
+      'entityId': entityId,
       'is_delete': isDelete,
+      'tdsTcsType': tdsTcsType,
+      'tdsTcsTaxId': tdsTcsTaxId,
+      'tdsTcsAmount': tdsTcsAmount,
+      'tdsTotal': tdsTotal,
+      'tcsTotal': tcsTotal,
     };
   }
 

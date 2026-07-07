@@ -30,7 +30,9 @@ import 'package:zerpai_erp/shared/widgets/zerpai_layout.dart';
 import 'package:zerpai_erp/shared/widgets/inputs/zerpai_radio_group.dart';
 import 'package:zerpai_erp/shared/widgets/tables/table_header_menu.dart';
 import 'package:zerpai_erp/shared/widgets/tables/table_more_menu.dart';
-import 'package:zerpai_erp/shared/widgets/document/document_view_toggle.dart';
+import 'package:zerpai_erp/shared/widgets/inputs/favorite_filter_dropdown.dart';
+import 'package:zerpai_erp/modules/purchases/purchase_orders/presentation/widgets/po_item_details_sidebar_widget.dart';
+import 'package:zerpai_erp/modules/purchases/purchase_orders/models/purchases_purchase_orders_order_model.dart';
 
 import 'package:zerpai_erp/modules/sales/sales_orders/controllers/sales_order_controller.dart';
 import 'package:zerpai_erp/modules/sales/sales_orders/data/models/sales_order_item_model.dart';
@@ -207,6 +209,30 @@ const _salesOrderViews = <_SalesOrderView>[
   _SalesOrderView('Invoiced & Not Shipped'),
 ];
 
+const _soFilterOptions = <FavoriteFilterOption>[
+  FavoriteFilterOption(label: 'All', value: 'All'),
+  FavoriteFilterOption(label: 'Draft', value: 'Draft'),
+  FavoriteFilterOption(label: 'Pending Approval', value: 'Pending Approval'),
+  FavoriteFilterOption(label: 'Approved', value: 'Approved'),
+  FavoriteFilterOption(label: 'Confirmed', value: 'Confirmed'),
+  FavoriteFilterOption(label: 'For Packaging', value: 'For Packaging'),
+  FavoriteFilterOption(label: 'To be Shipped', value: 'To be Shipped'),
+  FavoriteFilterOption(label: 'Shipped', value: 'Shipped'),
+  FavoriteFilterOption(label: 'Onhold', value: 'Onhold'),
+  FavoriteFilterOption(label: 'Fulfilled', value: 'Fulfilled'),
+  FavoriteFilterOption(label: 'Closed', value: 'Closed'),
+  FavoriteFilterOption(label: 'Customer Viewed', value: 'Customer Viewed'),
+  FavoriteFilterOption(label: 'Manually Fulfilled', value: 'Manually Fulfilled'),
+  FavoriteFilterOption(label: 'For Invoicing', value: 'For Invoicing'),
+  FavoriteFilterOption(label: 'Drop Shipped', value: 'Drop Shipped'),
+  FavoriteFilterOption(label: 'Backorder', value: 'Backorder'),
+  FavoriteFilterOption(label: 'Marketplace', value: 'Marketplace'),
+  FavoriteFilterOption(label: 'Void', value: 'Void'),
+  FavoriteFilterOption(label: 'Invoiced', value: 'Invoiced'),
+  FavoriteFilterOption(label: 'Shipped & Not Invoiced', value: 'Shipped & Not Invoiced'),
+  FavoriteFilterOption(label: 'Invoiced & Not Shipped', value: 'Invoiced & Not Shipped'),
+];
+
 class SalesOrderOverviewScreen extends ConsumerStatefulWidget {
   final String? initialSearchQuery;
   final String? initialSelectedId;
@@ -233,6 +259,7 @@ class _SalesOrderOverviewScreenState
   late final FocusNode _searchFocusNode;
   final ScrollController _horizontalScrollController = ScrollController();
   String _searchQuery = '';
+  FavoriteFilterOption _activeOption = _soFilterOptions.first;
   _SalesOrderView _activeView = _salesOrderViews.first;
   _SalesOrderSortField _activeSortField = _SalesOrderSortField.salesOrderNumber;
   bool _isAscending = true;
@@ -244,9 +271,16 @@ class _SalesOrderOverviewScreenState
   List<_SalesOrderColumnConfig> get _visibleColumns =>
       _columnConfigs.where((column) => column.visible).toList();
 
+  final Map<String, _SoStatusSummary> _statusSummaries = {};
+  List<SalesOrder>? _lastLoadedOrders;
+
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      ref.invalidate(salesOrderControllerProvider);
+      ref.invalidate(warehousesProvider);
+    });
     _columnConfigs = _defaultColumnConfigs();
 
     _searchController = TextEditingController(
@@ -261,6 +295,18 @@ class _SalesOrderOverviewScreenState
       }
     });
     _loadColumnSettings();
+    if (widget.initialFilter != null) {
+      final found = _soFilterOptions.where(
+        (v) => v.label.toLowerCase() == widget.initialFilter!.toLowerCase(),
+      );
+      if (found.isNotEmpty) {
+        _activeOption = found.first;
+        _activeView = _salesOrderViews.firstWhere(
+          (v) => v.label == (_activeOption.label == 'All' ? 'All Sales Orders' : _activeOption.label),
+          orElse: () => _salesOrderViews.first,
+        );
+      }
+    }
   }
 
   Future<void> _loadColumnSettings() async {
@@ -447,6 +493,248 @@ class _SalesOrderOverviewScreenState
     ];
   }
 
+  Future<void> _fetchStatusSummaries(List<SalesOrder> sales) async {
+    if (sales.isEmpty) return;
+
+    final orderIds = sales.map((o) => o.id).toList();
+    if (_lastLoadedOrders != null && _lastLoadedOrders!.length == sales.length) {
+      final match = _lastLoadedOrders!.every((o) => orderIds.contains(o.id));
+      if (match) return;
+    }
+    _lastLoadedOrders = List.from(sales);
+
+    try {
+      final supabase = Supabase.instance.client;
+
+      // 1. Invoices
+      final invLinks = await supabase
+          .from('invoice_sales_orders')
+          .select('sales_order_id, invoice_id')
+          .inFilter('sales_order_id', orderIds);
+      final invLinkList = List<Map<String, dynamic>>.from(invLinks as List);
+      final invoiceIds = invLinkList.map((l) => l['invoice_id'] as String).toList();
+
+      List<Map<String, dynamic>> invoiceItemsList = [];
+      if (invoiceIds.isNotEmpty) {
+        final invItems = await supabase
+            .from('invoice_items')
+            .select('invoice_id, product_id, quantity')
+            .inFilter('invoice_id', invoiceIds);
+        invoiceItemsList = List<Map<String, dynamic>>.from(invItems as List);
+      }
+
+      final Map<String, Map<String, double>> orderInvoicedQtys = {};
+      for (final link in invLinkList) {
+        final soId = link['sales_order_id'] as String;
+        final invId = link['invoice_id'] as String;
+        final items = invoiceItemsList.where((i) => i['invoice_id'] == invId);
+
+        orderInvoicedQtys.putIfAbsent(soId, () => {});
+        for (final item in items) {
+          final prodId = item['product_id'] as String;
+          final qty = double.tryParse(item['quantity']?.toString() ?? '0') ?? 0.0;
+          orderInvoicedQtys[soId]![prodId] = (orderInvoicedQtys[soId]![prodId] ?? 0.0) + qty;
+        }
+      }
+
+      // 2. Packages
+      final packItems = await supabase
+          .from('inventory_package_items')
+          .select('sales_order_id, product_id, quantity')
+          .inFilter('sales_order_id', orderIds);
+      final packItemsList = List<Map<String, dynamic>>.from(packItems as List);
+
+      final Map<String, Map<String, double>> orderPackQtys = {};
+      for (final item in packItemsList) {
+        final soId = item['sales_order_id'] as String?;
+        if (soId == null) continue;
+        final prodId = item['product_id'] as String;
+        final qty = double.tryParse(item['quantity']?.toString() ?? '0') ?? 0.0;
+
+        orderPackQtys.putIfAbsent(soId, () => {});
+        orderPackQtys[soId]![prodId] = (orderPackQtys[soId]![prodId] ?? 0.0) + qty;
+      }
+
+      // 3. Shipments
+      final shipLinks = await supabase
+          .from('inventory_shipment_sales_orders')
+          .select('sales_order_id, shipment_id')
+          .inFilter('sales_order_id', orderIds);
+      final shipLinkList = List<Map<String, dynamic>>.from(shipLinks as List);
+      final shipmentIds = shipLinkList.map((l) => l['shipment_id'] as String).toList();
+
+      List<Map<String, dynamic>> shipPackList = [];
+      if (shipmentIds.isNotEmpty) {
+        final shipPacks = await supabase
+            .from('inventory_shipment_packages')
+            .select('shipment_id, package_id')
+            .inFilter('shipment_id', shipmentIds);
+        shipPackList = List<Map<String, dynamic>>.from(shipPacks as List);
+      }
+      final shipPackageIds = shipPackList.map((l) => l['package_id'] as String).toList();
+
+      List<Map<String, dynamic>> shipPackItemsList = [];
+      if (shipPackageIds.isNotEmpty) {
+        final packItems = await supabase
+            .from('inventory_package_items')
+            .select('package_id, product_id, quantity')
+            .inFilter('package_id', shipPackageIds);
+        shipPackItemsList = List<Map<String, dynamic>>.from(packItems as List);
+      }
+
+      final Map<String, Map<String, double>> orderShippedQtys = {};
+      for (final link in shipLinkList) {
+        final soId = link['sales_order_id'] as String;
+        final shipId = link['shipment_id'] as String;
+        final packages = shipPackList.where((p) => p['shipment_id'] == shipId).map((p) => p['package_id'] as String).toSet();
+        final items = shipPackItemsList.where((i) => packages.contains(i['package_id']));
+
+        orderShippedQtys.putIfAbsent(soId, () => {});
+        for (final item in items) {
+          final prodId = item['product_id'] as String;
+          final qty = double.tryParse(item['quantity']?.toString() ?? '0') ?? 0.0;
+          orderShippedQtys[soId]![prodId] = (orderShippedQtys[soId]![prodId] ?? 0.0) + qty;
+        }
+      }
+
+      // 4. Picklists
+      final pickItems = await supabase
+          .from('picklist_items')
+          .select('sales_order_id, product_id, qty_ordered, qty_picked')
+          .inFilter('sales_order_id', orderIds);
+      final pickItemsList = List<Map<String, dynamic>>.from(pickItems as List);
+
+      final Map<String, Map<String, double>> orderPickedQtys = {};
+      for (final item in pickItemsList) {
+        final soId = item['sales_order_id'] as String?;
+        if (soId == null) continue;
+        final prodId = item['product_id'] as String;
+        final qty = double.tryParse(item['qty_picked']?.toString() ?? '0') ?? 0.0;
+
+        orderPickedQtys.putIfAbsent(soId, () => {});
+        orderPickedQtys[soId]![prodId] = (orderPickedQtys[soId]![prodId] ?? 0.0) + qty;
+      }
+
+      // 5. Enforce Status Calculation
+      for (final order in sales) {
+        final items = order.items ?? [];
+        if (items.isEmpty) {
+          _statusSummaries[order.id] = const _SoStatusSummary(
+            invoiceStatus: 'none',
+            packageStatus: 'none',
+            shipmentStatus: 'none',
+            picklistStatus: 'none',
+          );
+          continue;
+        }
+
+        double totalOrdered = 0.0;
+        double totalInvoiced = 0.0;
+        double totalPackaged = 0.0;
+        double totalShipped = 0.0;
+        double totalPicked = 0.0;
+
+        for (final item in items) {
+          final qty = item.quantity;
+          totalOrdered += qty;
+
+          final prodId = item.itemId;
+          if (prodId.isNotEmpty) {
+            totalInvoiced += orderInvoicedQtys[order.id]?[prodId] ?? 0.0;
+            totalPackaged += orderPackQtys[order.id]?[prodId] ?? 0.0;
+            totalShipped += orderShippedQtys[order.id]?[prodId] ?? 0.0;
+            totalPicked += orderPickedQtys[order.id]?[prodId] ?? 0.0;
+          }
+        }
+
+        final invStatus = totalInvoiced <= 0.0
+            ? 'none'
+            : totalInvoiced < totalOrdered - 0.001
+            ? 'partial'
+            : 'full';
+
+        final pkgStatus = totalPackaged <= 0.0
+            ? 'none'
+            : totalPackaged < totalOrdered - 0.001
+            ? 'partial'
+            : 'full';
+
+        final shpStatus = totalShipped <= 0.0
+            ? 'none'
+            : totalShipped < totalOrdered - 0.001
+            ? 'partial'
+            : 'full';
+
+        final pckStatus = totalPicked <= 0.0
+            ? 'none'
+            : totalPicked < totalOrdered - 0.001
+            ? 'partial'
+            : 'full';
+
+        _statusSummaries[order.id] = _SoStatusSummary(
+          invoiceStatus: invStatus,
+          packageStatus: pkgStatus,
+          shipmentStatus: shpStatus,
+          picklistStatus: pckStatus,
+        );
+      }
+
+      if (mounted) {
+        setState(() {});
+      }
+    } catch (e) {
+      debugPrint('Error fetching status summaries: $e');
+    }
+  }
+
+  Widget _buildStatusCircle(String status, Color color, double width, String tooltip) {
+    Widget ball;
+    if (status == 'full') {
+      ball = Icon(
+        Icons.circle,
+        color: color,
+        size: 12,
+      );
+    } else if (status == 'partial') {
+      ball = Stack(
+        alignment: Alignment.center,
+        children: [
+          Icon(
+            Icons.circle_outlined,
+            color: color,
+            size: 12,
+          ),
+          ClipRect(
+            child: Align(
+              alignment: Alignment.centerLeft,
+              widthFactor: 0.5,
+              child: Icon(
+                Icons.circle,
+                color: color,
+                size: 12,
+              ),
+            ),
+          ),
+        ],
+      );
+    } else {
+      ball = const Icon(
+        Icons.circle,
+        color: Colors.grey,
+        size: 12,
+      );
+    }
+    return SizedBox(
+      width: width,
+      child: Center(
+        child: ZTooltip(
+          message: tooltip,
+          child: ball,
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final salesAsync = ref.watch(salesOrderControllerProvider);
@@ -465,6 +753,9 @@ class _SalesOrderOverviewScreenState
           subtitle: '$error',
         ),
         data: (sales) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            _fetchStatusSummaries(sales);
+          });
           _selectedSaleIds = _selectedSaleIds
               .where((id) => sales.any((sale) => sale.id == id))
               .toSet();
@@ -521,80 +812,20 @@ class _SalesOrderOverviewScreenState
           if (!hasSelection)
             Padding(
               padding: const EdgeInsets.only(left: 20),
-              child: MenuAnchor(
-                style: _menuStyle(),
-                builder: (context, controller, child) {
-                  return InkWell(
-                    onTap: () => controller.isOpen
-                        ? controller.close()
-                        : controller.open(),
-                    borderRadius: BorderRadius.circular(8),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 10,
-                        vertical: 8,
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Text(
-                            _activeView.label == 'All'
-                                ? 'All Sales Orders'
-                                : _activeView.label,
-                            style: const TextStyle(
-                              fontSize: 24,
-                              fontWeight: FontWeight.bold,
-                              color: AppTheme.textPrimary,
-                              fontFamily: 'Inter',
-                            ),
-                          ),
-                          const SizedBox(width: 6),
-                          const Icon(
-                            LucideIcons.chevronDown,
-                            size: 16,
-                            color: AppTheme.primaryBlue,
-                          ),
-                        ],
-                      ),
-                    ),
-                  );
+              child: FavoriteFilterDropdown(
+                moduleName: 'sales_orders',
+                options: _soFilterOptions,
+                selectedOption: _activeOption,
+                showChevron: true,
+                onChanged: (opt) {
+                  setState(() {
+                    _activeOption = opt;
+                    _activeView = _salesOrderViews.firstWhere(
+                      (v) => v.label == (opt.label == 'All' ? 'All Sales Orders' : opt.label),
+                      orElse: () => _salesOrderViews.first,
+                    );
+                  });
                 },
-                menuChildren: [
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(12, 12, 12, 8),
-                    child: IgnorePointer(
-                      child: SizedBox(
-                        width: 250,
-                        child: TextField(
-                          decoration: _inputDecoration('Search views'),
-                        ),
-                      ),
-                    ),
-                  ),
-                  ..._salesOrderViews.map(
-                    (view) => MenuItemButton(
-                      style: _menuItemStyle(
-                        isActive: _activeView.label == view.label,
-                      ),
-                      onPressed: () => setState(() => _activeView = view),
-                      trailingIcon: const Icon(
-                        LucideIcons.star,
-                        size: 14,
-                        color: AppTheme.textDisabled,
-                      ),
-                      child: SizedBox(width: 250, child: Text(view.label)),
-                    ),
-                  ),
-                  const Divider(height: 1, color: AppTheme.borderLight),
-                  MenuItemButton(
-                    style: _menuItemStyle(),
-                    onPressed: _showNewCustomViewDialog,
-                    child: const SizedBox(
-                      width: 250,
-                      child: Text('+ New Custom View'),
-                    ),
-                  ),
-                ],
               ),
             ),
 
@@ -609,66 +840,9 @@ class _SalesOrderOverviewScreenState
             ),
             const SizedBox(width: 4),
             ZTableMoreMenu(
-              width: 32,
-              height: 32,
-              menuChildren: [
-                SubmenuButton(
-                  style: ZTableMoreMenu.menuItemButtonStyle(),
-                  menuChildren: [
-                    _buildSortMenuItem(
-                      'Created Time',
-                      _SalesOrderSortField.createdTime,
-                    ),
-                    _buildSortMenuItem(
-                      'Last Modified Time',
-                      _SalesOrderSortField.lastModifiedTime,
-                    ),
-                    _buildSortMenuItem('Date', _SalesOrderSortField.date),
-                    _buildSortMenuItem(
-                      'Sales Order#',
-                      _SalesOrderSortField.salesOrderNumber,
-                    ),
-                    _buildSortMenuItem(
-                      'Reference#',
-                      _SalesOrderSortField.reference,
-                    ),
-                  ],
-                  child: const Text('Sort by'),
-                ),
-                MenuItemButton(
-                  style: ZTableMoreMenu.menuItemButtonStyle(),
-                  child: const Text('Import Sales Orders'),
-                ),
-                SubmenuButton(
-                  style: ZTableMoreMenu.menuItemButtonStyle(),
-                  menuChildren: [
-                    MenuItemButton(
-                      style: ZTableMoreMenu.menuItemButtonStyle(),
-                      child: const Text('Export Sales Orders'),
-                    ),
-                    MenuItemButton(
-                      style: ZTableMoreMenu.menuItemButtonStyle(),
-                      child: const Text('Export Current View'),
-                    ),
-                  ],
-                  child: const Text('Export'),
-                ),
-                MenuItemButton(
-                  style: ZTableMoreMenu.menuItemButtonStyle(),
-                  child: const Text('Preferences'),
-                ),
-                MenuItemButton(
-                  style: ZTableMoreMenu.menuItemButtonStyle(),
-                  child: const Text('Manage Custom Fields'),
-                ),
-                MenuItemButton(
-                  style: ZTableMoreMenu.menuItemButtonStyle(),
-                  onPressed: () => ref
-                      .read(salesOrderControllerProvider.notifier)
-                      .loadSalesOrders(),
-                  child: const Text('Refresh List'),
-                ),
-              ],
+              width: 38,
+              height: 38,
+              menuChildren: _buildMoreMenuChildren(),
             ),
             const SizedBox(width: 24),
           ],
@@ -697,6 +871,70 @@ class _SalesOrderOverviewScreenState
         ],
       ),
     );
+  }
+
+  List<Widget> _buildMoreMenuChildren() {
+    return [
+      SubmenuButton(
+        style: ZTableMoreMenu.menuItemButtonStyle(),
+        menuStyle: ZTableMoreMenu.submenuMenuStyle(),
+        alignmentOffset: const Offset(4, 0),
+        leadingIcon: const Icon(LucideIcons.arrowUpDown, size: 16),
+        menuChildren: [
+          _buildSortMenuItem('Sales Order#', _SalesOrderSortField.salesOrderNumber),
+          _buildSortMenuItem('Date', _SalesOrderSortField.date),
+          _buildSortMenuItem('Customer Name', _SalesOrderSortField.customerName),
+          _buildSortMenuItem('Amount', _SalesOrderSortField.amount),
+          _buildSortMenuItem('Created Time', _SalesOrderSortField.createdTime),
+          _buildSortMenuItem('Last Modified Time', _SalesOrderSortField.lastModifiedTime),
+          _buildSortMenuItem('Expected Shipment Date', _SalesOrderSortField.expectedShipmentDate),
+        ],
+        child: const Text('Sort by'),
+      ),
+      MenuItemButton(
+        style: ZTableMoreMenu.menuItemButtonStyle(),
+        leadingIcon: const Icon(LucideIcons.download, size: 16),
+        onPressed: () {},
+        child: const Text('Import Sales Orders'),
+      ),
+      SubmenuButton(
+        style: ZTableMoreMenu.menuItemButtonStyle(),
+        menuStyle: ZTableMoreMenu.submenuMenuStyle(),
+        alignmentOffset: const Offset(4, 0),
+        leadingIcon: const Icon(LucideIcons.upload, size: 16),
+        menuChildren: [
+          MenuItemButton(
+            style: ZTableMoreMenu.menuItemButtonStyle(),
+            child: const Text('Export Sales Orders'),
+          ),
+          MenuItemButton(
+            style: ZTableMoreMenu.menuItemButtonStyle(),
+            child: const Text('Export Current View'),
+          ),
+        ],
+        child: const Text('Export'),
+      ),
+      MenuItemButton(
+        style: ZTableMoreMenu.menuItemButtonStyle(),
+        leadingIcon: const Icon(LucideIcons.settings, size: 16),
+        onPressed: _showCustomizeColumnsDialog,
+        child: const Text('Preferences'),
+      ),
+      MenuItemButton(
+        style: ZTableMoreMenu.menuItemButtonStyle(),
+        leadingIcon: const Icon(LucideIcons.columns, size: 16),
+        onPressed: () {},
+        child: const Text('Manage Custom Fields'),
+      ),
+      MenuItemButton(
+        style: ZTableMoreMenu.menuItemButtonStyle(),
+        leadingIcon: const Icon(LucideIcons.refreshCw, size: 16),
+        onPressed: () => ref
+            .read(salesOrderControllerProvider.notifier)
+            .loadSalesOrders(),
+        child: const Text('Refresh List'),
+      ),
+    ];
   }
 
   void _toggleSaleSelection(String saleId, bool selected) {
@@ -768,19 +1006,33 @@ class _SalesOrderOverviewScreenState
   Future<void> _handleDeleteAction() async {
     final supabase = Supabase.instance.client;
     try {
-      await supabase
+      final selectedIds = _selectedSaleIds.toList();
+      final response = await supabase
           .from('sales_orders')
-          .update({'is_delete': true})
-          .filter('id', 'in', _selectedSaleIds.toList());
+          .select('id, sale_number')
+          .filter('id', 'in', selectedIds);
+      
+      for (final row in response) {
+        final id = row['id'] as String;
+        final currentNum = row['sale_number'] as String;
+        final newNum = currentNum.startsWith('SD-') ? currentNum : 'SD-$currentNum';
+        await supabase
+            .from('sales_orders')
+            .update({
+              'is_delete': true,
+              'sale_number': newNum,
+            })
+            .eq('id', id);
+      }
 
       ZerpaiToast.success(
         context,
-        'Deleted ${_selectedSaleIds.length} sales order(s)',
+        'Deleted ${selectedIds.length} sales order(s)',
       );
       _clearSelection();
       ref
           .read(salesOrderControllerProvider.notifier)
-          .deleteOrdersLocally(_selectedSaleIds.toList());
+          .deleteOrdersLocally(selectedIds);
     } catch (e) {
       ZerpaiToast.error(context, 'Error deleting sales orders: $e');
     }
@@ -805,9 +1057,24 @@ class _SalesOrderOverviewScreenState
   Future<void> _deleteSingleOrder(String id) async {
     final supabase = Supabase.instance.client;
     try {
+      final response = await supabase
+          .from('sales_orders')
+          .select('sale_number')
+          .eq('id', id)
+          .maybeSingle();
+
+      String? newNum;
+      if (response != null && response['sale_number'] != null) {
+        final currentNum = response['sale_number'] as String;
+        newNum = currentNum.startsWith('SD-') ? currentNum : 'SD-$currentNum';
+      }
+
       await supabase
           .from('sales_orders')
-          .update({'is_delete': true})
+          .update({
+            'is_delete': true,
+            if (newNum != null) 'sale_number': newNum,
+          })
           .eq('id', id);
 
       ZerpaiToast.success(context, 'Sales order deleted');
@@ -880,19 +1147,6 @@ class _SalesOrderOverviewScreenState
     ZerpaiToast.success(context, 'Column preferences saved');
   }
 
-  Future<void> _showNewCustomViewDialog() async {
-    final result = await showDialog<_SalesOrderCustomViewResult>(
-      context: context,
-      barrierColor: Colors.black.withValues(alpha: 0.58),
-      builder: (dialogContext) => const _SalesOrderNewCustomViewDialog(),
-    );
-    if (result == null) return;
-    ZerpaiToast.success(
-      context,
-      'Custom view "${result.name}" saved for ${result.visibilityLabel}',
-    );
-  }
-
   Widget _workspace(
     List<SalesOrder> filteredSales,
     List<SalesOrder> allSales,
@@ -926,25 +1180,43 @@ class _SalesOrderOverviewScreenState
       children: [
         _selectedSaleIds.isNotEmpty
             ? _splitSelectionBanner()
-            : Padding(
-                padding: const EdgeInsets.fromLTRB(16, 16, 16, 12),
+            : Container(
+                height: 64,
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                decoration: const BoxDecoration(
+                  color: Colors.white,
+                  border: Border(
+                    bottom: BorderSide(color: AppTheme.borderLight),
+                  ),
+                ),
                 child: Row(
                   children: [
-                    Expanded(
-                      child: Text(
-                        'Sales Orders',
-                        style: AppTheme.sectionHeader.copyWith(fontSize: 18),
-                      ),
+                    FavoriteFilterDropdown(
+                      moduleName: 'sales_orders',
+                      options: _soFilterOptions,
+                      selectedOption: _activeOption,
+                      showChevron: true,
+                      isCompact: true,
+                      onChanged: (opt) {
+                        setState(() {
+                          _activeOption = opt;
+                          _activeView = _salesOrderViews.firstWhere(
+                            (v) => v.label == (opt.label == 'All' ? 'All Sales Orders' : opt.label),
+                            orElse: () => _salesOrderViews.first,
+                          );
+                        });
+                      },
                     ),
+                    const Spacer(),
                     InkWell(
                       onTap: () => context.go('/sales/orders/create'),
                       borderRadius: BorderRadius.circular(6),
                       child: Container(
-                        width: 34,
-                        height: 34,
+                        width: 28,
+                        height: 28,
                         decoration: BoxDecoration(
-                          color: const Color(0xFF28A745), // Success Green
-                          borderRadius: BorderRadius.circular(6),
+                          color: const Color(0xFF28A745),
+                          borderRadius: BorderRadius.circular(4),
                         ),
                         child: const Icon(
                           LucideIcons.plus,
@@ -955,62 +1227,10 @@ class _SalesOrderOverviewScreenState
                     ),
                     const SizedBox(width: 8),
                     ZTableMoreMenu(
-                      width: 34,
-                      height: 34,
-                      menuChildren: [
-                        SubmenuButton(
-                          style: ZTableMoreMenu.menuItemButtonStyle(),
-                          menuChildren: [
-                            _buildSortMenuItem(
-                              'Created Time',
-                              _SalesOrderSortField.createdTime,
-                            ),
-                            _buildSortMenuItem(
-                              'Last Modified Time',
-                              _SalesOrderSortField.lastModifiedTime,
-                            ),
-                            _buildSortMenuItem(
-                              'Date',
-                              _SalesOrderSortField.date,
-                            ),
-                            _buildSortMenuItem(
-                              'Sales Order#',
-                              _SalesOrderSortField.salesOrderNumber,
-                            ),
-                            _buildSortMenuItem(
-                              'Reference#',
-                              _SalesOrderSortField.reference,
-                            ),
-                          ],
-                          child: const Text('Sort by'),
-                        ),
-                        MenuItemButton(
-                          style: ZTableMoreMenu.menuItemButtonStyle(),
-                          child: const Text('Import Sales Orders'),
-                        ),
-                        SubmenuButton(
-                          style: ZTableMoreMenu.menuItemButtonStyle(),
-                          menuChildren: [
-                            MenuItemButton(
-                              style: ZTableMoreMenu.menuItemButtonStyle(),
-                              child: const Text('Export Sales Orders'),
-                            ),
-                          ],
-                          child: const Text('Export'),
-                        ),
-                        MenuItemButton(
-                          style: ZTableMoreMenu.menuItemButtonStyle(),
-                          child: const Text('Preferences'),
-                        ),
-                        MenuItemButton(
-                          style: ZTableMoreMenu.menuItemButtonStyle(),
-                          child: const Text('Manage Custom Fields'),
-                        ),
-                        MenuItemButton(
-                          style: ZTableMoreMenu.menuItemButtonStyle(),
-                          child: const Text('Refresh List'),
-                        ),
-                      ],
+                      width: 28,
+                      height: 28,
+                      iconSize: 14,
+                      menuChildren: _buildMoreMenuChildren(),
                     ),
                   ],
                 ),
@@ -1188,39 +1408,7 @@ class _SalesOrderOverviewScreenState
                         onSelected: _handleCreateAction,
                       ),
                       _buildDivider(),
-                      MenuAnchor(
-                        style: _menuStyle(),
-                        builder: (context, controller, child) {
-                          return IconButton(
-                            onPressed: () => controller.isOpen
-                                ? controller.close()
-                                : controller.open(),
-                            icon: const Icon(
-                              LucideIcons.moreHorizontal,
-                              size: 18,
-                              color: AppTheme.textSecondary,
-                            ),
-                            padding: EdgeInsets.zero,
-                            constraints: const BoxConstraints(),
-                          );
-                        },
-                        menuChildren: [
-                          _detailActionMenuItem(
-                            'Convert to Purchase Order',
-                            order,
-                          ),
-                          _detailActionMenuItem(
-                            'Mark shipment as fulfilled',
-                            order,
-                          ),
-                          _detailActionMenuItem('Dropship', order),
-                          _detailActionMenuItem('Cancel Items', order),
-                          _detailActionMenuItem('Void', order),
-                          _detailActionMenuItem('Backorder', order),
-                          _detailActionMenuItem('Clone', order),
-                          _detailActionMenuItem('Delete', order),
-                        ],
-                      ),
+                      _buildMoreButton(order),
                     ],
                   ),
                 ),
@@ -1329,10 +1517,27 @@ class _SalesOrderOverviewScreenState
                               ),
                             ),
                             const Spacer(),
-                            DocumentViewToggle(
-                              showPdfView: showPdfView,
-                              onChanged: (value) =>
-                                  setInnerState(() => showPdfView = value),
+                            const Text(
+                              'Show PDF View',
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: AppTheme.textSecondary,
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Transform.scale(
+                              scale: 0.8,
+                              child: Switch(
+                                value: showPdfView,
+                                onChanged: (value) {
+                                  showPdfView = value;
+                                  setInnerState(() {});
+                                },
+                                activeTrackColor: AppTheme.primaryBlue,
+                                activeThumbColor: Colors.white,
+                                materialTapTargetSize:
+                                    MaterialTapTargetSize.shrinkWrap,
+                              ),
                             ),
                           ],
                         ),
@@ -1457,18 +1662,100 @@ class _SalesOrderOverviewScreenState
     String label, {
     VoidCallback? onPressed,
     Color? color,
+    bool hasDropdownArrow = false,
   }) {
-    return TextButton.icon(
-      onPressed: onPressed,
-      icon: Icon(icon, size: 14, color: color ?? const Color(0xFF4B5563)),
-      label: Text(
-        label,
-        style: TextStyle(fontSize: 13, color: color ?? const Color(0xFF4B5563)),
-      ),
-      style: TextButton.styleFrom(
-        padding: const EdgeInsets.symmetric(horizontal: 12),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(4)),
-      ),
+    final btnColor = color ?? const Color(0xFF4B5563);
+    bool isHovered = false;
+    return StatefulBuilder(
+      builder: (context, setState) {
+        return MouseRegion(
+          onEnter: (_) => setState(() => isHovered = true),
+          onExit: (_) => setState(() => isHovered = false),
+          cursor: SystemMouseCursors.click,
+          child: GestureDetector(
+            onTap: onPressed,
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 100),
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+              decoration: BoxDecoration(
+                color: isHovered ? Colors.white : Colors.transparent,
+                border: Border.all(
+                  color: isHovered ? const Color(0xFFD3D9E3) : Colors.transparent,
+                  width: 1,
+                ),
+                borderRadius: BorderRadius.circular(4),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(icon, size: 14, color: btnColor),
+                  const SizedBox(width: 6),
+                  Text(
+                    label,
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w500,
+                      color: btnColor,
+                    ),
+                  ),
+                  if (hasDropdownArrow) ...[
+                    const SizedBox(width: 4),
+                    Icon(LucideIcons.chevronDown, size: 12, color: btnColor),
+                  ],
+                ],
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildMoreButton(SalesOrder order) {
+    bool isHovered = false;
+    return StatefulBuilder(
+      builder: (context, setState) {
+        return MouseRegion(
+          onEnter: (_) => setState(() => isHovered = true),
+          onExit: (_) => setState(() => isHovered = false),
+          cursor: SystemMouseCursors.click,
+          child: MenuAnchor(
+            style: _menuStyle(),
+            builder: (context, controller, child) {
+              return GestureDetector(
+                onTap: () => controller.isOpen ? controller.close() : controller.open(),
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 100),
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                  decoration: BoxDecoration(
+                    color: isHovered || controller.isOpen ? Colors.white : Colors.transparent,
+                    border: Border.all(
+                      color: isHovered || controller.isOpen ? const Color(0xFFD3D9E3) : Colors.transparent,
+                      width: 1,
+                    ),
+                    borderRadius: BorderRadius.circular(4),
+                  ),
+                  child: Icon(
+                    LucideIcons.moreHorizontal,
+                    size: 18,
+                    color: AppTheme.textSecondary,
+                  ),
+                ),
+              );
+            },
+            menuChildren: [
+              _detailActionMenuItem('Convert to Purchase Order', order),
+              _detailActionMenuItem('Mark shipment as fulfilled', order),
+              _detailActionMenuItem('Dropship', order),
+              _detailActionMenuItem('Cancel Items', order),
+              _detailActionMenuItem('Void', order),
+              _detailActionMenuItem('Backorder', order),
+              _detailActionMenuItem('Clone', order),
+              _detailActionMenuItem('Delete', order),
+            ],
+          ),
+        );
+      },
     );
   }
 
@@ -2283,8 +2570,6 @@ class _SalesOrderOverviewScreenState
   }
 
   Widget _buildHeaderForColumn(_SalesOrderColumnConfig column, double width) {
-    final sortField = _sortFieldForColumn(column.key);
-    final isSorted = sortField != null && _activeSortField == sortField;
     final align =
         (column.key == _SalesOrderColumnKey.invoiced ||
             column.key == _SalesOrderColumnKey.payment ||
@@ -2302,39 +2587,25 @@ class _SalesOrderOverviewScreenState
       width: width,
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 8.0),
-        child: InkWell(
-          onTap: sortField == null
-              ? null
-              : () => setState(() => _toggleSort(sortField)),
-          child: Row(
-            mainAxisAlignment: align == TextAlign.center
-                ? MainAxisAlignment.center
-                : (column.key == _SalesOrderColumnKey.amount ||
-                      column.key == _SalesOrderColumnKey.invoicedAmount)
-                ? MainAxisAlignment.end
-                : MainAxisAlignment.start,
-            children: [
-              Flexible(
-                child: Text(
-                  column.label.toUpperCase(),
-                  style: AppTheme.metaHelper.copyWith(
-                    fontWeight: FontWeight.bold,
-                    color: isSorted ? AppTheme.primaryBlue : null,
-                  ),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
+        child: Row(
+          mainAxisAlignment: align == TextAlign.center
+              ? MainAxisAlignment.center
+              : (column.key == _SalesOrderColumnKey.amount ||
+                    column.key == _SalesOrderColumnKey.invoicedAmount)
+              ? MainAxisAlignment.end
+              : MainAxisAlignment.start,
+          children: [
+            Flexible(
+              child: Text(
+                column.label.toUpperCase(),
+                style: AppTheme.metaHelper.copyWith(
+                  fontWeight: FontWeight.bold,
                 ),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
               ),
-              if (isSorted) ...[
-                const SizedBox(width: 4),
-                Icon(
-                  _isAscending ? LucideIcons.arrowUp : LucideIcons.arrowDown,
-                  size: 12,
-                  color: AppTheme.primaryBlue,
-                ),
-              ],
-            ],
-          ),
+            ),
+          ],
         ),
       ),
     );
@@ -2381,12 +2652,13 @@ class _SalesOrderOverviewScreenState
           alignCenter: true,
         );
       case _SalesOrderColumnKey.invoiced:
-        return _StateDot(
-          width: w,
-          active: _isInvoiced(sale),
-          tooltip: _invoiceLabel(sale),
-          activeIcon: LucideIcons.fileText,
-        );
+        final status = _statusSummaries[sale.id]?.invoiceStatus ?? 'none';
+        final tooltip = status == 'full'
+            ? 'Invoiced'
+            : status == 'partial'
+                ? 'Partially Invoiced'
+                : 'Not Invoiced';
+        return _buildStatusCircle(status, Colors.blue, w, tooltip);
       case _SalesOrderColumnKey.payment:
         return _StateDot(
           width: w,
@@ -2396,19 +2668,21 @@ class _SalesOrderOverviewScreenState
         );
 
       case _SalesOrderColumnKey.packed:
-        return _StateDot(
-          width: w,
-          active: _isPacked(sale),
-          tooltip: _isPacked(sale) ? 'Packed' : 'Not Packed',
-          activeIcon: LucideIcons.package,
-        );
+        final status = _statusSummaries[sale.id]?.packageStatus ?? 'none';
+        final tooltip = status == 'full'
+            ? 'Packed'
+            : status == 'partial'
+                ? 'Partially Packed'
+                : 'Not Packed';
+        return _buildStatusCircle(status, Colors.orange, w, tooltip);
       case _SalesOrderColumnKey.shipped:
-        return _StateDot(
-          width: w,
-          active: _isShipped(sale),
-          tooltip: _shipmentLabel(sale),
-          activeIcon: LucideIcons.truck,
-        );
+        final status = _statusSummaries[sale.id]?.shipmentStatus ?? 'none';
+        final tooltip = status == 'full'
+            ? 'Shipped'
+            : status == 'partial'
+                ? 'Partially Shipped'
+                : 'Not Shipped';
+        return _buildStatusCircle(status, Colors.green, w, tooltip);
       case _SalesOrderColumnKey.amount:
         return _Cell(
           width: w,
@@ -2468,12 +2742,13 @@ class _SalesOrderOverviewScreenState
           child: _tableText(sale.customer?.billingAddressStateId ?? '—'),
         );
       case _SalesOrderColumnKey.picked:
-        return _StateDot(
-          width: w,
-          active: _isPacked(sale),
-          tooltip: _isPacked(sale) ? 'Picked' : 'Not Picked',
-          activeIcon: LucideIcons.checkSquare,
-        );
+        final status = _statusSummaries[sale.id]?.picklistStatus ?? 'none';
+        final tooltip = status == 'full'
+            ? 'Picked'
+            : status == 'partial'
+                ? 'Partially Picked'
+                : 'Not Picked';
+        return _buildStatusCircle(status, Colors.red, w, tooltip);
       case _SalesOrderColumnKey.salesPerson:
         return _Cell(width: w, child: _tableText(sale.salesperson ?? '—'));
     }
@@ -2488,47 +2763,6 @@ class _SalesOrderOverviewScreenState
       overflow: _clipText ? TextOverflow.ellipsis : TextOverflow.fade,
       softWrap: !_clipText,
     );
-  }
-
-  _SalesOrderSortField? _sortFieldForColumn(_SalesOrderColumnKey key) {
-    switch (key) {
-      case _SalesOrderColumnKey.date:
-        return _SalesOrderSortField.date;
-      case _SalesOrderColumnKey.salesOrderNumber:
-        return _SalesOrderSortField.salesOrderNumber;
-      case _SalesOrderColumnKey.reference:
-        return _SalesOrderSortField.reference;
-      case _SalesOrderColumnKey.customerName:
-        return _SalesOrderSortField.customerName;
-      case _SalesOrderColumnKey.orderStatus:
-        return _SalesOrderSortField.orderStatus;
-      case _SalesOrderColumnKey.invoiced:
-        return _SalesOrderSortField.invoiced;
-      case _SalesOrderColumnKey.payment:
-        return _SalesOrderSortField.payment;
-      case _SalesOrderColumnKey.packed:
-        return _SalesOrderSortField.packed;
-      case _SalesOrderColumnKey.shipped:
-        return _SalesOrderSortField.shipped;
-      case _SalesOrderColumnKey.amount:
-        return _SalesOrderSortField.amount;
-      case _SalesOrderColumnKey.deliveryMethod:
-        return _SalesOrderSortField.deliveryMethod;
-      case _SalesOrderColumnKey.expectedShipmentDate:
-        return _SalesOrderSortField.expectedShipmentDate;
-      case _SalesOrderColumnKey.companyName:
-        return _SalesOrderSortField.companyName;
-      case _SalesOrderColumnKey.invoicedAmount:
-        return _SalesOrderSortField.invoicedAmount;
-      case _SalesOrderColumnKey.location:
-        return _SalesOrderSortField.location;
-      case _SalesOrderColumnKey.picked:
-        return _SalesOrderSortField.picked;
-      case _SalesOrderColumnKey.salesPerson:
-        return _SalesOrderSortField.salesPerson;
-      case _SalesOrderColumnKey.status:
-        return _SalesOrderSortField.status;
-    }
   }
 
   Widget _detailCard(SalesOrder order, List<SalesOrderItem> items) {
@@ -2636,395 +2870,226 @@ class _SalesOrderOverviewScreenState
     List<SalesOrderItem> items,
     OrgSettings? orgSettings,
   ) {
-    const Color _border = Color(0xFFCCCCCC);
-    const Color _outerBorder = Color(0xFFBBBBBB);
-    const Color _outermost = Color(0xFFDDDDDD);
-
-    final statusUpper = order.status.trim().toUpperCase();
-    final Color ribbonColor;
-    switch (statusUpper) {
-      case 'VOID':
-      case 'DRAFT':
-        ribbonColor = const Color(0xFF7F8C8D);
-        break;
-      case 'CLOSED':
-        ribbonColor = AppTheme.textSecondary;
-        break;
-      case 'PENDING APPROVAL':
-        ribbonColor = const Color(0xFF9B59B6);
-        break;
-      default:
-        ribbonColor = AppTheme.primaryBlue;
-    }
-    final String ribbonLabel = statusUpper == 'PENDING APPROVAL'
-        ? 'Pending'
-        : order.status.substring(0, 1).toUpperCase() +
-            order.status.substring(1).toLowerCase();
-
-    return Stack(
+    return Container(
       key: const ValueKey('pdf'),
-      clipBehavior: Clip.none,
-      children: [
-        // ── Outer bordered canvas ──────────────────────────────────────
-        Container(
-          decoration: BoxDecoration(
-            color: Colors.white,
-            border: Border.all(color: _outermost),
-          ),
-          padding: const EdgeInsets.all(60),
-          child: Container(
-            decoration: BoxDecoration(
-              color: Colors.white,
-              border: Border.all(color: _outerBorder, width: 1.5),
-              boxShadow: [
-                BoxShadow(
-                  color: Colors.black.withValues(alpha: 0.07),
-                  blurRadius: 12,
-                  offset: const Offset(0, 3),
-                ),
-              ],
+      margin: const EdgeInsets.symmetric(horizontal: 110),
+      decoration: _paperDecoration(),
+      child: ClipRect(
+        child: Stack(
+          children: [
+            Positioned(
+              left: 0,
+              top: 0,
+              child: _PdfCornerRibbon(
+                label: 'CONFIRMED',
+                color: AppTheme.primaryBlue,
+              ),
             ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                // ── Header: logo | company | SALES ORDER ─────────────
-                Container(
-                  decoration: const BoxDecoration(
-                    border: Border(
-                      bottom: BorderSide(color: _border, width: 0.8),
-                    ),
-                  ),
-                  padding: const EdgeInsets.all(12),
-                  child: Row(
+            Padding(
+              padding: const EdgeInsets.fromLTRB(56, 56, 56, 48),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      _soLogoWidget(orgSettings),
-                      const SizedBox(width: 12),
                       Expanded(
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
+                            _pdfLogo(orgSettings),
+                            const SizedBox(height: 16),
                             Text(
                               orgSettings?.name.trim().isNotEmpty == true
-                                  ? orgSettings!.name.trim().toUpperCase()
+                                  ? orgSettings!.name.trim()
                                   : 'YOUR COMPANY NAME',
-                              style: const TextStyle(
-                                fontSize: 11,
+                              style: AppTheme.bodyText.copyWith(
                                 fontWeight: FontWeight.w700,
-                                color: Color(0xFF111111),
                               ),
                             ),
+                            const SizedBox(height: 6),
                             if (orgSettings?.paymentStubAddress
                                     ?.trim()
                                     .isNotEmpty ==
-                                true) ...[
-                              const SizedBox(height: 3),
+                                true)
                               Text(
                                 _formatAddress(
                                   orgSettings!.paymentStubAddress!.trim(),
                                 ),
-                                style: const TextStyle(
-                                  fontSize: 10,
-                                  height: 1.4,
-                                  color: Color(0xFF444444),
+                                style: AppTheme.bodyText.copyWith(fontSize: 13),
+                              ),
+                            if (orgSettings?.companyIdentityLine?.isNotEmpty ==
+                                true)
+                              Padding(
+                                padding: EdgeInsets.only(
+                                  top:
+                                      orgSettings?.paymentStubAddress
+                                              ?.trim()
+                                              .isNotEmpty ==
+                                          true
+                                      ? 6
+                                      : 0,
+                                ),
+                                child: Text(
+                                  orgSettings!.companyIdentityLine!,
+                                  style: AppTheme.bodyText.copyWith(
+                                    fontSize: 13,
+                                  ),
                                 ),
                               ),
-                            ],
-                            if (orgSettings
-                                    ?.companyIdentityLine?.isNotEmpty ==
-                                true) ...[
-                              const SizedBox(height: 3),
+                            if ((orgSettings?.paymentStubAddress
+                                        ?.trim()
+                                        .isNotEmpty !=
+                                    true) &&
+                                (orgSettings?.companyIdentityLine?.isNotEmpty !=
+                                    true))
                               Text(
-                                orgSettings!.companyIdentityLine!,
-                                style: const TextStyle(
-                                  fontSize: 10,
-                                  color: Color(0xFF444444),
-                                ),
+                                'Address Line 1\nCity, State PIN',
+                                style: AppTheme.bodyText.copyWith(fontSize: 13),
                               ),
-                            ],
                           ],
                         ),
                       ),
-                      const SizedBox(width: 10),
-                      const SizedBox(
-                        width: 140,
-                        child: Align(
-                          alignment: Alignment.topRight,
-                          child: Text(
+
+                      Column(
+                        crossAxisAlignment: CrossAxisAlignment.end,
+                        children: [
+                          Text(
                             'SALES ORDER',
-                            style: TextStyle(
-                              fontSize: 18,
-                              fontWeight: FontWeight.w300,
-                              letterSpacing: 1.2,
-                              color: Color(0xFF888888),
+                            style: AppTheme.sectionHeader.copyWith(
+                              fontSize: 28,
+                              fontWeight: FontWeight.w700,
                             ),
                           ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-
-                // ── Details table: SO# | Date / Shipment | Ref ────────
-                Table(
-                  border: const TableBorder(
-                    top: BorderSide(color: _border, width: 0.8),
-                    bottom: BorderSide(color: _border, width: 0.8),
-                    left: BorderSide(color: _border, width: 0.8),
-                    right: BorderSide(color: _border, width: 0.8),
-                    verticalInside: BorderSide(color: _border, width: 0.8),
-                  ),
-                  columnWidths: const {
-                    0: FlexColumnWidth(1),
-                    1: FlexColumnWidth(1),
-                  },
-                  defaultVerticalAlignment: TableCellVerticalAlignment.middle,
-                  children: [
-                    _soInfoRow(
-                      'Sales Order#',
-                      order.saleNumber,
-                      'Order Date',
-                      _date(order.saleDate),
-                    ),
-                    _soInfoRow(
-                      'Expected Shipment',
-                      order.expectedShipmentDate != null
-                          ? _date(order.expectedShipmentDate!)
-                          : '-',
-                      'Reference#',
-                      order.reference ?? '-',
-                    ),
-                  ],
-                ),
-
-                // ── Bill To / Ship To ─────────────────────────────────
-                Container(
-                  decoration: const BoxDecoration(
-                    border: Border(
-                      top: BorderSide(color: _border, width: 0.8),
-                    ),
-                  ),
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Expanded(
-                        child: _soAddressSection(
-                          'Bill To',
-                          _customerName(order),
-                          _address(order.customer?.fullBillingAddress),
-                          order.customer?.phone,
-                        ),
-                      ),
-                      Container(width: 0.8, color: _border),
-                      Expanded(
-                        child: _soAddressSection(
-                          'Ship To',
-                          _customerName(order),
-                          _address(order.customer?.fullShippingAddress),
-                          order.customer?.shippingAddressPhone,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-
-                // ── Items table ───────────────────────────────────────
-                Table(
-                  border: const TableBorder(
-                    top: BorderSide(color: _border, width: 0.8),
-                    bottom: BorderSide(color: _border, width: 0.8),
-                    verticalInside: BorderSide(color: _border, width: 0.8),
-                    horizontalInside: BorderSide(color: _border, width: 0.8),
-                  ),
-                  columnWidths: const {
-                    0: FlexColumnWidth(0.8),
-                    1: FlexColumnWidth(4),
-                    2: FlexColumnWidth(2),
-                    3: FlexColumnWidth(1.5),
-                    4: FlexColumnWidth(1.5),
-                    5: FlexColumnWidth(1.5),
-                  },
-                  children: [
-                    TableRow(
-                      decoration:
-                          const BoxDecoration(color: Color(0xFFF5F5F5)),
-                      children: [
-                        _soTH('#', align: TextAlign.center),
-                        _soTH('Item & Description'),
-                        _soTH('HSN/SAC'),
-                        _soTH('Qty', align: TextAlign.right),
-                        _soTH('Rate', align: TextAlign.right),
-                        _soTH('Amount', align: TextAlign.right),
-                      ],
-                    ),
-                    ...items.asMap().entries.map(
-                      (e) => TableRow(
-                        children: [
-                          _soTD('${e.key + 1}', align: TextAlign.center),
-                          _soTD(
-                            e.value.item?.productName ??
-                                e.value.item?.billingName ??
-                                e.value.description ??
-                                'Item',
-                          ),
-                          _soTD(
-                            (e.value.hsnCode ?? e.value.item?.hsnCode) ?? '—',
-                          ),
-                          _soTD(
-                            _quantity(e.value.quantity),
-                            align: TextAlign.right,
-                          ),
-                          _soTD(
-                            _currency(e.value.rate),
-                            align: TextAlign.right,
-                          ),
-                          _soTD(
-                            _currency(_lineAmount(e.value)),
-                            align: TextAlign.right,
+                          const SizedBox(height: 10),
+                          Text(
+                            'Sales Order# ${order.saleNumber}',
+                            style: AppTheme.bodyText.copyWith(
+                              fontWeight: FontWeight.w600,
+                            ),
                           ),
                         ],
                       ),
-                    ),
-                  ],
-                ),
-
-                // ── Footer: total-in-words | summary + signature ──────
-                IntrinsicHeight(
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    ],
+                  ),
+                  const SizedBox(height: 32),
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Expanded(
-                        flex: 68,
-                        child: Container(
-                          padding: const EdgeInsets.all(10),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              const Text(
-                                'Total In Words',
-                                style: TextStyle(
-                                  fontSize: 10,
-                                  color: Color(0xFF444444),
-                                ),
-                              ),
-                              const SizedBox(height: 5),
-                              Text(
-                                _amountInWords(order.total),
-                                style: const TextStyle(
-                                  fontSize: 10,
-                                  fontWeight: FontWeight.w700,
-                                  fontStyle: FontStyle.italic,
-                                  color: Color(0xFF111111),
-                                ),
-                              ),
-                            ],
-                          ),
+                        child: _pdfAddress(
+                          'Bill To',
+                          _customerName(order),
+                          _address(order.customer?.fullBillingAddress),
                         ),
                       ),
-                      Container(width: 0.8, color: _border),
+                      const SizedBox(width: 30),
                       Expanded(
-                        flex: 45,
-                        child: Column(
-                          children: [
-                            Padding(
-                              padding:
-                                  const EdgeInsets.fromLTRB(10, 10, 10, 8),
-                              child: Column(
-                                children: [
-                                  _soSummaryRow(
-                                    'Sub Total',
-                                    _currency(order.subTotal),
-                                  ),
-                                  _soSummaryRow(
-                                    'Tax Total',
-                                    _currency(order.taxTotal),
-                                  ),
-                                  if (order.shippingCharges != 0)
-                                    _soSummaryRow(
-                                      'Shipping Charges',
-                                      _currency(order.shippingCharges),
-                                    ),
-                                  if (order.adjustment != 0)
-                                    _soSummaryRow(
-                                      'Adjustment',
-                                      _currency(order.adjustment),
-                                    ),
-                                  const SizedBox(height: 8),
-                                  _soSummaryRow(
-                                    'Total',
-                                    _currency(order.total),
-                                    isBold: true,
-                                  ),
-                                ],
-                              ),
-                            ),
-                            const Divider(
-                              height: 0.8,
-                              color: Color(0xFFCCCCCC),
-                            ),
-                            Expanded(
-                              child: Container(
-                                alignment: Alignment.bottomCenter,
-                                padding: const EdgeInsets.only(bottom: 12),
-                                child: const Text(
-                                  'Authorized Signature',
-                                  style: TextStyle(
-                                    fontSize: 11,
-                                    color: Color(0xFF111111),
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ],
+                        child: _pdfAddress(
+                          'Ship To',
+                          _customerName(order),
+                          _address(order.customer?.fullShippingAddress),
+                        ),
+                      ),
+                      const SizedBox(width: 30),
+                      Expanded(
+                        child: Align(
+                          alignment: Alignment.topRight,
+                          child: Text(
+                            'Order Date : ${_date(order.saleDate)}',
+                            style: AppTheme.bodyText.copyWith(fontSize: 13),
+                          ),
                         ),
                       ),
                     ],
                   ),
-                ),
-              ],
-            ),
-          ),
-        ),
-
-        // ── Corner ribbon ─────────────────────────────────────────────
-        Positioned(
-          top: 0,
-          left: 0,
-          child: ClipRect(
-            child: SizedBox(
-              width: 110,
-              height: 110,
-              child: Stack(
-                children: [
-                  Positioned(
-                    top: 18,
-                    left: -28,
-                    child: Transform.rotate(
-                      angle: -0.785,
-                      child: Container(
-                        width: 130,
-                        height: 36,
-                        color: ribbonColor,
-                        alignment: Alignment.center,
-                        child: Text(
-                          ribbonLabel,
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 12,
-                            fontWeight: FontWeight.w600,
-                            decoration: TextDecoration.none,
-                          ),
+                  const SizedBox(height: 24),
+                  _pdfItems(items),
+                  const SizedBox(height: 18),
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 320),
+                      child: _totals(order, items, dense: true),
+                    ),
+                  ),
+                  const SizedBox(height: 34),
+                  Row(
+                    children: [
+                      Text(
+                        'Authorized Signature',
+                        style: AppTheme.bodyText.copyWith(fontSize: 13),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Container(
+                          height: 1,
+                          color: AppTheme.textPrimary,
                         ),
                       ),
-                    ),
+                    ],
+                  ),
+                  const SizedBox(height: 32),
+                  Wrap(
+                    spacing: 42,
+                    runSpacing: 16,
+                    children: [
+                      _infoPair(
+                        'Salesperson',
+                        order.salesperson ?? 'Not assigned',
+                      ),
+                      _infoPair(
+                        'Customer Notes',
+                        order.customerNotes ?? 'No customer notes',
+                      ),
+                    ],
                   ),
                 ],
               ),
             ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _pdfLogo(OrgSettings? orgSettings) {
+    final logoUrl = orgSettings?.logoUrl;
+    if (logoUrl != null && logoUrl.trim().isNotEmpty) {
+      return Container(
+        width: 240,
+        height: 96,
+        padding: const EdgeInsets.all(8),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          border: Border.all(color: AppTheme.borderLight),
+          borderRadius: BorderRadius.circular(4),
+        ),
+        child: Image.network(
+          logoUrl,
+          fit: BoxFit.contain,
+          errorBuilder: (context, error, stackTrace) => _pdfLogoFallback(),
+        ),
+      );
+    }
+    return _pdfLogoFallback();
+  }
+
+  Widget _pdfLogoFallback() {
+    return Container(
+      width: 240,
+      height: 96,
+      color: const Color(0xFF101820),
+      child: const Center(
+        child: Text(
+          'LOGO / LETTERHEAD',
+          style: TextStyle(
+            color: Colors.white70,
+            fontSize: 12,
+            letterSpacing: 0.8,
           ),
         ),
-      ],
+      ),
     );
   }
 
@@ -3277,13 +3342,31 @@ class _SalesOrderOverviewScreenState
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                Text(
-                                  item.item?.productName ??
-                                      item.item?.billingName ??
-                                      item.description ??
-                                      item.item?.itemCode ??
-                                      'Unnamed item',
-                                  style: AppTheme.linkText,
+                                Builder(
+                                  builder: (innerContext) => InkWell(
+                                    onTap: () {
+                                      if (item.itemId.isNotEmpty) {
+                                        POItemDetailsSidebar.show(
+                                          innerContext,
+                                          PurchaseOrderItem(
+                                            productId: item.itemId,
+                                            productName: item.item?.productName ?? item.description,
+                                            quantity: item.quantity,
+                                            rate: item.rate,
+                                            amount: item.itemTotal,
+                                          ),
+                                        );
+                                      }
+                                    },
+                                    child: Text(
+                                      item.item?.productName ??
+                                          item.item?.billingName ??
+                                          item.description ??
+                                          item.item?.itemCode ??
+                                          'Unnamed item',
+                                      style: AppTheme.linkText,
+                                    ),
+                                  ),
                                 ),
                                 const SizedBox(height: 6),
                                 Text(
@@ -3329,7 +3412,7 @@ class _SalesOrderOverviewScreenState
                             );
                             return match.name;
                           }
-                          return 'Main Warehouse';
+                          return '';
                         }(),
                         style: AppTheme.bodyText.copyWith(fontSize: 11),
                       ),
@@ -3446,227 +3529,96 @@ class _SalesOrderOverviewScreenState
     );
   }
 
-  // ── PDF document helpers (used by _pdfCard) ───────────────────────────────
-
-  Widget _soLogoWidget(OrgSettings? orgSettings) {
-    final logoUrl = orgSettings?.logoUrl;
-    if (logoUrl != null && logoUrl.trim().isNotEmpty) {
-      return Container(
-        width: 110,
-        height: 44,
-        padding: const EdgeInsets.all(4),
-        decoration: BoxDecoration(
-          border: Border.all(color: const Color(0xFFCCCCCC)),
-        ),
-        child: Image.network(
-          logoUrl,
-          fit: BoxFit.contain,
-          errorBuilder: (_, __, ___) => _soLogoFallback(),
-        ),
-      );
-    }
-    return _soLogoFallback();
-  }
-
-  Widget _soLogoFallback() {
-    return Container(
-      width: 110,
-      height: 44,
-      color: const Color(0xFF1A1A2E),
-      alignment: Alignment.center,
-      child: const Text(
-        'Logo',
-        style: TextStyle(color: Colors.white54, fontSize: 11),
-      ),
-    );
-  }
-
-  TableRow _soInfoRow(String l1, String v1, String l2, String v2) {
-    const cellStyle = TextStyle(fontSize: 10, color: Color(0xFF444444));
-    const valStyle = TextStyle(
-      fontSize: 10,
-      fontWeight: FontWeight.w600,
-      color: Color(0xFF111111),
-    );
-    return TableRow(
-      children: [
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              SizedBox(width: 110, child: Text(l1, style: cellStyle)),
-              Expanded(child: Text(': $v1', style: valStyle)),
-            ],
-          ),
-        ),
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              SizedBox(width: 90, child: Text(l2, style: cellStyle)),
-              Expanded(
-                child: Text(v2.isEmpty ? '' : ': $v2', style: valStyle),
-              ),
-            ],
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _soAddressSection(
-    String title,
-    String name,
-    String address,
-    String? phone,
-  ) {
+  Widget _pdfAddress(String title, String primary, String address) {
     return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Container(
-          color: const Color(0xFFF5F5F5),
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-          child: Text(
-            title,
-            style: const TextStyle(
-              fontSize: 10,
-              fontWeight: FontWeight.w600,
-              color: Color(0xFF111111),
-            ),
-          ),
+        Text(
+          title,
+          style: AppTheme.bodyText.copyWith(fontWeight: FontWeight.w600),
         ),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(10, 8, 10, 12),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                name,
-                style: const TextStyle(
-                  fontSize: 11,
-                  fontWeight: FontWeight.w600,
-                  color: AppTheme.primaryBlue,
-                ),
-              ),
-              if (address.isNotEmpty) ...[
-                const SizedBox(height: 3),
-                Text(address, style: const TextStyle(fontSize: 10)),
-              ],
-              if (phone != null && phone.isNotEmpty) ...[
-                const SizedBox(height: 2),
-                Text(phone, style: const TextStyle(fontSize: 10)),
-              ],
-            ],
-          ),
+        const SizedBox(height: 8),
+        Text(
+          primary,
+          style: AppTheme.bodyText.copyWith(color: AppTheme.primaryBlueDark),
+        ),
+        const SizedBox(height: 6),
+        Text(
+          address,
+          style: AppTheme.bodyText.copyWith(fontSize: 13, height: 1.5),
         ),
       ],
     );
   }
 
-  Widget _soTH(String text, {TextAlign align = TextAlign.left}) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 5),
+  Widget _pdfItems(List<SalesOrderItem> items) {
+    Widget header(String text, {TextAlign align = TextAlign.left}) => Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
       child: Text(
         text,
-        textAlign: align,
         style: const TextStyle(
-          fontSize: 10,
-          fontWeight: FontWeight.w700,
-          color: Color(0xFF111111),
+          color: Colors.white,
+          fontSize: 12,
+          fontWeight: FontWeight.w600,
         ),
+        textAlign: align,
       ),
     );
-  }
-
-  Widget _soTD(String text, {TextAlign align = TextAlign.left}) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 8),
+    Widget cell(String text, {TextAlign align = TextAlign.left}) => Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
       child: Text(
         text,
+        style: AppTheme.bodyText.copyWith(fontSize: 13),
         textAlign: align,
-        style: const TextStyle(fontSize: 11, color: Color(0xFF111111)),
       ),
     );
-  }
 
-  Widget _soSummaryRow(
-    String label,
-    String value, {
-    bool isBold = false,
-  }) {
-    final weight = isBold ? FontWeight.w700 : FontWeight.w400;
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 2),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-        children: [
-          Text(
-            label,
-            style: TextStyle(
-              fontSize: 10,
-              fontWeight: weight,
-              color: const Color(0xFF111111),
-            ),
-          ),
-          Text(
-            value,
-            style: TextStyle(
-              fontSize: 10,
-              fontWeight: weight,
-              color: const Color(0xFF111111),
-            ),
-          ),
-        ],
+    return Table(
+      border: TableBorder.symmetric(
+        inside: const BorderSide(color: AppTheme.borderLight),
+        outside: const BorderSide(color: AppTheme.borderLight),
       ),
+      columnWidths: const {
+        0: FixedColumnWidth(42),
+        1: FlexColumnWidth(3.6),
+        2: FlexColumnWidth(1.4),
+        3: FlexColumnWidth(1.1),
+        4: FlexColumnWidth(1.1),
+        5: FlexColumnWidth(1.2),
+      },
+      children: [
+        TableRow(
+          decoration: const BoxDecoration(color: Color(0xFF3F3F3C)),
+          children: [
+            header('#'),
+            header('Item & Description'),
+            header('HSN/SAC'),
+            header('Qty'),
+            header('Rate'),
+            header('Amount', align: TextAlign.right),
+          ],
+        ),
+        ...List.generate(items.length, (index) {
+          final item = items[index];
+          return TableRow(
+            children: [
+              cell('${index + 1}'),
+              cell(
+                item.item?.productName ??
+                    item.item?.billingName ??
+                    item.description ??
+                    item.item?.itemCode ??
+                    'Item',
+              ),
+              cell((item.hsnCode ?? item.item?.hsnCode) ?? '—'),
+              cell(_quantity(item.quantity)),
+              cell(_currency(item.rate)),
+              cell(_currency(_lineAmount(item)), align: TextAlign.right),
+            ],
+          );
+        }),
+      ],
     );
-  }
-
-  String _amountInWords(double amount) {
-    final int rupees = amount.truncate();
-    final int paise = ((amount - rupees) * 100).round();
-    final String rupeesWords = _numberToWords(rupees);
-    if (paise == 0) return 'Indian Rupee $rupeesWords Only';
-    return 'Indian Rupee $rupeesWords and ${_numberToWords(paise)} Paise Only';
-  }
-
-  static String _numberToWords(int n) {
-    if (n == 0) return 'Zero';
-    const units = [
-      '', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight',
-      'Nine', 'Ten', 'Eleven', 'Twelve', 'Thirteen', 'Fourteen', 'Fifteen',
-      'Sixteen', 'Seventeen', 'Eighteen', 'Nineteen',
-    ];
-    const tens = [
-      '', '', 'Twenty', 'Thirty', 'Forty', 'Fifty',
-      'Sixty', 'Seventy', 'Eighty', 'Ninety',
-    ];
-
-    String w(int num) {
-      if (num == 0) return '';
-      if (num < 20) return units[num];
-      if (num < 100) {
-        return tens[num ~/ 10] +
-            (num % 10 != 0 ? ' ${units[num % 10]}' : '');
-      }
-      if (num < 1000) {
-        return '${units[num ~/ 100]} Hundred' +
-            (num % 100 != 0 ? ' ${w(num % 100)}' : '');
-      }
-      if (num < 100000) {
-        return '${w(num ~/ 1000)} Thousand' +
-            (num % 1000 != 0 ? ' ${w(num % 1000)}' : '');
-      }
-      if (num < 10000000) {
-        return '${w(num ~/ 100000)} Lakh' +
-            (num % 100000 != 0 ? ' ${w(num % 100000)}' : '');
-      }
-      return '${w(num ~/ 10000000)} Crore' +
-          (num % 10000000 != 0 ? ' ${w(num % 10000000)}' : '');
-    }
-
-    return w(n);
   }
 
   Widget _banner({required IconData icon, required String text}) {
@@ -5002,6 +4954,9 @@ MenuStyle _menuStyle() {
 
 ButtonStyle _menuItemStyle({bool isActive = false}) {
   return ButtonStyle(
+    animationDuration: Duration.zero,
+    splashFactory: NoSplash.splashFactory,
+    overlayColor: const WidgetStatePropertyAll(Colors.transparent),
     backgroundColor: WidgetStateProperty.resolveWith<Color?>((states) {
       final highlighted =
           states.contains(WidgetState.hovered) ||
@@ -5023,36 +4978,6 @@ ButtonStyle _menuItemStyle({bool isActive = false}) {
     }),
     padding: WidgetStateProperty.all<EdgeInsetsGeometry>(
       const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
-    ),
-  );
-}
-
-InputDecoration _inputDecoration(String hintText) {
-  return InputDecoration(
-    hintText: hintText,
-    hintStyle: AppTheme.bodyText.copyWith(
-      fontSize: 13,
-      color: AppTheme.textMuted,
-    ),
-    prefixIcon: const Icon(
-      LucideIcons.search,
-      size: 16,
-      color: AppTheme.textMuted,
-    ),
-    filled: true,
-    fillColor: AppTheme.bgLight,
-    contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 0),
-    border: OutlineInputBorder(
-      borderRadius: BorderRadius.circular(8),
-      borderSide: const BorderSide(color: AppTheme.borderLight),
-    ),
-    enabledBorder: OutlineInputBorder(
-      borderRadius: BorderRadius.circular(8),
-      borderSide: const BorderSide(color: AppTheme.borderLight),
-    ),
-    focusedBorder: OutlineInputBorder(
-      borderRadius: BorderRadius.circular(8),
-      borderSide: const BorderSide(color: AppTheme.primaryBlue),
     ),
   );
 }
@@ -5198,6 +5123,128 @@ String _formatAddress(String address) {
   return address;
 }
 
+class _PdfCornerRibbon extends StatelessWidget {
+  final String label;
+  final Color color;
+
+  const _PdfCornerRibbon({required this.label, required this.color});
+
+  @override
+  Widget build(BuildContext context) {
+    const double size = 110;
+    return SizedBox(
+      width: size,
+      height: size,
+      child: Stack(
+        children: [
+          CustomPaint(
+            size: const Size(size, size),
+            painter: _CornerFoldPainter(color: color),
+          ),
+          Positioned(
+            top: 24,
+            left: -32,
+            child: Transform.rotate(
+              angle: -math.pi / 4,
+              child: Container(
+                width: 170,
+                height: 30,
+                decoration: BoxDecoration(
+                  boxShadow: [
+                    BoxShadow(
+                      color: Colors.black.withValues(alpha: 0.25),
+                      blurRadius: 10,
+                      offset: const Offset(0, 4),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          Positioned(
+            top: 22,
+            left: -34,
+            child: Transform.rotate(
+              angle: -math.pi / 4,
+              child: Container(
+                width: 170,
+                height: 30,
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: [
+                      color,
+                      HSLColor.fromColor(color)
+                          .withLightness(
+                            (HSLColor.fromColor(color).lightness * 0.85).clamp(
+                              0.0,
+                              1.0,
+                            ),
+                          )
+                          .toColor(),
+                    ],
+                  ),
+                ),
+                alignment: Alignment.center,
+                padding: const EdgeInsets.only(bottom: 1),
+                child: Text(
+                  label.toUpperCase(),
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 9,
+                    fontWeight: FontWeight.w900,
+                    letterSpacing: 1.8,
+                    shadows: [
+                      Shadow(
+                        color: Colors.black45,
+                        offset: Offset(0, 1),
+                        blurRadius: 2,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _CornerFoldPainter extends CustomPainter {
+  final Color color;
+  _CornerFoldPainter({required this.color});
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final darkColor = HSLColor.fromColor(color)
+        .withLightness(
+          (HSLColor.fromColor(color).lightness * 0.45).clamp(0.0, 1.0),
+        )
+        .toColor();
+
+    final paint = Paint()..color = darkColor;
+
+    final path = Path()
+      ..moveTo(72, 0)
+      ..lineTo(84, 0)
+      ..lineTo(72, 12)
+      ..close()
+      ..moveTo(0, 72)
+      ..lineTo(0, 84)
+      ..lineTo(12, 72)
+      ..close();
+
+    canvas.drawPath(path, paint);
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
+}
+
 class _ActionSquare extends StatelessWidget {
   final IconData icon;
   final Color? color;
@@ -5252,6 +5299,8 @@ class _SalesOrderEmailScreenState extends ConsumerState<SalesOrderEmailScreen> {
       setState(() {
         _order = order;
         final customerName = order.customer?.displayName ?? 'Customer';
+        final orgSettings = ref.read(orgSettingsProvider).asData?.value;
+        final orgName = orgSettings?.name.trim().isNotEmpty == true ? orgSettings!.name.trim() : 'Our Organization';
 
         _bodyCtrl.text =
             '''Dear $customerName,
@@ -5272,13 +5321,12 @@ Amount : ₹${order.total.toStringAsFixed(2)}
 Assuring you of our best services at all times.
 
 Regards,
-zabnixprivatelimited
-ZABNIX PRIVATE LIMITED''';
+$orgName''';
 
         _isLoading = false;
       });
     } catch (e) {
-      debugPrint('Error loading order for email: \$e');
+      debugPrint('Error loading order for email: $e');
       if (mounted) {
         ZerpaiToast.error(context, 'Failed to load order data');
         context.pop();
@@ -5300,14 +5348,17 @@ ZABNIX PRIVATE LIMITED''';
 
     final order = _order!;
     final customerName = order.customer?.displayName ?? 'Customer';
+    final orgSettings = ref.watch(orgSettingsProvider).asData?.value;
+    final orgName = orgSettings?.name.trim().isNotEmpty == true ? orgSettings!.name.trim() : 'Our Organization';
+    final orgEmail = orgSettings?.email?.trim().isNotEmpty == true ? orgSettings!.email!.trim() : 'org@example.com';
 
     return EmailComposerScreen(
       title: 'Email To $customerName',
-      initialFrom: 'zabnixprivatelimited <zabnixprivatelimited@gmail.com>',
+      initialFrom: '$orgName <$orgEmail>',
       initialTo:
           '$customerName <${order.customer?.email ?? "customer@example.com"}>',
       initialSubject:
-          'Sales Order from ZABNIX PRIVATE LIMITED (Sales Order #: [${order.saleNumber}])',
+          'Sales Order from $orgName (Sales Order #: [${order.saleNumber}])',
       initialBody: _bodyCtrl.text,
       attachmentName: '[${order.saleNumber}]',
       onSend: (from, to, subject, body, attachPdf) {
@@ -5317,4 +5368,18 @@ ZABNIX PRIVATE LIMITED''';
       },
     );
   }
+}
+
+class _SoStatusSummary {
+  final String invoiceStatus; // 'full', 'partial', 'none'
+  final String packageStatus; // 'full', 'partial', 'none'
+  final String shipmentStatus; // 'full', 'partial', 'none'
+  final String picklistStatus; // 'full', 'partial', 'none'
+
+  const _SoStatusSummary({
+    required this.invoiceStatus,
+    required this.packageStatus,
+    required this.shipmentStatus,
+    required this.picklistStatus,
+  });
 }

@@ -17,6 +17,8 @@ class SalesOrderItem {
   final Item? item;
   final String? accountId;
   final String? priceListId;
+  final double taxPercentage;
+  final List<dynamic>? batches;
 
   SalesOrderItem({
     this.id,
@@ -35,6 +37,8 @@ class SalesOrderItem {
     this.item,
     this.accountId,
     this.priceListId,
+    this.taxPercentage = 0.0,
+    this.batches,
   });
 
   factory SalesOrderItem.fromJson(Map<String, dynamic> json) {
@@ -54,14 +58,19 @@ class SalesOrderItem {
       discountType: json['discount_type'] ?? json['discountType'] ?? '%',
       taxId: json['tax_id'] ?? json['taxId'],
       taxAmount: (json['tax_amount'] ?? json['taxAmount'] ?? 0.0).toDouble(),
-      itemTotal: (json['item_total'] ?? json['itemTotal'] ?? json['amount'] ?? 0.0).toDouble(),
+      itemTotal:
+          (json['item_total'] ?? json['itemTotal'] ?? json['amount'] ?? 0.0)
+              .toDouble(),
       hsnCode: (json['hsn_code'] ?? json['hsnCode'])?.toString(),
       warehouseId: json['warehouse_id'] ?? json['warehouseId'],
       item: (json['item'] ?? json['product']) != null
           ? Item.fromJson(json['item'] ?? json['product'])
           : null,
       accountId: json['accounts'] ?? json['account_id'] ?? json['accountId'],
-      priceListId: json['pricelist'] ?? json['price_list_id'] ?? json['priceListId'],
+      priceListId:json['pricelist'] ?? json['price_list_id'] ?? json['priceListId'],
+      taxPercentage: (json['tax_percentage'] ?? json['taxPercentage'] ?? 0.0)
+          .toDouble(),
+      batches: json['batches'],
     );
   }
 

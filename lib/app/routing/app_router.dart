@@ -1,12 +1,6 @@
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
-import 'package:zerpai_erp/modules/procurement/purchase_request/presentation/pages/purchase_request_report.dart';
-import 'package:zerpai_erp/modules/procurement/purchase_request/presentation/pages/purchase_requests_create.dart';
-import 'package:zerpai_erp/modules/procurement/purchase_request/presentation/pages/procurement_requested_items_page.dart';
-import 'package:zerpai_erp/modules/procurement/purchase_request/presentation/pages/procurement_purchase_request_overview.dart';
-import 'package:zerpai_erp/modules/procurement/approvals/presentation/pages/procurement_approvals_overview.dart';
-import 'package:zerpai_erp/modules/procurement/approvals/presentation/pages/procurement_approvals_report.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:zerpai_erp/core/auth/auth_session_expiry_notifier.dart';
 import 'package:zerpai_erp/modules/items/items/presentation/items_item_create.dart';
@@ -15,9 +9,8 @@ import 'package:zerpai_erp/modules/items/items/models/item_model.dart';
 import 'package:zerpai_erp/modules/items/items/presentation/sections/report/items_report_overview.dart';
 import 'package:zerpai_erp/modules/items/composite_items/presentation/items_composite_items_composite_creation.dart';
 import 'package:zerpai_erp/modules/items/composite_items/presentation/items_composite_items_composite_listview.dart';
-import 'package:zerpai_erp/modules/items/item_trade_setup/presentation/pages/items_item_trade_setup_report.dart';
-import 'package:zerpai_erp/modules/items/item_trade_setup/presentation/pages/items_item_trade_setup_overview.dart';
-import 'package:zerpai_erp/modules/items/item_trade_setup/presentation/pages/items_item_trade_setup_create.dart';
+import 'package:zerpai_erp/modules/items/item_mapping/presentation/inventory_mapping_mapping_create.dart';
+import 'package:zerpai_erp/modules/items/item_mapping/presentation/inventory_mapping_mapping_list.dart';
 import 'package:zerpai_erp/modules/sales/customers/presentation/sales_customer_create.dart';
 import 'package:zerpai_erp/modules/sales/customers/presentation/pages/sales_customer_list.dart';
 import 'package:zerpai_erp/modules/sales/sales_orders/presentation/sales_order_list.dart';
@@ -25,19 +18,20 @@ import 'package:zerpai_erp/modules/sales/sales_orders/presentation/sales_order_c
 import 'package:zerpai_erp/modules/sales/sales_orders/data/models/sales_order_model.dart';
 import 'package:zerpai_erp/modules/sales/customers/data/models/sales_customer_model.dart';
 import 'package:zerpai_erp/modules/sales/invoices/presentation/sales_invoice_create.dart';
+import 'package:zerpai_erp/modules/sales/invoices/presentation/pages/sales_invoice_list.dart';
 import 'package:zerpai_erp/modules/sales/retainer_invoices/presentation/sales_retainer_invoice_create.dart';
 import 'package:zerpai_erp/modules/sales/delivery_challans/presentation/sales_delivery_challan_create.dart';
 import 'package:zerpai_erp/modules/sales/payments_received/presentation/sales_payment_create.dart';
-import 'package:zerpai_erp/modules/sales/credit_note/presentation/credit_note_add_page.dart';
+import 'package:zerpai_erp/modules/sales/credit_note/presentation/credit_note_create_page.dart';
 import 'package:zerpai_erp/modules/sales/eway_bills/presentation/sales_eway_bill_create.dart';
 import 'package:zerpai_erp/modules/sales/quotations/presentation/sales_quotation_create.dart';
 import 'package:zerpai_erp/modules/sales/documents/presentation/sales_document_detail.dart';
 import 'package:zerpai_erp/modules/sales/customers/presentation/sales_customer_overview.dart';
 import 'package:zerpai_erp/modules/sales/payment_links/presentation/sales_payment_link_create.dart';
 import 'package:zerpai_erp/modules/sales/recurring_invoices/presentation/sales_recurring_invoice_create.dart';
-import 'package:zerpai_erp/modules/sales/sales_return/presentation/sales_return_overview_page.dart';
-import 'package:zerpai_erp/modules/sales/sales_return/presentation/pages/sales_return_create_page.dart';
-import 'package:zerpai_erp/modules/sales/credit_note/presentation/credit_note_overview_page.dart';
+import 'package:zerpai_erp/modules/sales/sales_return/presentation/pages/sales_return_overview_page.dart';
+import 'package:zerpai_erp/modules/sales/sales_return/presentation/sales_return_create_page.dart';
+import 'package:zerpai_erp/modules/sales/credit_note/presentation/pages/credit_note_overview_page.dart';
 import 'package:zerpai_erp/modules/inventory/assemblies/presentation/inventory_assemblies_assembly_creation.dart';
 import 'package:zerpai_erp/modules/inventory/assemblies/presentation/inventory_assemblies_assembly_overview.dart';
 import 'package:zerpai_erp/modules/accountant/manual_journals/presentation/manual_journals_overview_screen.dart';
@@ -50,13 +44,11 @@ import 'package:zerpai_erp/modules/accountant/manual_journals/models/manual_jour
 import 'package:zerpai_erp/modules/accountant/recurring_journals/models/recurring_journal_model.dart';
 import 'package:zerpai_erp/modules/accounts/chart_of_accounts/presentation/pages/accountant_chart_of_accounts_overview.dart';
 import 'package:zerpai_erp/modules/accounts/chart_of_accounts/presentation/pages/accountant_chart_of_accounts_creation.dart';
-import 'package:zerpai_erp/modules/pricelists/pricelist/presentation/pricelist_overview.dart';
-import 'package:zerpai_erp/modules/pricelists/pricelist/presentation/pricelist_add.dart';
-import 'package:zerpai_erp/modules/pricelists/pricelist/presentation/pricelist_edit.dart';
+import 'package:zerpai_erp/modules/pricelists/pricelist/presentation/items_pricelist_pricelist_overview.dart';
+import 'package:zerpai_erp/modules/pricelists/pricelist/presentation/items_pricelist_pricelist_create.dart';
 import 'package:zerpai_erp/modules/pricelists/pricelist/models/pricelist_model.dart';
 import 'package:zerpai_erp/modules/pricelists/branch_pricelist/presentation/branch_pricelist_overview_page.dart';
-import 'package:zerpai_erp/modules/pricelists/branch_pricelist/presentation/branch_pricelist_add_page.dart';
-import 'package:zerpai_erp/modules/pricelists/branch_pricelist/presentation/branch_pricelist_edit_page.dart';
+import 'package:zerpai_erp/modules/pricelists/branch_pricelist/presentation/branch_pricelist_create_page.dart';
 import 'package:zerpai_erp/modules/pricelists/branch_pricelist/models/branch_pricelist_model.dart';
 import 'package:zerpai_erp/modules/accountant/opening_balances/presentation/pages/accountant_opening_balances_screen.dart';
 import 'package:zerpai_erp/modules/accountant/opening_balances/presentation/pages/accountant_opening_balances_update_screen.dart';
@@ -72,17 +64,17 @@ import 'package:zerpai_erp/modules/auth/presentation/auth_auth_forgot_password.d
 import 'package:zerpai_erp/modules/auth/presentation/auth_auth_reset_password.dart';
 import 'package:zerpai_erp/modules/auth/models/user_model.dart';
 import 'package:zerpai_erp/modules/auth/services/permission_service.dart';
-import 'package:zerpai_erp/modules/purchases/vendors/presentation/pages/vendors_report_page.dart';
-import 'package:zerpai_erp/modules/purchases/vendors/presentation/pages/vendors_overview_page.dart';
+import 'package:zerpai_erp/modules/purchases/vendors/presentation/purchases_vendors_vendor_list.dart';
 import 'package:zerpai_erp/modules/purchases/vendors/presentation/purchases_vendors_vendor_create.dart';
 import 'package:zerpai_erp/modules/purchases/purchase_orders/presentation/purchases_purchase_orders_list.dart';
 import 'package:zerpai_erp/modules/purchases/purchase_orders/presentation/purchases_purchase_orders_create.dart';
 import 'package:zerpai_erp/modules/purchases/purchase_orders/models/purchases_purchase_orders_order_model.dart';
 import 'package:zerpai_erp/modules/purchases/purchase_receives/presentation/purchases_purchase_receives_create.dart';
-import 'package:zerpai_erp/modules/purchases/purchase_receives/presentation/purchases_purchase_receives_edit.dart';
 import 'package:zerpai_erp/modules/purchases/purchase_receives/presentation/purchases_purchase_receives_list.dart';
 import 'package:zerpai_erp/modules/purchases/bills/presentation/purchases_bills_list.dart';
 import 'package:zerpai_erp/modules/purchases/bills/presentation/purchases_bills_create.dart';
+import 'package:zerpai_erp/modules/purchases/payments_made/presentation/pages/purchases_payments_made_create_page.dart';
+import 'package:zerpai_erp/modules/purchases/vendor_credits/presentation/purchases_vendor_credits_create.dart';
 import 'package:zerpai_erp/shared/widgets/placeholder_screen.dart';
 import 'package:zerpai_erp/app/layout/zerpai_shell.dart';
 import 'package:zerpai_erp/app/pages/error_page.dart';
@@ -91,7 +83,6 @@ import 'package:zerpai_erp/app/pages/not_found_page.dart';
 import 'package:zerpai_erp/app/pages/unauthorized_page.dart';
 import 'package:zerpai_erp/modules/inventory/picklists/presentation/inventory_picklists_list.dart';
 import 'package:zerpai_erp/modules/inventory/picklists/presentation/inventory_picklists_create.dart';
-import 'package:zerpai_erp/modules/inventory/picklists/presentation/inventory_picklists_edit.dart';
 import 'package:zerpai_erp/modules/inventory/picklists/presentation/inventory_picklists_update.dart';
 import 'package:zerpai_erp/modules/inventory/packages/presentation/inventory_packages_list.dart';
 import 'package:zerpai_erp/modules/inventory/packages/presentation/inventory_packages_create.dart';
@@ -105,15 +96,19 @@ import 'package:zerpai_erp/modules/inventory/transfer_orders/presentation/invent
 import 'package:zerpai_erp/modules/inventory/transfer_orders/presentation/inventory_transfer_orders_create.dart';
 import 'package:zerpai_erp/modules/inventory/move_orders/presentation/inventory_move_orders_list.dart';
 import 'package:zerpai_erp/modules/inventory/move_orders/presentation/inventory_move_orders_create.dart';
+import 'package:zerpai_erp/modules/procurement/purchase_request/presentation/pages/purchase_request_report.dart';
+import 'package:zerpai_erp/modules/procurement/purchase_request/presentation/pages/purchase_requests_create.dart';
+import 'package:zerpai_erp/modules/procurement/purchase_request/presentation/pages/procurement_purchase_request_overview.dart';
+import 'package:zerpai_erp/modules/procurement/purchase_request/presentation/pages/procurement_requested_items_page.dart';
+import 'package:zerpai_erp/modules/procurement/approvals/presentation/pages/procurement_approvals_report.dart';
+import 'package:zerpai_erp/modules/procurement/approvals/presentation/pages/procurement_approvals_overview.dart';
 import 'package:zerpai_erp/core/routing/app_routes.dart';
 export 'package:zerpai_erp/core/routing/app_routes.dart';
 
-const String _kFallbackRouteSystemId = '0000000000';
 const bool _kEnableAuth = bool.fromEnvironment(
   'ENABLE_AUTH',
   defaultValue: true,
 );
-
 
 bool _hasStoredAuthToken() {
   try {
@@ -211,6 +206,14 @@ bool _isStoredAdmin() {
 }
 
 String _storedRouteSystemId() {
+  try {
+    final box = Hive.box('config');
+    final selected = (box.get('selected_tenant_route_system_id') ?? '')
+        .toString()
+        .trim();
+    if (selected.isNotEmpty) return selected;
+  } catch (_) {}
+
   final user = _readStoredUser();
   final routeSystemId = (user?['routeSystemId'] ?? '').toString().trim();
   if (routeSystemId.isNotEmpty) return routeSystemId;
@@ -218,7 +221,20 @@ String _storedRouteSystemId() {
   final orgSystemId = (user?['orgSystemId'] ?? '').toString().trim();
   if (orgSystemId.isNotEmpty) return orgSystemId;
 
-  return _kFallbackRouteSystemId;
+  return '';
+}
+
+String _homeOrLoginPath() {
+  final id = _storedRouteSystemId().trim();
+  if (id.isEmpty) return AppRoutes.authLogin;
+  return '/$id/home';
+}
+
+String _prefixWithStoredRouteSystemId(String path, String query) {
+  final id = _storedRouteSystemId().trim();
+  if (id.isEmpty) return AppRoutes.authLogin;
+  final safePath = path == '/' ? '/home' : path;
+  return '/$id$safePath$query';
 }
 
 String? _storedActiveTenantType() {
@@ -381,7 +397,7 @@ final GlobalKey<NavigatorState> rootNavigatorKey = GlobalKey<NavigatorState>(
 final GoRouter appRouter = GoRouter(
   navigatorKey: rootNavigatorKey,
   refreshListenable: authSessionExpiryNotifier,
-  initialLocation: '/$_kFallbackRouteSystemId/home',
+  initialLocation: AppRoutes.authLogin,
   debugLogDiagnostics: false,
   redirect: (context, state) {
     final path = state.uri.path;
@@ -389,7 +405,7 @@ final GoRouter appRouter = GoRouter(
       if (path == '/login' ||
           path == '/forgot-password' ||
           path == '/reset-password') {
-        return '/${_storedRouteSystemId()}/home';
+        return _homeOrLoginPath();
       }
 
       if (RegExp(r'^/\d{10,20}(/|$)').hasMatch(path)) {
@@ -397,7 +413,7 @@ final GoRouter appRouter = GoRouter(
       }
 
       final query = state.uri.query.isNotEmpty ? '?${state.uri.query}' : '';
-      return '/${_storedRouteSystemId()}${path == '/' ? '/home' : path}$query';
+      return _prefixWithStoredRouteSystemId(path, query);
     }
 
     final isAuthenticated = _hasStoredAuthSession();
@@ -416,7 +432,7 @@ final GoRouter appRouter = GoRouter(
 
     if (isPublicRoute) {
       if (isAuthenticated && (path == '/login' || path == '/forgot-password')) {
-        return '/${_storedRouteSystemId()}/home';
+        return _homeOrLoginPath();
       }
       return null;
     }
@@ -431,6 +447,7 @@ final GoRouter appRouter = GoRouter(
           _isAdminOnlyModule(requirement.moduleKey) &&
           !_isStoredAdmin()) {
         final orgSystemId = _extractOrgSystemId(path) ?? _storedRouteSystemId();
+        if (orgSystemId.trim().isEmpty) return AppRoutes.authLogin;
         return '/$orgSystemId/home';
       }
       if (requirement != null &&
@@ -439,12 +456,13 @@ final GoRouter appRouter = GoRouter(
             action: requirement.action,
           )) {
         final orgSystemId = _extractOrgSystemId(path) ?? _storedRouteSystemId();
+        if (orgSystemId.trim().isEmpty) return AppRoutes.authLogin;
         return '/$orgSystemId/home';
       }
       return null;
     }
     final query = state.uri.query.isNotEmpty ? '?${state.uri.query}' : '';
-    return '/${_storedRouteSystemId()}${path == '/' ? '/home' : path}$query';
+    return _prefixWithStoredRouteSystemId(path, query);
   },
   errorBuilder: (context, state) =>
       ZerpaiShell(child: ErrorPage(errorMessage: state.error?.toString())),
@@ -517,26 +535,6 @@ final GoRouter appRouter = GoRouter(
         return null;
       },
       routes: [
-        // Full-screen routes (no sidebar) — must be BEFORE ShellRoute so they
-        // are matched before the shell's :id wildcard children can grab them.
-        GoRoute(
-          path: 'procurement/purchase-requests/create',
-          name: AppRoutes.procurementPurchaseRequestsCreate,
-          pageBuilder: (context, state) {
-            final extra = state.extra as DemandPoolPayload?;
-            final editId = state.uri.queryParameters['id'];
-            return CustomTransitionPage(
-              key: state.pageKey,
-              fullscreenDialog: true,
-              child: ProcurementPurchaseRequestsCreatePage(
-                fromDemandPool: extra,
-                editId: editId,
-              ),
-              transitionsBuilder: (context, animation, secondaryAnimation, child) =>
-                  FadeTransition(opacity: animation, child: child),
-            );
-          },
-        ),
         ShellRoute(
           builder: (context, state, child) => ZerpaiShell(child: child),
           routes: [
@@ -547,7 +545,6 @@ final GoRouter appRouter = GoRouter(
               builder: (context, state) => const HomeDashboardScreen(),
             ),
             ...buildSettingsRoutes(
-              fallbackRouteSystemId: _kFallbackRouteSystemId,
               storedActiveTenantType: _storedActiveTenantType,
               storedActiveTenantId: _storedActiveTenantId,
             ),
@@ -822,8 +819,12 @@ final GoRouter appRouter = GoRouter(
             GoRoute(
               path: 'sales/invoices',
               name: AppRoutes.salesInvoices,
-              builder: (context, state) =>
-                  const PlaceholderScreen(title: 'Invoices'),
+              builder: (context, state) => SalesInvoiceOverviewScreen(
+                initialSearchQuery: state.uri.queryParameters['q'],
+                initialFilter:
+                    state.uri.queryParameters['filter'] ??
+                    state.uri.queryParameters['status'],
+              ),
               routes: [
                 GoRoute(
                   path: 'create',
@@ -835,12 +836,24 @@ final GoRouter appRouter = GoRouter(
                   ),
                 ),
                 GoRoute(
+                  path: ':id/edit',
+                  name: AppRoutes.salesInvoicesEdit,
+                  builder: (context, state) {
+                    return SalesInvoiceCreateScreen(
+                      initialOrder: null,
+                      initialOrderId: state.pathParameters['id'],
+                    );
+                  },
+                ),
+                GoRoute(
                   path: ':id',
                   name: AppRoutes.salesInvoicesDetail,
-                  builder: (context, state) => SalesDocumentDetailScreen(
-                    id: state.pathParameters['id']!,
-                    documentType: 'invoice',
-                    initialTab: state.uri.queryParameters['tab'],
+                  builder: (context, state) => SalesInvoiceOverviewScreen(
+                    initialSearchQuery: state.uri.queryParameters['q'],
+                    initialSelectedId: state.pathParameters['id']!,
+                    initialFilter:
+                        state.uri.queryParameters['filter'] ??
+                        state.uri.queryParameters['status'],
                   ),
                 ),
               ],
@@ -909,7 +922,7 @@ final GoRouter appRouter = GoRouter(
                 GoRoute(
                   path: 'create',
                   name: AppRoutes.salesReturnsCreate,
-                  builder: (context, state) => const SalesReturnsAddPage(),
+                  builder: (context, state) => const SalesReturnsCreatePage(),
                 ),
                 GoRoute(
                   path: ':id([0-9a-fA-F-]{36})',
@@ -931,7 +944,7 @@ final GoRouter appRouter = GoRouter(
                 GoRoute(
                   path: 'create',
                   name: AppRoutes.salesCreditNotesCreate,
-                  builder: (context, state) => CreditNoteAddPage(
+                  builder: (context, state) => CreditNoteCreatePage(
                     initialCustomer: state.uri.queryParameters['customerId'],
                     creditNoteId:
                         state.uri.queryParameters['cloneId'] ??
@@ -1061,9 +1074,9 @@ final GoRouter appRouter = GoRouter(
               builder: (context, state) {
                 final extra = state.extra;
                 if (extra is PriceList) {
-                  return PriceListAddScreen(template: extra);
+                  return PriceListCreateScreen(template: extra);
                 }
-                return const PriceListAddScreen();
+                return const PriceListCreateScreen();
               },
             ),
             GoRoute(
@@ -1072,7 +1085,7 @@ final GoRouter appRouter = GoRouter(
               builder: (context, state) {
                 final id = state.pathParameters['id'];
                 final extra = state.extra as PriceList?;
-                return PriceListEditScreen(priceList: extra, priceListId: id);
+                return PriceListCreateScreen(priceList: extra, priceListId: id);
               },
             ),
             GoRoute(
@@ -1088,9 +1101,9 @@ final GoRouter appRouter = GoRouter(
               builder: (context, state) {
                 final extra = state.extra;
                 if (extra is BranchPriceList) {
-                  return BranchPriceListAddScreen(template: extra);
+                  return BranchPriceListCreateScreen(template: extra);
                 }
-                return const BranchPriceListAddScreen();
+                return const BranchPriceListCreateScreen();
               },
             ),
             GoRoute(
@@ -1099,7 +1112,7 @@ final GoRouter appRouter = GoRouter(
               builder: (context, state) {
                 final id = state.pathParameters['id'];
                 final extra = state.extra as BranchPriceList?;
-                return BranchPriceListEditScreen(
+                return BranchPriceListCreateScreen(
                   branchPriceList: extra,
                   branchPriceListId: id,
                 );
@@ -1147,7 +1160,7 @@ final GoRouter appRouter = GoRouter(
                 if (mode == 'update') {
                   return InventoryPicklistsUpdateScreen(id: id);
                 }
-                return InventoryPicklistsEditScreen(id: id);
+                return InventoryPicklistsCreateScreen(id: id);
               },
             ),
             GoRoute(
@@ -1271,33 +1284,13 @@ final GoRouter appRouter = GoRouter(
               path: 'items/mapping',
               name: AppRoutes.itemMapping,
               builder: (context, state) =>
-                  const PlaceholderScreen(title: 'Item Mapping'),
+                  const InventoryMappingMappingListScreen(),
             ),
             GoRoute(
               path: 'items/mapping/create',
               name: AppRoutes.itemMappingCreate,
               builder: (context, state) =>
-                  const PlaceholderScreen(title: 'New Item Mapping'),
-            ),
-            GoRoute(
-              path: 'items/trade-setup',
-              name: AppRoutes.itemTradeSetup,
-              builder: (context, state) =>
-                  const ItemsItemTradeSetupReportPage(),
-            ),
-            GoRoute(
-              path: 'items/trade-setup/create',
-              name: AppRoutes.itemTradeSetupCreate,
-              builder: (context, state) => ItemsItemTradeSetupCreatePage(
-                editProductId: state.uri.queryParameters['productId'],
-              ),
-            ),
-            GoRoute(
-              path: 'items/trade-setup/:id',
-              name: AppRoutes.itemTradeSetupDetail,
-              builder: (context, state) => ItemsItemTradeSetupOverviewPage(
-                id: state.pathParameters['id']!,
-              ),
+                  const InventoryMappingMappingCreateScreen(),
             ),
 
             // Purchases Module
@@ -1308,20 +1301,15 @@ final GoRouter appRouter = GoRouter(
             GoRoute(
               path: 'purchases/vendors',
               name: AppRoutes.vendors,
-              builder: (context, state) => const VendorsReportPage(),
+              builder: (context, state) => PurchasesVendorsVendorListScreen(
+                initialSearchQuery: state.uri.queryParameters['q'],
+              ),
             ),
             GoRoute(
               path: 'purchases/vendors/create',
               name: AppRoutes.vendorsCreate,
               builder: (context, state) =>
                   const PurchasesVendorsVendorCreateScreen(),
-            ),
-            GoRoute(
-              path: 'purchases/vendors/:id',
-              name: AppRoutes.vendorsDetail,
-              builder: (context, state) => VendorsOverviewPage(
-                vendorId: state.pathParameters['id'],
-              ),
             ),
             GoRoute(
               path: 'purchases/purchase-orders',
@@ -1338,10 +1326,14 @@ final GoRouter appRouter = GoRouter(
                   name: AppRoutes.purchaseOrdersCreate,
                   builder: (context, state) {
                     final initialOrder = state.extra;
+                    final isClone = state.uri.queryParameters['clone'] == 'true';
+                    final cloneFromId = state.uri.queryParameters['clone_from_id'];
                     return PurchaseOrderCreateScreen(
                       initialOrder: initialOrder is PurchaseOrder
                           ? initialOrder
                           : null,
+                      initialOrderId: cloneFromId,
+                      isClone: isClone,
                     );
                   },
                 ),
@@ -1381,8 +1373,11 @@ final GoRouter appRouter = GoRouter(
             GoRoute(
               path: 'purchases/purchase-receives',
               name: AppRoutes.purchaseReceives,
-              builder: (context, state) =>
-                  const PurchasesPurchaseReceivesListScreen(),
+              builder: (context, state) => PurchasesPurchaseReceivesListScreen(
+                initialFilter: state.uri.queryParameters['filter'] ??
+                    state.uri.queryParameters['status'],
+                initialSelectedId: state.uri.queryParameters['id'],
+              ),
             ),
             GoRoute(
               path: 'purchases/purchase-receives/create',
@@ -1395,9 +1390,11 @@ final GoRouter appRouter = GoRouter(
             GoRoute(
               path: 'purchases/purchase-receives/edit/:id',
               name: AppRoutes.purchaseReceivesEdit,
-              builder: (context, state) => PurchasesPurchaseReceivesEditScreen(
-                id: state.pathParameters['id']!,
-              ),
+              builder: (context, state) =>
+                  PurchasesPurchaseReceivesCreateScreen(
+                    initialReceiveId: state.pathParameters['id'],
+                    initialPoId: state.uri.queryParameters['poId'],
+                  ),
             ),
             GoRoute(
               path: 'purchases/expenses',
@@ -1414,12 +1411,35 @@ final GoRouter appRouter = GoRouter(
             GoRoute(
               path: 'purchases/bills',
               name: AppRoutes.bills,
-              builder: (context, state) => const PurchasesBillsListScreen(),
-            ),
-            GoRoute(
-              path: 'purchases/bills/create',
-              name: AppRoutes.billsCreate,
-              builder: (context, state) => const PurchasesBillCreateScreen(),
+              builder: (context, state) => PurchasesBillsListScreen(
+                initialSearchQuery: state.uri.queryParameters['q'],
+                initialFilter:
+                    state.uri.queryParameters['filter'] ??
+                    state.uri.queryParameters['status'],
+              ),
+              routes: [
+                GoRoute(
+                  path: 'create',
+                  name: AppRoutes.billsCreate,
+                  builder: (context, state) => PurchasesBillCreateScreen(
+                    editBillId: state.uri.queryParameters['editId'],
+                    cloneBillId: state.uri.queryParameters['cloneId'],
+                    poId: state.uri.queryParameters['poId'],
+                    receiveId: state.uri.queryParameters['receiveId'],
+                  ),
+                ),
+                GoRoute(
+                  path: ':id',
+                  name: AppRoutes.billsDetail,
+                  builder: (context, state) => PurchasesBillsListScreen(
+                    initialSelectedId: state.pathParameters['id'],
+                    initialSearchQuery: state.uri.queryParameters['q'],
+                    initialFilter:
+                        state.uri.queryParameters['filter'] ??
+                        state.uri.queryParameters['status'],
+                  ),
+                ),
+              ],
             ),
             GoRoute(
               path: 'purchases/payments-made',
@@ -1430,8 +1450,14 @@ final GoRouter appRouter = GoRouter(
             GoRoute(
               path: 'purchases/payments-made/create',
               name: AppRoutes.paymentsMadeCreate,
-              builder: (context, state) =>
-                  const PlaceholderScreen(title: 'New Payment Made'),
+              builder: (context, state) {
+                final billIds = state.uri.queryParameters['billIds'];
+                return PurchasesPaymentsMadeCreatePage(
+                  billIds: billIds != null && billIds.isNotEmpty
+                      ? billIds.split(',')
+                      : const [],
+                );
+              },
             ),
             GoRoute(
               path: 'purchases/vendor-credits',
@@ -1442,8 +1468,11 @@ final GoRouter appRouter = GoRouter(
             GoRoute(
               path: 'purchases/vendor-credits/create',
               name: AppRoutes.vendorCreditsCreate,
-              builder: (context, state) =>
-                  const PlaceholderScreen(title: 'New Vendor Credit'),
+              builder: (context, state) {
+                final vendorCreditId =
+                    state.uri.queryParameters['vendorCreditId'];
+                return VendorCreditsCreatePage(vendorCreditId: vendorCreditId);
+              },
             ),
             GoRoute(
               path: 'documents',
@@ -1538,8 +1567,8 @@ final GoRouter appRouter = GoRouter(
                   action: 'view',
                 )) {
                   final orgSystemId =
-                      state.pathParameters['orgSystemId'] ??
-                      _kFallbackRouteSystemId;
+                      (state.pathParameters['orgSystemId'] ?? '').trim();
+                  if (orgSystemId.isEmpty) return AppRoutes.authLogin;
                   return '/$orgSystemId/home';
                 }
                 return null;
@@ -1557,8 +1586,8 @@ final GoRouter appRouter = GoRouter(
                       action: 'create',
                     )) {
                       final orgSystemId =
-                          state.pathParameters['orgSystemId'] ??
-                          _kFallbackRouteSystemId;
+                          (state.pathParameters['orgSystemId'] ?? '').trim();
+                      if (orgSystemId.isEmpty) return AppRoutes.authLogin;
                       return '/$orgSystemId/accounts/chart-of-accounts';
                     }
                     return null;
@@ -1583,8 +1612,8 @@ final GoRouter appRouter = GoRouter(
                       action: 'edit',
                     )) {
                       final orgSystemId =
-                          state.pathParameters['orgSystemId'] ??
-                          _kFallbackRouteSystemId;
+                          (state.pathParameters['orgSystemId'] ?? '').trim();
+                      if (orgSystemId.isEmpty) return AppRoutes.authLogin;
                       return '/$orgSystemId/accounts/chart-of-accounts';
                     }
                     return null;
@@ -1661,46 +1690,51 @@ final GoRouter appRouter = GoRouter(
                 ),
               ],
             ),
-            ...buildAccountantStandaloneRoutes(
-              hasStoredModuleAction: _hasStoredModuleAction,
-              fallbackRouteSystemId: _kFallbackRouteSystemId,
-            ),
-            ...buildStandaloneReportRoutes(),
-
-            // Procurement Module
             GoRoute(
-              path: 'procurement/purchase-requests',
+              path: 'purchases/procurement/purchase-requests',
               name: AppRoutes.procurementPurchaseRequests,
               builder: (context, state) => const ProcurementPurchaseRequestsListPage(),
               routes: [
                 GoRoute(
-                  path: 'requested-items',
-                  name: AppRoutes.procurementRequestedItems,
-                  builder: (context, state) => const ProcurementRequestedItemsPage(),
+                  path: 'create',
+                  name: AppRoutes.procurementPurchaseRequestsCreate,
+                  builder: (context, state) => const ProcurementPurchaseRequestsCreatePage(),
                 ),
                 GoRoute(
                   path: ':id',
                   name: AppRoutes.procurementPurchaseRequestOverview,
                   builder: (context, state) => ProcurementPurchaseRequestOverviewPage(
-                    id: state.pathParameters['id'] ?? '',
+                    id: state.pathParameters['id']!,
                   ),
                 ),
               ],
             ),
             GoRoute(
-              path: 'procurement/approvals',
+              path: 'purchases/procurement/purchase-requests/requested-items',
+              name: AppRoutes.procurementRequestedItems,
+              builder: (context, state) => const ProcurementRequestedItemsPage(),
+            ),
+            GoRoute(
+              path: 'purchases/procurement/approvals',
               name: AppRoutes.procurementApprovals,
               builder: (context, state) => const ProcurementApprovalsReportPage(),
               routes: [
                 GoRoute(
                   path: 'overview',
                   name: AppRoutes.procurementApprovalsOverview,
-                  builder: (context, state) => ProcurementApprovalsOverviewPage(
-                    initialRef: state.uri.queryParameters['ref'],
-                  ),
+                  builder: (context, state) {
+                    final ref = state.uri.queryParameters['ref'];
+                    return ProcurementApprovalsOverviewPage(
+                      initialRef: ref,
+                    );
+                  },
                 ),
               ],
             ),
+            ...buildAccountantStandaloneRoutes(
+              hasStoredModuleAction: _hasStoredModuleAction,
+            ),
+            ...buildStandaloneReportRoutes(),
           ],
         ),
       ],

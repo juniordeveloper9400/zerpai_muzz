@@ -53,14 +53,23 @@ export class PurchaseOrdersController {
     return this.purchaseOrdersService.getNextNumber(tenant);
   }
 
-  @Get(":id")
+  @Get("settings")
+  getSettings(@Tenant() tenant: TenantContext) {
+    return this.purchaseOrdersService.getSettings(tenant);
+  }
+
+  @Post("settings")
+  updateSettings(@Tenant() tenant: TenantContext, @Body() body: any) {
+    return this.purchaseOrdersService.updateSettings(tenant, body ?? {});
+  }
+
+  @Get(":id([0-9a-fA-F-]{36})")
   findOne(@Tenant() tenant: TenantContext, @Param("id") id: string) {
     return this.purchaseOrdersService.findOne(id, tenant);
   }
 
-  @Patch(":id")
-  @Put(":id")
-  update(
+  @Patch(":id([0-9a-fA-F-]{36})")
+  updatePatch(
     @Param("id") id: string,
     @Tenant() tenant: TenantContext,
     @Body() updatePurchaseOrderDto: UpdatePurchaseOrderDto,
@@ -72,7 +81,20 @@ export class PurchaseOrdersController {
     );
   }
 
-  @Delete(":id")
+  @Put(":id([0-9a-fA-F-]{36})")
+  updatePut(
+    @Param("id") id: string,
+    @Tenant() tenant: TenantContext,
+    @Body() updatePurchaseOrderDto: UpdatePurchaseOrderDto,
+  ) {
+    return this.purchaseOrdersService.update(
+      id,
+      tenant,
+      updatePurchaseOrderDto,
+    );
+  }
+
+  @Delete(":id([0-9a-fA-F-]{36})")
   remove(@Tenant() tenant: TenantContext, @Param("id") id: string) {
     return this.purchaseOrdersService.remove(id, tenant);
   }

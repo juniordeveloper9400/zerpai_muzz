@@ -20,6 +20,7 @@ class User {
   final String? avatarUrl;
   final List<String> accessibleBranchIds;
   final String? defaultBusinessBranchId;
+  final String? defaultBusinessBranchEntityId;
   final String? defaultWarehouseBranchId;
   final Map<String, dynamic>? permissions;
   final String? activeTenantId;
@@ -48,6 +49,7 @@ class User {
     this.avatarUrl,
     this.accessibleBranchIds = const [],
     this.defaultBusinessBranchId,
+    this.defaultBusinessBranchEntityId,
     this.defaultWarehouseBranchId,
     this.permissions,
     this.activeTenantId,
@@ -98,6 +100,9 @@ class User {
       defaultBusinessBranchId: 
           json['defaultBusinessBranchId'] as String? ?? 
           json['default_business_branch_id'] as String?,
+      defaultBusinessBranchEntityId:
+          json['defaultBusinessBranchEntityId'] as String? ??
+          json['default_business_branch_entity_id'] as String?,
       defaultWarehouseBranchId: 
           json['defaultWarehouseBranchId'] as String? ?? 
           json['default_warehouse_branch_id'] as String?,
@@ -140,6 +145,7 @@ class User {
     String? avatarUrl,
     List<String>? accessibleBranchIds,
     String? defaultBusinessBranchId,
+    String? defaultBusinessBranchEntityId,
     String? defaultWarehouseBranchId,
     Map<String, dynamic>? permissions,
     String? activeTenantId,
@@ -169,6 +175,8 @@ class User {
       accessibleBranchIds: accessibleBranchIds ?? this.accessibleBranchIds,
       defaultBusinessBranchId:
           defaultBusinessBranchId ?? this.defaultBusinessBranchId,
+      defaultBusinessBranchEntityId:
+          defaultBusinessBranchEntityId ?? this.defaultBusinessBranchEntityId,
       defaultWarehouseBranchId:
           defaultWarehouseBranchId ?? this.defaultWarehouseBranchId,
       permissions: permissions ?? this.permissions,
@@ -201,6 +209,7 @@ class User {
     'avatarUrl': avatarUrl,
     'accessibleBranchIds': accessibleBranchIds,
     'defaultBusinessBranchId': defaultBusinessBranchId,
+    'defaultBusinessBranchEntityId': defaultBusinessBranchEntityId,
     'defaultWarehouseBranchId': defaultWarehouseBranchId,
     'permissions': permissions,
     'activeTenantId': activeTenantId,

@@ -60,8 +60,16 @@ class EntityNotifier extends StateNotifier<EntityState> {
     await box.put('selected_entity_id', entityId);
     await box.put('selected_entity_name', name);
     await box.put('selected_entity_type', type);
-    if (orgId != null) await box.put('selected_org_id', orgId);
-    if (branchId != null) await box.put('selected_branch_id', branchId);
+    if (orgId != null && orgId.trim().isNotEmpty) {
+      await box.put('selected_org_id', orgId);
+    } else {
+      await box.delete('selected_org_id');
+    }
+    if (branchId != null && branchId.trim().isNotEmpty) {
+      await box.put('selected_branch_id', branchId);
+    } else {
+      await box.delete('selected_branch_id');
+    }
 
     state = EntityState(
       entityId: entityId,

@@ -26,14 +26,37 @@ import 'package:zerpai_erp/shared/utils/zerpai_toast.dart';
 import 'package:zerpai_erp/app/providers/org_settings_provider.dart';
 import 'package:zerpai_erp/core/models/org_settings_model.dart';
 import 'package:flutter/foundation.dart';
+import 'package:zerpai_erp/shared/widgets/inputs/favorite_filter_dropdown.dart';
+import 'package:zerpai_erp/modules/purchases/purchase_orders/presentation/widgets/po_item_details_sidebar_widget.dart';
+import 'package:zerpai_erp/modules/purchases/purchase_orders/models/purchases_purchase_orders_order_model.dart';
+import 'package:zerpai_erp/modules/items/items/repositories/items_repository_provider.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:file_picker/file_picker.dart';
+import 'package:dotted_border/dotted_border.dart';
+import 'package:web/web.dart' as web;
+import 'package:zerpai_erp/modules/auth/controller/auth_controller.dart';
+import 'package:zerpai_erp/core/providers/entity_provider.dart';
+import 'package:zerpai_erp/shared/services/api_client.dart';
+import 'package:zerpai_erp/shared/widgets/z_button.dart';
+import 'package:zerpai_erp/shared/widgets/inputs/z_tooltip.dart';
+import 'package:zerpai_erp/shared/providers/lookup_providers.dart';
+import 'package:zerpai_erp/modules/inventory/providers/warehouse_provider.dart';
 
 class _ClearReceiveSelectionIntent extends Intent {
   const _ClearReceiveSelectionIntent();
 }
-// Removed redundant imports after reorganizing above
+
+const _receiveFilterOptions = <FavoriteFilterOption>[
+  FavoriteFilterOption(label: 'All', value: 'all'),
+  FavoriteFilterOption(label: 'In Transit', value: 'intransit'),
+  FavoriteFilterOption(label: 'Received', value: 'received'),
+  FavoriteFilterOption(label: 'Billed', value: 'billed'),
+  FavoriteFilterOption(label: 'Partially Billed', value: 'partially_billed'),
+];
 
 Color _getStatusColor(String status) {
-  switch (status.toLowerCase()) {
+  final clean = status.toLowerCase().replaceAll(' ', '').replaceAll('_', '');
+  switch (clean) {
     case 'received':
       return const Color(0xFF22A95E); // Green
     case 'intransit':
@@ -46,7 +69,14 @@ Color _getStatusColor(String status) {
 }
 
 class PurchasesPurchaseReceivesListScreen extends ConsumerStatefulWidget {
-  const PurchasesPurchaseReceivesListScreen({super.key});
+  final String? initialFilter;
+  final String? initialSelectedId;
+
+  const PurchasesPurchaseReceivesListScreen({
+    super.key,
+    this.initialFilter,
+    this.initialSelectedId,
+  });
 
   @override
   ConsumerState<PurchasesPurchaseReceivesListScreen> createState() =>
@@ -55,7 +85,7 @@ class PurchasesPurchaseReceivesListScreen extends ConsumerStatefulWidget {
 
 class _PurchasesPurchaseReceivesListScreenState
     extends ConsumerState<PurchasesPurchaseReceivesListScreen> {
-  String _selectedView = 'All';
+  FavoriteFilterOption _activeOption = _receiveFilterOptions.first;
   final Set<String> _selectedIds = {};
   String? _activeReceiveId;
 
@@ -86,8 +116,23 @@ class _PurchasesPurchaseReceivesListScreenState
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      ref.invalidate(purchaseReceivesProvider);
+      ref.invalidate(warehousesProvider);
+    });
+    _activeReceiveId = widget.initialSelectedId;
     _initializeColumns();
     _loadColumnSettings();
+    if (widget.initialFilter != null) {
+      final found = _receiveFilterOptions.where(
+        (v) =>
+            v.value.toLowerCase() == widget.initialFilter!.toLowerCase() ||
+            v.label.toLowerCase() == widget.initialFilter!.toLowerCase(),
+      );
+      if (found.isNotEmpty) {
+        _activeOption = found.first;
+      }
+    }
     WidgetsBinding.instance.addPostFrameCallback((_) {
       ref.read(purchaseReceivesProvider.notifier).fetchReceives();
     });
@@ -95,6 +140,7 @@ class _PurchasesPurchaseReceivesListScreenState
 
   @override
   void dispose() {
+    POItemDetailsSidebar.hide();
     _horizontalScrollController.dispose();
     super.dispose();
   }
@@ -567,15 +613,36 @@ class _PurchasesPurchaseReceivesListScreenState
             useTopPadding: false,
             child: receivesAsync.when(
               data: (state) {
-                final sorted = _getSortedList(state.receives);
-                if (sorted.isEmpty) return _buildVirtualizedTable(sorted);
-
+                final filtered = state.receives.where((r) {
+                  final val = _activeOption.value;
+                  if (val == 'all') return true;
+                  if (val == 'intransit')
+                    return r.status
+                            .toLowerCase()
+                            .replaceAll(' ', '')
+                            .replaceAll('_', '') ==
+                        'intransit';
+                  if (val == 'received')
+                    return r.status.toLowerCase() == 'received';
+                  if (val == 'billed') {
+                    final bStatus = r.billStatus.toLowerCase();
+                    return bStatus == 'full' || bStatus == 'billed';
+                  }
+                  if (val == 'partially_billed') {
+                    final bStatus = r.billStatus.toLowerCase();
+                    return bStatus == 'partial' ||
+                        bStatus == 'partially_billed' ||
+                        bStatus == 'partially billed';
+                  }
+                  return true;
+                }).toList();
+                final sorted = _getSortedList(filtered);
                 return Stack(
                   children: [
                     _activeReceiveId == null
                         ? Column(
                             children: [
-                              _buildMainToolbar(),
+                              _buildMainToolbar(sorted),
                               const Divider(
                                 height: 1,
                                 color: AppTheme.borderColor,
@@ -662,7 +729,7 @@ class _PurchasesPurchaseReceivesListScreenState
           cmp = (a.vendorName ?? '').compareTo(b.vendorName ?? '');
           break;
         case 'qty':
-          cmp = a.quantity.compareTo(b.quantity);
+          cmp = _getTotalQuantityDouble(a).compareTo(_getTotalQuantityDouble(b));
           break;
         case 'bill_no':
           cmp = (a.billNo ?? '').compareTo(b.billNo ?? '');
@@ -774,7 +841,7 @@ class _PurchasesPurchaseReceivesListScreenState
     );
   }
 
-  Widget _buildMainToolbar() {
+  Widget _buildMainToolbar(List<PurchaseReceive> receives) {
     return Container(
       height: 64,
       padding: const EdgeInsets.symmetric(horizontal: 32),
@@ -786,6 +853,34 @@ class _PurchasesPurchaseReceivesListScreenState
         children: [
           _buildViewSelector(),
           const Spacer(),
+          InkWell(
+            onTap: () {
+              showDialog(
+                context: context,
+                builder: (context) => _ExtraQuantityDialog(receives: receives),
+              );
+            },
+            borderRadius: BorderRadius.circular(4),
+            child: Container(
+              height: 32,
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                border: Border.all(color: AppTheme.borderColor),
+                borderRadius: BorderRadius.circular(4),
+              ),
+              alignment: Alignment.center,
+              child: Text(
+                'Extra Quantity',
+                style: AppTheme.bodyText.copyWith(
+                  color: AppTheme.textPrimary,
+                  fontSize: 13,
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(width: 12),
           _buildNewButton(),
           const SizedBox(width: 12),
           _buildMoreMenu(),
@@ -830,111 +925,21 @@ class _PurchasesPurchaseReceivesListScreenState
   }
 
   Widget _buildViewSelector({bool isCompact = false}) {
-    return MenuAnchor(
-      alignmentOffset: const Offset(0, 4),
-      style: const MenuStyle(
-        backgroundColor: WidgetStatePropertyAll(Colors.white),
-        surfaceTintColor: WidgetStatePropertyAll(Colors.white),
-        padding: WidgetStatePropertyAll(EdgeInsets.zero),
-        elevation: WidgetStatePropertyAll(8),
-        shape: WidgetStatePropertyAll(
-          RoundedRectangleBorder(
-            borderRadius: BorderRadius.all(Radius.circular(4)),
-          ),
-        ),
-      ),
-      builder: (context, controller, child) {
-        return InkWell(
-          onTap: () {
-            if (controller.isOpen) {
-              controller.close();
-            } else {
-              controller.open();
-            }
-          },
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(
-                _selectedView == 'All'
-                    ? 'All Purchase Receives'
-                    : _selectedView,
-                style: TextStyle(
-                  fontSize: isCompact ? 16 : 24,
-                  fontWeight: FontWeight.bold,
-                  color: const Color(0xFF1F2937),
-                  fontFamily: 'Inter',
-                ),
-              ),
-              const SizedBox(width: 4),
-              const Icon(
-                LucideIcons.chevronDown,
-                size: 18,
-                color: Color(0xFF0088FF),
-              ),
-            ],
-          ),
-        );
-      },
-      menuChildren: [
-        _buildViewMenuItem('All'),
-        _buildViewMenuItem('In Transit'),
-        _buildViewMenuItem('Received'),
-        _buildViewMenuItem('Billed'),
-        _buildViewMenuItem('Partially Billed'),
-        const Divider(
-          height: 1,
-          indent: 0,
-          endIndent: 0,
-          color: Color(0xFFF3F4F6),
-        ),
-        MenuItemButton(
-          onPressed: () {},
-          style: ZTableMoreMenu.menuItemButtonStyle(),
-          child: const Row(
-            children: [
-              Icon(LucideIcons.plusCircle, size: 16, color: Color(0xFF0088FF)),
-              const SizedBox(width: 12),
-              Text(
-                'New Custom View',
-                style: TextStyle(
-                  color: Color(0xFF0088FF),
-                  fontSize: 13,
-                  fontWeight: FontWeight.w500,
-                ),
-              ),
-            ],
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _buildViewMenuItem(String label) {
-    final isActive = _selectedView == label;
-    return MenuItemButton(
-      onPressed: () {
+    return FavoriteFilterDropdown(
+      moduleName: 'purchase_receives',
+      options: _receiveFilterOptions,
+      selectedOption: _activeOption,
+      isCompact: isCompact,
+      onChanged: (opt) {
         setState(() {
-          _selectedView = label;
+          _activeOption = opt;
         });
       },
-      style: ZTableMoreMenu.menuItemButtonStyle(isActive: isActive),
-      child: Row(
-        children: [
-          Expanded(child: Text(label, style: const TextStyle(fontSize: 14))),
-          Icon(
-            LucideIcons.star,
-            size: 14,
-            color: isActive ? Colors.white70 : const Color(0xFFD1D5DB),
-          ),
-        ],
-      ),
     );
   }
 
   Widget _buildNewButton({bool isIconOnly = false}) {
-    final orgId =
-        GoRouterState.of(context).pathParameters['orgSystemId'] ?? '0000000000';
+    final orgId = GoRouterState.of(context).pathParameters['orgSystemId'] ?? '';
     if (isIconOnly) {
       return Container(
         width: 32,
@@ -1104,9 +1109,9 @@ class _PurchasesPurchaseReceivesListScreenState
           const SizedBox(width: 12),
           ..._visibleColumns.map((colId) {
             final width = columnWidths[colId]!;
-            final align = colId == 'qty'
-                ? TextAlign.right
-                : (colId == 'billed' ? TextAlign.center : TextAlign.left);
+            final align = (colId == 'qty' || colId == 'billed')
+                ? TextAlign.center
+                : TextAlign.left;
 
             return _ResizableHeaderCell(
               width: width,
@@ -1218,7 +1223,7 @@ class _PurchasesPurchaseReceivesListScreenState
                   ),
                 ),
                 Text(
-                  receive.quantity.toStringAsFixed(2),
+                  _getTotalQuantity(receive),
                   style: const TextStyle(
                     fontSize: 14,
                     fontWeight: FontWeight.w600,
@@ -1329,9 +1334,9 @@ class _PurchasesPurchaseReceivesListScreenState
 
   Widget _buildCell(PurchaseReceive receive, String colId, {double? width}) {
     Widget content;
-    TextAlign align = colId == 'billed'
+    TextAlign align = (colId == 'billed' || colId == 'qty')
         ? TextAlign.center
-        : (colId == 'qty' ? TextAlign.right : TextAlign.left);
+        : TextAlign.left;
 
     switch (colId) {
       case 'date':
@@ -1352,9 +1357,23 @@ class _PurchasesPurchaseReceivesListScreenState
         );
         break;
       case 'po#':
-        content = Text(
-          receive.purchaseOrderNumber ?? '-',
-          style: AppTheme.tableCell.copyWith(color: AppTheme.primaryBlue),
+        final orgId =
+            GoRouterState.of(context).pathParameters['orgSystemId'] ?? '';
+        content = InkWell(
+          onTap:
+              (receive.purchaseOrderId == null ||
+                  receive.purchaseOrderId!.isEmpty)
+              ? null
+              : () => context.go(
+                  '/$orgId/purchases/purchase-orders/${receive.purchaseOrderId}',
+                ),
+          child: Text(
+            receive.purchaseOrderNumber ?? '-',
+            style: AppTheme.tableCell.copyWith(
+              color: AppTheme.primaryBlue,
+              fontWeight: FontWeight.w500,
+            ),
+          ),
         );
         break;
       case 'vendor':
@@ -1371,7 +1390,34 @@ class _PurchasesPurchaseReceivesListScreenState
         );
         break;
       case 'billed':
-        content = const Icon(Icons.circle, size: 8, color: Color(0xFFE5E7EB));
+        Widget ball;
+        final bStatus = receive.billStatus.toLowerCase();
+        if (bStatus == 'full' || bStatus == 'billed') {
+          ball = const Icon(Icons.circle, color: Colors.green, size: 12);
+        } else if (bStatus == 'partial' ||
+            bStatus == 'partially billed' ||
+            bStatus == 'partially_billed') {
+          ball = Stack(
+            alignment: Alignment.center,
+            children: [
+              const Icon(Icons.circle_outlined, color: Colors.green, size: 12),
+              ClipRect(
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  widthFactor: 0.5,
+                  child: const Icon(
+                    Icons.circle,
+                    color: Colors.green,
+                    size: 12,
+                  ),
+                ),
+              ),
+            ],
+          );
+        } else {
+          ball = const Icon(Icons.circle, color: Colors.grey, size: 12);
+        }
+        content = Center(child: ball);
         break;
       case 'qty':
         content = Text(_getTotalQuantity(receive), style: AppTheme.tableCell);
@@ -1422,27 +1468,39 @@ class _PurchasesPurchaseReceivesListScreenState
                 ? Alignment.center
                 : Alignment.centerLeft),
       child: DefaultTextStyle(
-        style: AppTheme.tableCell,
-        child: _shouldWrapText
-            ? content
-            : SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                physics: const NeverScrollableScrollPhysics(),
-                child: content,
-              ),
+        style: AppTheme.tableCell.copyWith(
+          overflow: _shouldWrapText
+              ? TextOverflow.visible
+              : TextOverflow.ellipsis,
+        ),
+        maxLines: _shouldWrapText ? null : 1,
+        softWrap: _shouldWrapText,
+        child: content,
       ),
     );
   }
 
-  String _getTotalQuantity(PurchaseReceive receive) {
-    if (receive.quantity > 0) return receive.quantity.toStringAsFixed(2);
+  String _formatQuantity(double value) {
+    final intVal = value.toInt();
+    return value == intVal ? intVal.toString() : value.toStringAsFixed(2);
+  }
+
+  double _getTotalQuantityDouble(PurchaseReceive receive) {
     double total = 0;
     for (var item in receive.items) {
-      for (var batch in item.batches) {
-        total += batch.quantity;
+      if (item.batches.isNotEmpty) {
+        total += item.batches.fold<double>(0, (sum, b) => sum + b.quantity + b.foc);
+      } else {
+        total += item.quantityToReceive;
       }
     }
-    return total > 0 ? total.toStringAsFixed(2) : '0.00';
+    if (total > 0) return total;
+    return receive.quantity;
+  }
+
+  String _getTotalQuantity(PurchaseReceive receive) {
+    final total = _getTotalQuantityDouble(receive);
+    return total > 0 ? _formatQuantity(total) : '0';
   }
 
   Widget _buildEmptyState() {
@@ -1482,15 +1540,303 @@ class _PurchaseReceiveDetailPanelState
   bool _showPdfView = false;
   int _activeTabIndex = 0;
   String? _localStatus;
-  bool _isTabsExpanded = true;
+  bool _isTabsExpanded = false;
   final Set<String> _expandedItems = {};
   bool _isBatchesExpanded = true;
+
+  bool _showCommentsSidebar = false;
+  final LayerLink _attachmentBadgeLink = LayerLink();
+  OverlayEntry? _attachmentListOverlay;
+  List<Map<String, dynamic>> _receiveAttachments = [];
+  bool _isLoadingAttachments = false;
+
+  String? _lastLoadedReceiveId;
+  List<Map<String, dynamic>>? _poBills;
+  List<Map<String, dynamic>>? _poReceives;
+  String? _poStatus;
+
+  Future<void> _loadAdditionalData(PurchaseReceive receive) async {
+    if (receive.purchaseOrderId == null || receive.purchaseOrderId!.isEmpty) {
+      return;
+    }
+    try {
+      final supabase = Supabase.instance.client;
+
+      // 1. Fetch the Purchase Order to get its actual status
+      final poResp = await supabase
+          .from('purchase_orders')
+          .select('status, order_date')
+          .eq('id', receive.purchaseOrderId!)
+          .maybeSingle();
+
+      // 2. Fetch all receives for this PO to perform FIFO allocation
+      final receivesResp = await supabase
+          .from('purchase_receives')
+          .select(
+            'id, purchase_receive_number, received_date, status, purchase_receive_items(item_id, quantity_to_receive)',
+          )
+          .eq('purchase_order_id', receive.purchaseOrderId!)
+          .order('created_at', ascending: true);
+
+      // 3. Fetch all bills for this PO
+      final billsResp = await supabase
+          .from('bills')
+          .select(
+            'id, bill_number, order_number, bill_date, status, grand_total, due_date, bill_items(product_id, quantity)',
+          )
+          .ilike('order_number', '%${receive.purchaseOrderNumber ?? ''}%')
+          .order('created_at', ascending: true);
+
+      final normalizedPoNum = (receive.purchaseOrderNumber ?? '').trim().toLowerCase();
+      final rawBills = (billsResp as List<dynamic>?)
+              ?.map((e) => Map<String, dynamic>.from(e as Map))
+              .toList() ??
+          [];
+      final filteredBills = rawBills.where((b) {
+        final orderNumStr = (b['order_number'] ?? '').toString().toLowerCase();
+        final parts = orderNumStr.split(',').map((p) => p.trim()).toList();
+        return parts.contains(normalizedPoNum);
+      }).toList();
+
+      if (mounted) {
+        setState(() {
+          _poStatus = poResp != null ? poResp['status'] as String? : null;
+          _poReceives = (receivesResp as List<dynamic>?)
+              ?.map((e) => Map<String, dynamic>.from(e as Map))
+              .toList();
+          _poBills = filteredBills;
+        });
+      }
+    } catch (e) {
+      debugPrint('Error loading additional receive data: $e');
+    }
+  }
+
+  Future<void> _loadReceiveAttachments(String? receiveId) async {
+    if (receiveId == null || receiveId.isEmpty) return;
+    if (!mounted) return;
+    setState(() {
+      _isLoadingAttachments = true;
+    });
+    try {
+      final supabase = Supabase.instance.client;
+      final res = await supabase
+          .from('purchase_receive_attachments')
+          .select('id, file_name, file_path, file_size, file_type, uploaded_at')
+          .eq('purchase_receive_id', receiveId)
+          .order('uploaded_at', ascending: false);
+      if (mounted) {
+        setState(() {
+          _receiveAttachments = (res as List<dynamic>)
+              .map((e) => Map<String, dynamic>.from(e as Map))
+              .toList();
+          _isLoadingAttachments = false;
+        });
+      }
+    } catch (e) {
+      debugPrint('Error loading receive attachments: $e');
+      if (mounted) {
+        setState(() {
+          _isLoadingAttachments = false;
+        });
+      }
+    }
+  }
+
+  void _toggleAttachmentListOverlay(PurchaseReceive receive) {
+    if (_attachmentListOverlay != null) {
+      _attachmentListOverlay?.remove();
+      _attachmentListOverlay = null;
+      setState(() {});
+      return;
+    }
+
+    _attachmentListOverlay = OverlayEntry(
+      builder: (context) => Stack(
+        children: [
+          Positioned.fill(
+            child: GestureDetector(
+              onTap: () {
+                _attachmentListOverlay?.remove();
+                _attachmentListOverlay = null;
+                setState(() {});
+              },
+              behavior: HitTestBehavior.opaque,
+              child: Container(color: Colors.transparent),
+            ),
+          ),
+          CompositedTransformFollower(
+            link: _attachmentBadgeLink,
+            showWhenUnlinked: false,
+            targetAnchor: Alignment.bottomRight,
+            followerAnchor: Alignment.topRight,
+            offset: const Offset(-8, 4),
+            child: Material(
+              color: Colors.transparent,
+              child: _ReceiveAttachmentOverlayContent(
+                receive: receive,
+                ref: ref,
+                onRefresh: () => _loadReceiveAttachments(receive.id),
+                onClose: () {
+                  _attachmentListOverlay?.remove();
+                  _attachmentListOverlay = null;
+                  setState(() {});
+                },
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+    Overlay.of(context).insert(_attachmentListOverlay!);
+    setState(() {});
+  }
+
+  String _getReceiveBillStatus(PurchaseReceive receive) {
+    if (_poBills == null || _poReceives == null) {
+      return 'Not Billed Yet';
+    }
+
+    final Map<String, double> billedQuantities = {};
+    for (final bill in _poBills!) {
+      final statusStr = bill['status']?.toString().toLowerCase() ?? '';
+      if (statusStr == 'void') continue;
+
+      final items = bill['bill_items'] as List<dynamic>? ?? [];
+      for (final item in items) {
+        final prodId = item['product_id']?.toString() ?? '';
+        final qty =
+            double.tryParse(item['quantity']?.toString() ?? '0.0') ?? 0.0;
+        billedQuantities[prodId] = (billedQuantities[prodId] ?? 0.0) + qty;
+      }
+    }
+
+    double totalReceiveQty = 0.0;
+    double totalBilledForThisReceive = 0.0;
+
+    for (final rx in _poReceives!) {
+      final rxId = rx['id']?.toString() ?? '';
+      final rxItems = rx['purchase_receive_items'] as List<dynamic>? ?? [];
+
+      final isTargetReceive = (rxId == receive.id);
+
+      for (final item in rxItems) {
+        final prodId = item['item_id']?.toString() ?? '';
+        final qtyToReceive =
+            double.tryParse(item['quantity_to_receive']?.toString() ?? '0.0') ??
+            0.0;
+
+        if (isTargetReceive) {
+          totalReceiveQty += qtyToReceive;
+        }
+
+        final availableBilled = billedQuantities[prodId] ?? 0.0;
+        final allocated = availableBilled >= qtyToReceive
+            ? qtyToReceive
+            : availableBilled;
+
+        billedQuantities[prodId] = availableBilled - allocated;
+
+        if (isTargetReceive) {
+          totalBilledForThisReceive += allocated;
+        }
+      }
+    }
+
+    if (totalReceiveQty <= 0.0) {
+      return 'Not Billed Yet';
+    }
+    if (totalBilledForThisReceive <= 0.0) {
+      return 'Not Billed Yet';
+    }
+    if (totalBilledForThisReceive < totalReceiveQty) {
+      return 'Partially Billed';
+    }
+    return 'Billed';
+  }
+
+  double _getItemBilledQty(PurchaseReceive receive, String? itemId) {
+    if (itemId == null || itemId.isEmpty) return 0.0;
+    if (_poBills == null || _poReceives == null) return 0.0;
+
+    final Map<String, double> billedQuantities = {};
+    for (final bill in _poBills!) {
+      final statusStr = bill['status']?.toString().toLowerCase() ?? '';
+      if (statusStr == 'void') continue;
+
+      final items = bill['bill_items'] as List<dynamic>? ?? [];
+      for (final item in items) {
+        final prodId = item['product_id']?.toString() ?? '';
+        final qty =
+            double.tryParse(item['quantity']?.toString() ?? '0.0') ?? 0.0;
+        billedQuantities[prodId] = (billedQuantities[prodId] ?? 0.0) + qty;
+      }
+    }
+
+    double itemBilledForThisReceive = 0.0;
+
+    for (final rx in _poReceives!) {
+      final rxId = rx['id']?.toString() ?? '';
+      final rxItems = rx['purchase_receive_items'] as List<dynamic>? ?? [];
+
+      final isTargetReceive = (rxId == receive.id);
+
+      for (final item in rxItems) {
+        final prodId = item['item_id']?.toString() ?? '';
+        final qtyToReceive =
+            double.tryParse(item['quantity_to_receive']?.toString() ?? '0.0') ??
+            0.0;
+
+        final availableBilled = billedQuantities[prodId] ?? 0.0;
+        final allocated = availableBilled >= qtyToReceive
+            ? qtyToReceive
+            : availableBilled;
+
+        billedQuantities[prodId] = availableBilled - allocated;
+
+        if (isTargetReceive && prodId == itemId) {
+          itemBilledForThisReceive += allocated;
+        }
+      }
+    }
+
+    return itemBilledForThisReceive;
+  }
+
+  String _fmtQty(double value) {
+    final intVal = value.toInt();
+    return value == intVal ? intVal.toString() : value.toStringAsFixed(2);
+  }
+
+  Color _getPoStatusColor(String status) {
+    final clean = status.toLowerCase().trim();
+    if (clean == 'closed' || clean == 'received') {
+      return const Color(0xFF22A95E); // Green
+    }
+    if (clean == 'issued' || clean == 'open') {
+      return const Color(0xFF0088FF); // Blue
+    }
+    if (clean == 'draft') {
+      return Colors.grey;
+    }
+    return const Color(0xFF6B7280);
+  }
 
   @override
   Widget build(BuildContext context) {
     final receiveAsync = ref.watch(purchaseReceiveByIdProvider(widget.id));
+    receiveAsync.whenData((receive) {
+      if (receive != null && _lastLoadedReceiveId != receive.id) {
+        _lastLoadedReceiveId = receive.id;
+        _isTabsExpanded = false;
+        Future.microtask(() {
+          _loadAdditionalData(receive);
+          _loadReceiveAttachments(receive.id);
+        });
+      }
+    });
 
-    return Column(
+    Widget detailContent = Column(
       children: [
         Container(
           height: 64,
@@ -1513,37 +1859,62 @@ class _PurchaseReceiveDetailPanelState
                         ),
                       ),
                       const Spacer(),
-                      IconButton(
-                        onPressed: () {},
-                        icon: const Icon(
-                          LucideIcons.paperclip,
-                          size: 18,
-                          color: AppTheme.textSecondary,
+                      CompositedTransformTarget(
+                        link: _attachmentBadgeLink,
+                        child: InkWell(
+                          onTap: () => _toggleAttachmentListOverlay(receive),
+                          borderRadius: BorderRadius.circular(6),
+                          child: Container(
+                            height: 34,
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                            ),
+                            decoration: BoxDecoration(
+                              color: Colors.white,
+                              borderRadius: BorderRadius.circular(6),
+                              border: Border.all(
+                                color: const Color(0xFFE5E7EB),
+                              ),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(
+                                  LucideIcons.paperclip,
+                                  size: 15,
+                                  color: AppTheme.textSecondary,
+                                ),
+                                if (_receiveAttachments.isNotEmpty) ...[
+                                  const SizedBox(width: 6),
+                                  Text(
+                                    '${_receiveAttachments.length}',
+                                    style: const TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w600,
+                                      color: AppTheme.textPrimary,
+                                    ),
+                                  ),
+                                ],
+                              ],
+                            ),
+                          ),
                         ),
-                        padding: EdgeInsets.zero,
-                        constraints: const BoxConstraints(),
                       ),
-                      const SizedBox(width: 20),
-                      IconButton(
-                        onPressed: () {},
-                        icon: const Icon(
-                          LucideIcons.messageSquare,
-                          size: 18,
-                          color: AppTheme.textSecondary,
-                        ),
-                        padding: EdgeInsets.zero,
-                        constraints: const BoxConstraints(),
+                      const SizedBox(width: 8),
+                      _ActionSquare(
+                        icon: LucideIcons.history,
+                        color: AppTheme.textSecondary,
+                        onTap: () {
+                          setState(() {
+                            _showCommentsSidebar = !_showCommentsSidebar;
+                          });
+                        },
                       ),
-                      const SizedBox(width: 20),
-                      IconButton(
-                        onPressed: widget.onClose,
-                        icon: const Icon(
-                          LucideIcons.x,
-                          size: 20,
-                          color: AppTheme.errorRed,
-                        ),
-                        padding: EdgeInsets.zero,
-                        constraints: const BoxConstraints(),
+                      const SizedBox(width: 8),
+                      _ActionSquare(
+                        icon: LucideIcons.x,
+                        color: AppTheme.errorRed,
+                        onTap: widget.onClose,
                       ),
                     ],
                   ),
@@ -1559,62 +1930,78 @@ class _PurchaseReceiveDetailPanelState
             border: Border(bottom: BorderSide(color: AppTheme.borderColor)),
           ),
           child: receiveAsync.when(
-            data: (receive) => receive == null
-                ? const SizedBox.shrink()
-                : Row(
-                    children: [
-                      _buildToolbarButton(
-                        LucideIcons.edit,
-                        'Edit',
-                        onPressed: () {
-                          final orgId = GoRouterState.of(
-                            context,
-                          ).pathParameters['orgSystemId']!;
-                          context.pushNamed(
-                            AppRoutes.purchaseReceivesEdit,
-                            pathParameters: {
-                              'orgSystemId': orgId,
-                              'id': receive.id!,
-                            },
-                          );
+            data: (receive) {
+              if (receive == null) return const SizedBox.shrink();
+              final currentStatus = (_localStatus ?? receive.status)
+                  .toLowerCase()
+                  .replaceAll(' ', '')
+                  .replaceAll('_', '');
+              return Row(
+                children: [
+                  _buildToolbarButton(
+                    LucideIcons.edit,
+                    'Edit',
+                    onPressed: () {
+                      final orgId = GoRouterState.of(
+                        context,
+                      ).pathParameters['orgSystemId']!;
+                      context.pushNamed(
+                        AppRoutes.purchaseReceivesEdit,
+                        pathParameters: {
+                          'orgSystemId': orgId,
+                          'id': receive.id!,
                         },
-                      ),
-                      _buildDivider(),
-                      _buildPdfPrintDropdown(receive),
-                      _buildDivider(),
-                      _buildToolbarButton(
-                        LucideIcons.fileText,
-                        'Convert to Bill',
-                        onPressed: () {
-                          // [Planned] Convert to bill — see todo.md
-                        },
-                      ),
-                      _buildDivider(),
-                      if ((_localStatus ?? receive.status).toLowerCase() ==
-                              'draft' ||
-                          (_localStatus ?? receive.status).toLowerCase() ==
-                              'intransit')
-                        _buildToolbarButton(
-                          LucideIcons.checkCircle,
-                          'Mark as Received',
-                          onPressed: () => _updateStatus(receive, 'RECEIVED'),
-                        ),
-                      if ((_localStatus ?? receive.status).toLowerCase() ==
-                          'received')
-                        _buildToolbarButton(
-                          LucideIcons.truck,
-                          'Mark as In Transit',
-                          onPressed: () => _updateStatus(receive, 'INTRANSIT'),
-                        ),
-
-                      _buildToolbarButton(
-                        LucideIcons.trash2,
-                        'Delete',
-                        color: AppTheme.errorRed,
-                        onPressed: () => _deleteReceive(receive.id!),
-                      ),
-                    ],
+                      );
+                    },
                   ),
+                  _buildDivider(),
+                  _buildPdfPrintDropdown(receive),
+                  _buildDivider(),
+                  if (!(currentStatus == 'received' &&
+                      _getReceiveBillStatus(receive).toLowerCase() ==
+                          'billed')) ...[
+                    _buildToolbarButton(
+                      LucideIcons.fileText,
+                      'Convert to Bill',
+                      onPressed: () {
+                        final orgId = GoRouterState.of(
+                          context,
+                        ).pathParameters['orgSystemId']!;
+                        context.pushNamed(
+                          AppRoutes.billsCreate,
+                          pathParameters: {'orgSystemId': orgId},
+                          queryParameters: {'receiveId': receive.id!},
+                        );
+                      },
+                    ),
+                    _buildDivider(),
+                  ],
+                  if (currentStatus == 'draft' ||
+                      currentStatus == 'intransit') ...[
+                    _buildToolbarButton(
+                      LucideIcons.checkCircle,
+                      'Mark as Received',
+                      onPressed: () => _updateStatus(receive, 'RECEIVED'),
+                    ),
+                    _buildDivider(),
+                  ],
+                  if (currentStatus == 'received') ...[
+                    _buildToolbarButton(
+                      LucideIcons.truck,
+                      'Mark as In Transit',
+                      onPressed: () => _updateStatus(receive, 'INTRANSIT'),
+                    ),
+                    _buildDivider(),
+                  ],
+                  _buildToolbarButton(
+                    LucideIcons.trash2,
+                    'Delete',
+                    color: AppTheme.errorRed,
+                    onPressed: () => _deleteReceive(receive.id!),
+                  ),
+                ],
+              );
+            },
             loading: () => const SizedBox.shrink(),
             error: (_, __) => const SizedBox.shrink(),
           ),
@@ -1624,18 +2011,20 @@ class _PurchaseReceiveDetailPanelState
             data: (receive) {
               if (receive == null)
                 return const Center(child: Text('Purchase receive not found'));
-              return Column(
-                children: [
-                  const SizedBox(height: 16),
-                  _buildDetailTabs(receive),
-                  _buildToggleRow(),
-                  Expanded(
-                    child: _showPdfView
-                        ? _PurchaseReceivePdfView(receive: receive)
-                        : _buildStandardView(receive),
-                  ),
-                ],
-              );
+              if (_showPdfView) {
+                return Column(
+                  children: [
+                    _buildToggleRow(),
+                    Expanded(
+                      child: _PurchaseReceivePdfView(
+                        receive: receive,
+                        billStatus: _getReceiveBillStatus(receive),
+                      ),
+                    ),
+                  ],
+                );
+              }
+              return _buildStandardView(receive);
             },
             loading: () => const Center(child: CircularProgressIndicator()),
             error: (err, _) => Center(child: Text('Error: $err')),
@@ -1643,6 +2032,25 @@ class _PurchaseReceiveDetailPanelState
         ),
       ],
     );
+
+    if (_showCommentsSidebar) {
+      final receive = receiveAsync.valueOrNull;
+      return Row(
+        children: [
+          Expanded(child: detailContent),
+          if (receive != null) ...[
+            const VerticalDivider(
+              width: 1,
+              thickness: 1,
+              color: AppTheme.borderLight,
+            ),
+            _buildCommentsSidebar(receive),
+          ],
+        ],
+      );
+    } else {
+      return detailContent;
+    }
   }
 
   Future<void> _updateStatus(PurchaseReceive receive, String status) async {
@@ -1673,17 +2081,52 @@ class _PurchaseReceiveDetailPanelState
     String label, {
     VoidCallback? onPressed,
     Color? color,
+    bool hasDropdownArrow = false,
   }) {
-    return TextButton.icon(
-      onPressed: onPressed,
-      icon: Icon(icon, size: 14, color: color ?? AppTheme.textSubtle),
-      label: Text(
-        label,
-        style: TextStyle(fontSize: 13, color: color ?? AppTheme.textSubtle),
-      ),
-      style: TextButton.styleFrom(
-        padding: const EdgeInsets.symmetric(horizontal: 12),
-      ),
+    final btnColor = color ?? AppTheme.textSubtle;
+    bool isHovered = false;
+    return StatefulBuilder(
+      builder: (context, setState) {
+        return MouseRegion(
+          onEnter: (_) => setState(() => isHovered = true),
+          onExit: (_) => setState(() => isHovered = false),
+          cursor: SystemMouseCursors.click,
+          child: GestureDetector(
+            onTap: onPressed,
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 100),
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+              decoration: BoxDecoration(
+                color: isHovered ? Colors.white : Colors.transparent,
+                border: Border.all(
+                  color: isHovered ? const Color(0xFFD3D9E3) : Colors.transparent,
+                  width: 1,
+                ),
+                borderRadius: BorderRadius.circular(4),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(icon, size: 14, color: btnColor),
+                  const SizedBox(width: 6),
+                  Text(
+                    label,
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w500,
+                      color: btnColor,
+                    ),
+                  ),
+                  if (hasDropdownArrow) ...[
+                    const SizedBox(width: 4),
+                    Icon(LucideIcons.chevronDown, size: 12, color: btnColor),
+                  ],
+                ],
+              ),
+            ),
+          ),
+        );
+      },
     );
   }
 
@@ -1718,8 +2161,6 @@ class _PurchaseReceiveDetailPanelState
       margin: const EdgeInsets.symmetric(horizontal: 8),
     );
   }
-
-
 
   Widget _buildPdfPrintDropdown(PurchaseReceive receive) {
     final orgSettings = ref.read(orgSettingsProvider).asData?.value;
@@ -1979,9 +2420,24 @@ class _PurchaseReceiveDetailPanelState
                             _pwDataCell('${e.key + 1}'),
                             _pwDataCell(e.value.itemName),
                             _pwDataCell(
-                              e.value.batches
-                                  .fold<double>(0, (sum, b) => sum + b.quantity)
-                                  .toStringAsFixed(2),
+                              (() {
+                                final totalQty = e.value.batches.isNotEmpty
+                                    ? e.value.batches.fold<double>(
+                                        0,
+                                        (sum, b) => sum + b.quantity,
+                                      )
+                                    : e.value.quantityToReceive;
+                                final totalFoc = e.value.batches.isNotEmpty
+                                    ? e.value.batches.fold<double>(
+                                        0,
+                                        (sum, b) => sum + b.foc,
+                                      )
+                                    : 0.0;
+                                final displaySum = totalQty + totalFoc;
+                                return totalFoc > 0
+                                    ? '${_fmtQty(displaySum)} pcs\n(${_fmtQty(totalQty)}pcs + ${_fmtQty(totalFoc)}foc)'
+                                    : '${_fmtQty(displaySum)} pcs';
+                              })(),
                               align: pw.Alignment.centerRight,
                             ),
                           ],
@@ -1991,7 +2447,11 @@ class _PurchaseReceiveDetailPanelState
                   ),
                 ],
               ),
-              if (receive.status.toLowerCase() == 'intransit')
+              if (receive.status
+                      .toLowerCase()
+                      .replaceAll(' ', '')
+                      .replaceAll('_', '') ==
+                  'intransit')
                 pw.Positioned(
                   top: 20,
                   left: -20,
@@ -2075,11 +2535,13 @@ class _PurchaseReceiveDetailPanelState
     );
   }
 
-  Widget _buildDetailTabs(PurchaseReceive receive) {
+  Widget _buildDetailTabs(PurchaseReceive receive, {bool inScrollView = false}) {
     final hasPurchaseOrder = receive.purchaseOrderId != null;
 
     return Container(
-      margin: const EdgeInsets.symmetric(horizontal: 16),
+      margin: EdgeInsets.symmetric(
+        horizontal: inScrollView ? 0 : 16,
+      ),
       decoration: BoxDecoration(
         color: Colors.white,
         border: Border.all(color: const Color(0xFFE5E7EB)),
@@ -2106,7 +2568,7 @@ class _PurchaseReceiveDetailPanelState
                   ),
                   _buildDropdownOption(
                     'Associated bills',
-                    0, // [Planned] Fetch real bills count — see todo.md
+                    _poBills?.length ?? 0,
                     _activeTabIndex == 1,
                     () => setState(() {
                       _activeTabIndex = 1;
@@ -2269,7 +2731,7 @@ class _PurchaseReceiveDetailPanelState
                 flex: 3,
                 child: InkWell(
                   onTap: () => context.go(
-                    '/$orgId/purchases/orders/${receive.purchaseOrderId}',
+                    '/$orgId/purchases/purchase-orders/${receive.purchaseOrderId}',
                   ),
                   child: Text(
                     receive.purchaseOrderNumber ?? '-',
@@ -2293,10 +2755,10 @@ class _PurchaseReceiveDetailPanelState
               Expanded(
                 flex: 3,
                 child: Text(
-                  (_localStatus ?? receive.status).toUpperCase(),
+                  (_poStatus ?? receive.status).toUpperCase(),
                   style: TextStyle(
                     fontSize: 13,
-                    color: _getStatusColor(_localStatus ?? receive.status),
+                    color: _getPoStatusColor(_poStatus ?? receive.status),
                     fontWeight: FontWeight.w600,
                   ),
                 ),
@@ -2309,16 +2771,176 @@ class _PurchaseReceiveDetailPanelState
   }
 
   Widget _buildBillsTable(PurchaseReceive receive) {
-    // For now, return empty state as we don't have a direct provider for bills by receive ID
-    return _buildEmptyState('No associated bills found');
+    if (_poBills == null || _poBills!.isEmpty) {
+      return _buildEmptyState('No associated bills found');
+    }
+    final orgId = GoRouterState.of(context).pathParameters['orgSystemId']!;
+    return Column(
+      children: [
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+          color: const Color(0xFFF9FAFB),
+          child: Row(
+            children: const [
+              Expanded(
+                flex: 3,
+                child: Text(
+                  'BILL#',
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                    color: Color(0xFF6B7280),
+                  ),
+                ),
+              ),
+              Expanded(
+                flex: 3,
+                child: Text(
+                  'Date',
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                    color: Color(0xFF6B7280),
+                  ),
+                ),
+              ),
+              Expanded(
+                flex: 2,
+                child: Text(
+                  'Status',
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                    color: Color(0xFF6B7280),
+                  ),
+                ),
+              ),
+              Expanded(
+                flex: 2,
+                child: Text(
+                  'Amount',
+                  textAlign: TextAlign.right,
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                    color: Color(0xFF6B7280),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+        ..._poBills!.map((bill) {
+          final billId = bill['id']?.toString() ?? '';
+          final billNo = bill['bill_number']?.toString() ?? '-';
+          final billDateStr = bill['bill_date']?.toString();
+          DateTime? billDate;
+          if (billDateStr != null) {
+            billDate = DateTime.tryParse(billDateStr);
+          }
+          final status = bill['status']?.toString() ?? 'draft';
+          final grandTotal =
+              double.tryParse(
+                bill['grand_total']?.toString() ??
+                    bill['total']?.toString() ??
+                    '0.0',
+              ) ??
+              0.0;
+
+          Color statusColor;
+          switch (status.toLowerCase()) {
+            case 'paid':
+              statusColor = const Color(0xFF22A95E); // Green
+              break;
+            case 'open':
+            case 'overdue':
+              statusColor = const Color(0xFFFF8800); // Orange
+              break;
+            case 'void':
+              statusColor = Colors.red;
+              break;
+            default:
+              statusColor = Colors.grey;
+          }
+
+          return Container(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+            decoration: const BoxDecoration(
+              border: Border(top: BorderSide(color: Color(0xFFF3F4F6))),
+            ),
+            child: Row(
+              children: [
+                Expanded(
+                  flex: 3,
+                  child: InkWell(
+                    onTap: billId.isEmpty
+                        ? null
+                        : () => context.go('/$orgId/purchases/bills/$billId'),
+                    child: Text(
+                      billNo,
+                      style: const TextStyle(
+                        fontSize: 13,
+                        color: AppTheme.primaryBlue,
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                  ),
+                ),
+                Expanded(
+                  flex: 3,
+                  child: Text(
+                    billDate != null
+                        ? DateFormat('dd-MM-yyyy').format(billDate)
+                        : '-',
+                    style: const TextStyle(fontSize: 13),
+                  ),
+                ),
+                Expanded(
+                  flex: 2,
+                  child: Text(
+                    status.toUpperCase(),
+                    style: TextStyle(
+                      fontSize: 13,
+                      color: statusColor,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+                Expanded(
+                  flex: 2,
+                  child: Text(
+                    '₹${grandTotal.toStringAsFixed(2)}',
+                    textAlign: TextAlign.right,
+                    style: const TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          );
+        }).toList(),
+      ],
+    );
   }
 
   Widget _buildStandardView(PurchaseReceive receive) {
+    final bStatus = _getReceiveBillStatus(receive);
+    final bColor = bStatus == 'Billed'
+        ? const Color(0xFF22A95E) // Green
+        : bStatus == 'Partially Billed'
+        ? const Color(0xFFFF8800) // Orange
+        : const Color(0xFF6B7280); // Gray
+
     return SingleChildScrollView(
       padding: const EdgeInsets.symmetric(horizontal: 32, vertical: 24),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          _buildDetailTabs(receive, inScrollView: true),
+          _buildToggleRow(inScrollView: true),
+          const SizedBox(height: 16),
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -2368,6 +2990,7 @@ class _PurchaseReceiveDetailPanelState
                   ),
                 ],
               ),
+              const SizedBox(width: 64),
             ],
           ),
           const SizedBox(height: 40),
@@ -2385,24 +3008,33 @@ class _PurchaseReceiveDetailPanelState
                       _getStatusColor(_localStatus ?? receive.status),
                     ),
                     const SizedBox(height: 12),
-                    _buildStatusRow(
-                      'Bill',
-                      'Billed',
-                      const Color(0xFF0088FF),
-                      isLabelOnly: true,
-                    ),
+                    _buildStatusRow('Bill', bStatus, bColor, isLabelOnly: true),
                   ],
                 ),
               ),
-              const SizedBox(width: 64),
+              const SizedBox(width: 120),
               _buildInfoSection(
                 'PURCHASE ORDER#',
-                Text(
-                  receive.purchaseOrderNumber ?? '-',
-                  style: const TextStyle(
-                    fontSize: 14,
-                    color: Color(0xFF0088FF),
-                    fontWeight: FontWeight.w500,
+                InkWell(
+                  onTap:
+                      (receive.purchaseOrderId == null ||
+                          receive.purchaseOrderId!.isEmpty)
+                      ? null
+                      : () {
+                          final orgId = GoRouterState.of(
+                            context,
+                          ).pathParameters['orgSystemId']!;
+                          context.go(
+                            '/$orgId/purchases/purchase-orders/${receive.purchaseOrderId}',
+                          );
+                        },
+                  child: Text(
+                    receive.purchaseOrderNumber ?? '-',
+                    style: const TextStyle(
+                      fontSize: 14,
+                      color: Color(0xFF0088FF),
+                      fontWeight: FontWeight.w500,
+                    ),
                   ),
                 ),
               ),
@@ -2468,14 +3100,16 @@ class _PurchaseReceiveDetailPanelState
         if (_isBatchesExpanded) ...[
           const SizedBox(height: 16),
           ...() {
-            final Map<String, List<BatchInfo>> grouped = {};
+            final Map<String, (String? itemId, List<BatchInfo> batches)>
+            grouped = {};
             for (var item in receive.items) {
-              grouped[item.itemName] = item.batches;
+              grouped[item.itemName] = (item.itemId, item.batches);
             }
 
             return grouped.entries.map((itemEntry) {
               final itemName = itemEntry.key;
-              final batches = itemEntry.value;
+              final itemId = itemEntry.value.$1;
+              final batches = itemEntry.value.$2;
               final isExpanded = _expandedItems.contains(itemName);
 
               return Column(
@@ -2500,12 +3134,63 @@ class _PurchaseReceiveDetailPanelState
                       ),
                       child: Row(
                         children: [
-                          Text(
-                            itemName.toUpperCase(),
-                            style: const TextStyle(
-                              fontSize: 13,
-                              fontWeight: FontWeight.w500,
-                              color: AppTheme.primaryBlue,
+                          InkWell(
+                            onTap: (itemId == null || itemId.isEmpty)
+                                ? null
+                                : () async {
+                                    try {
+                                      final item = await ref
+                                          .read(itemRepositoryProvider)
+                                          .getItemById(itemId);
+                                      if (item != null) {
+                                        if (context.mounted) {
+                                          POItemDetailsSidebar.show(
+                                            context,
+                                            PurchaseOrderItem(
+                                              productId: item.id ?? '',
+                                              productName: item.productName,
+                                              itemCode:
+                                                  item.sku ?? item.itemCode,
+                                              productType: item.type,
+                                              rate: item.costPrice ?? 0.0,
+                                              accountName:
+                                                  item.purchaseAccountName ??
+                                                  'Cost of Goods Sold',
+                                              quantity: 1.0,
+                                              amount: item.costPrice ?? 0.0,
+                                              trackBatches: item.trackBatches,
+                                              trackSerialNumber:
+                                                  item.trackSerialNumber,
+                                              trackBinLocation:
+                                                  item.trackBinLocation,
+                                            ),
+                                            vendorName: receive.vendorName,
+                                          );
+                                        }
+                                      } else {
+                                        if (context.mounted) {
+                                          ZerpaiToast.error(
+                                            context,
+                                            'Item details not found',
+                                          );
+                                        }
+                                      }
+                                    } catch (e) {
+                                      if (context.mounted) {
+                                        ZerpaiToast.error(
+                                          context,
+                                          'Error loading item: $e',
+                                        );
+                                      }
+                                    }
+                                  },
+                            child: Text(
+                              itemName.toUpperCase(),
+                              style: const TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w500,
+                                color: AppTheme.primaryBlue,
+                              ),
                             ),
                           ),
                           const Spacer(),
@@ -2622,14 +3307,38 @@ class _PurchaseReceiveDetailPanelState
                                                 color: Color(0xFF6B7280),
                                               ),
                                             ),
+                                          if (batch.binLabel != null && batch.binLabel!.isNotEmpty)
+                                            Text(
+                                              'Bin: ${batch.binLabel}',
+                                              style: const TextStyle(
+                                                fontSize: 11,
+                                                color: Color(0xFF6B7280),
+                                              ),
+                                            ),
                                         ],
                                       ),
-                                      Text(
-                                        batch.quantity.toStringAsFixed(2),
-                                        style: const TextStyle(
-                                          fontSize: 13,
-                                          fontWeight: FontWeight.w500,
-                                        ),
+                                      Column(
+                                        crossAxisAlignment: CrossAxisAlignment.end,
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          Text(
+                                            _fmtQty(batch.quantity + batch.foc),
+                                            style: const TextStyle(
+                                              fontSize: 13,
+                                              fontWeight: FontWeight.w500,
+                                            ),
+                                          ),
+                                          if (batch.foc > 0) ...[
+                                            const SizedBox(height: 2),
+                                            Text(
+                                              '${_fmtQty(batch.quantity)} + ${_fmtQty(batch.foc)} foc',
+                                              style: const TextStyle(
+                                                fontSize: 10,
+                                                color: Color(0xFF6B7280),
+                                              ),
+                                            ),
+                                          ],
+                                        ],
                                       ),
                                     ],
                                   ),
@@ -2757,7 +3466,7 @@ class _PurchaseReceiveDetailPanelState
                 ),
               ),
               SizedBox(
-                width: 100,
+                width: 150,
                 child: Text(
                   'QUANTITY',
                   style: TextStyle(
@@ -2783,10 +3492,13 @@ class _PurchaseReceiveDetailPanelState
         ),
         ...receive.items.asMap().entries.map((e) {
           final i = e.value;
-          final totalQty = i.batches.fold<double>(
-            0,
-            (sum, b) => sum + b.quantity,
-          );
+          final totalQty = i.batches.isNotEmpty
+              ? i.batches.fold<double>(0, (sum, b) => sum + b.quantity)
+              : i.quantityToReceive;
+          final totalFoc = i.batches.isNotEmpty
+              ? i.batches.fold<double>(0, (sum, b) => sum + b.foc)
+              : 0.0;
+          final displaySum = totalQty + totalFoc;
           return Container(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
             decoration: const BoxDecoration(
@@ -2821,51 +3533,121 @@ class _PurchaseReceiveDetailPanelState
                         ),
                       ),
                       const SizedBox(width: 12),
-                      Text(
-                        i.itemName,
-                        style: const TextStyle(
-                          fontSize: 13,
-                          color: Color(0xFF0088FF),
-                          fontWeight: FontWeight.w500,
+                      InkWell(
+                        onTap: (i.itemId == null || i.itemId!.isEmpty)
+                            ? null
+                            : () async {
+                                try {
+                                  final item = await ref
+                                      .read(itemRepositoryProvider)
+                                      .getItemById(i.itemId!);
+                                  if (item != null) {
+                                    if (context.mounted) {
+                                      POItemDetailsSidebar.show(
+                                        context,
+                                        PurchaseOrderItem(
+                                          productId: item.id ?? '',
+                                          productName: item.productName,
+                                          itemCode: item.sku ?? item.itemCode,
+                                          productType: item.type,
+                                          rate: item.costPrice ?? 0.0,
+                                          accountName:
+                                              item.purchaseAccountName ??
+                                              'Cost of Goods Sold',
+                                          quantity: 1.0,
+                                          amount: item.costPrice ?? 0.0,
+                                          trackBatches: item.trackBatches,
+                                          trackSerialNumber:
+                                              item.trackSerialNumber,
+                                          trackBinLocation:
+                                              item.trackBinLocation,
+                                        ),
+                                        vendorName: receive.vendorName,
+                                      );
+                                    }
+                                  } else {
+                                    if (context.mounted) {
+                                      ZerpaiToast.error(
+                                        context,
+                                        'Item details not found',
+                                      );
+                                    }
+                                  }
+                                } catch (e) {
+                                  if (context.mounted) {
+                                    ZerpaiToast.error(
+                                      context,
+                                      'Error loading item: $e',
+                                    );
+                                  }
+                                }
+                              },
+                        child: Text(
+                          i.itemName,
+                          style: const TextStyle(
+                            fontSize: 13,
+                            color: Color(0xFF0088FF),
+                            fontWeight: FontWeight.w500,
+                          ),
                         ),
                       ),
                     ],
                   ),
                 ),
                 SizedBox(
-                  width: 100,
-                  child: Text(
-                    '${totalQty.toInt()} pcs',
-                    style: const TextStyle(
-                      fontSize: 13,
-                      color: Color(0xFF374151),
-                    ),
-                  ),
-                ),
-                SizedBox(
-                  width: 100,
-                  child: Row(
+                  width: 150,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
                     children: [
-                      Text(
-                        i.billed ? i.received.toInt().toString() : '0',
-                        style: const TextStyle(
-                          fontSize: 13,
-                          fontWeight: FontWeight.bold,
-                          color: Color(0xFF111827),
-                        ),
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            '${_fmtQty(displaySum)} pcs',
+                            style: const TextStyle(
+                              fontSize: 13,
+                              color: Color(0xFF374151),
+                              fontWeight: FontWeight.w500,
+                            ),
+                          ),
+                          if (totalQty > i.ordered)
+                            ExtraQtyPopoverButton(
+                              poNumber: i.purchaseOrderNumber ?? receive.purchaseOrderNumber ?? '',
+                              ordered: i.ordered,
+                              received: totalQty,
+                              extra: totalQty - i.ordered,
+                            ),
+                        ],
                       ),
-                      const SizedBox(width: 4),
-                      Text(
-                        'Billed',
-                        style: TextStyle(
-                          fontSize: 13,
-                          color: i.billed
-                              ? const Color(0xFF22A95E)
-                              : const Color(0xFF6B7280),
+                      if (totalFoc > 0) ...[
+                        const SizedBox(height: 2),
+                        Text(
+                          '${_fmtQty(totalQty)}pcs + ${_fmtQty(totalFoc)}foc',
+                          style: const TextStyle(
+                            fontSize: 11,
+                            color: Color(0xFF6B7280),
+                          ),
                         ),
-                      ),
+                      ],
                     ],
                   ),
+                ),
+                SizedBox(
+                  width: 100,
+                  child: () {
+                    final itemBilledQty = _getItemBilledQty(receive, i.itemId);
+                    return Text(
+                      _fmtQty(itemBilledQty),
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.bold,
+                        color: itemBilledQty > 0
+                            ? const Color(0xFF22A95E)
+                            : const Color(0xFF6B7280),
+                      ),
+                    );
+                  }(),
                 ),
               ],
             ),
@@ -2875,9 +3657,12 @@ class _PurchaseReceiveDetailPanelState
     );
   }
 
-  Widget _buildToggleRow() {
+  Widget _buildToggleRow({bool inScrollView = false}) {
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 32, vertical: 8),
+      padding: EdgeInsets.symmetric(
+        horizontal: inScrollView ? 0 : 32,
+        vertical: 8,
+      ),
       child: Row(
         mainAxisAlignment: MainAxisAlignment.end,
         children: [
@@ -2904,11 +3689,215 @@ class _PurchaseReceiveDetailPanelState
       ),
     );
   }
+
+  Widget _buildCommentsSidebar(PurchaseReceive receive) {
+    final List<_HistoryEvent> events = [];
+    final user = ref.read(authUserProvider);
+    final currentUsername = user?.fullName ?? user?.email.split('@').first ?? 'system';
+
+    events.add(
+      _HistoryEvent(
+        username: currentUsername,
+        time: receive.createdAt ?? receive.receivedDate ?? DateTime.now(),
+        content: 'Purchase Receive ${receive.purchaseReceiveNumber} created',
+        icon: LucideIcons.fileSpreadsheet,
+      ),
+    );
+
+    for (final a in _receiveAttachments) {
+      final uploadedAtStr = a['uploaded_at']?.toString();
+      final dt = uploadedAtStr != null ? DateTime.tryParse(uploadedAtStr) : null;
+      events.add(
+        _HistoryEvent(
+          username: currentUsername,
+          time: dt ?? receive.createdAt ?? receive.receivedDate ?? DateTime.now(),
+          content: 'Attachment modified',
+          icon: LucideIcons.fileText,
+        ),
+      );
+    }
+
+    // Sort events by time DESCENDING (newest first)
+    events.sort((a, b) => b.time.compareTo(a.time));
+
+    return Container(
+      width: 320,
+      color: Colors.white,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 16, 16, 12),
+            child: Row(
+              children: [
+                Text(
+                  'History',
+                  style: AppTheme.sectionHeader.copyWith(fontSize: 16),
+                ),
+                const Spacer(),
+                InkWell(
+                  onTap: () {
+                    setState(() {
+                      _showCommentsSidebar = false;
+                    });
+                  },
+                  child: const Icon(
+                    LucideIcons.x,
+                    color: AppTheme.errorRed,
+                    size: 18,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const Divider(height: 1, color: AppTheme.borderLight),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 14, 16, 8),
+            child: Row(
+              children: [
+                Text(
+                  'ALL COMMENTS',
+                  style: AppTheme.metaHelper.copyWith(
+                    fontWeight: FontWeight.bold,
+                    color: AppTheme.textSecondary,
+                  ),
+                ),
+                const SizedBox(width: 6),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 6,
+                    vertical: 2,
+                  ),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF10B981),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Text(
+                    '${events.length}',
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 11,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const Divider(height: 1, color: AppTheme.borderLight),
+          Expanded(
+            child: ListView.builder(
+              padding: const EdgeInsets.symmetric(vertical: 16, horizontal: 16),
+              itemCount: events.length,
+              itemBuilder: (context, index) {
+                final e = events[index];
+                final isLast = index == events.length - 1;
+
+                return IntrinsicHeight(
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Column(
+                        children: [
+                          Container(
+                            width: 24,
+                            height: 24,
+                            decoration: BoxDecoration(
+                              color: Colors.white,
+                              shape: BoxShape.circle,
+                              border: Border.all(
+                                color: const Color(0xFFE5E7EB),
+                              ),
+                            ),
+                            child: Icon(
+                              e.icon,
+                              size: 12,
+                              color: AppTheme.warningOrange,
+                            ),
+                          ),
+                          if (!isLast)
+                            Expanded(
+                              child: Container(
+                                width: 1.5,
+                                color: const Color(0xFFE5E7EB),
+                              ),
+                            ),
+                        ],
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Padding(
+                          padding: const EdgeInsets.only(bottom: 16),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                children: [
+                                  Text(
+                                    e.username,
+                                    style: AppTheme.bodyText.copyWith(
+                                      fontWeight: FontWeight.bold,
+                                      fontSize: 12,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 4),
+                                  const Icon(
+                                    Icons.circle,
+                                    size: 3,
+                                    color: Colors.grey,
+                                  ),
+                                  const SizedBox(width: 4),
+                                  Text(
+                                    DateFormat(
+                                      'dd-MM-yyyy hh:mm a',
+                                    ).format(e.time),
+                                    style: AppTheme.metaHelper.copyWith(
+                                      fontSize: 10,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 4),
+                              Container(
+                                width: double.infinity,
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                  vertical: 8,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFFF9FAFB),
+                                  borderRadius: BorderRadius.circular(6),
+                                ),
+                                child: Text(
+                                  e.content,
+                                  style: AppTheme.bodyText.copyWith(
+                                    fontSize: 12,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                );
+              },
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 }
 
 class _PurchaseReceivePdfView extends ConsumerStatefulWidget {
   final PurchaseReceive receive;
-  const _PurchaseReceivePdfView({required this.receive});
+  final String billStatus;
+  const _PurchaseReceivePdfView({
+    required this.receive,
+    required this.billStatus,
+  });
 
   @override
   ConsumerState<_PurchaseReceivePdfView> createState() =>
@@ -2920,6 +3909,11 @@ class _PurchaseReceivePdfViewState
   final Set<String> _expandedItems = {};
   bool _isBatchesExpanded = true;
 
+  String _fmtQty(double value) {
+    final intVal = value.toInt();
+    return value == intVal ? intVal.toString() : value.toStringAsFixed(2);
+  }
+
   @override
   Widget build(BuildContext context) {
     final orgSettings = ref.watch(orgSettingsProvider).asData?.value;
@@ -2929,6 +3923,16 @@ class _PurchaseReceivePdfViewState
           state.receives.where((r) => r.id == widget.receive.id).firstOrNull,
     );
     final status = receiveFromList?.status ?? widget.receive.status;
+
+    final bStatusStr = widget.billStatus.toUpperCase();
+    final Color bColor;
+    if (bStatusStr == 'BILLED' || bStatusStr == 'FULL') {
+      bColor = const Color(0xFF22A95E); // Green
+    } else if (bStatusStr == 'PARTIALLY BILLED' || bStatusStr == 'PARTIAL') {
+      bColor = const Color(0xFFFF8800); // Orange
+    } else {
+      bColor = const Color(0xFF6B7280); // Gray
+    }
 
     return Container(
       color: Colors.white,
@@ -2968,12 +3972,10 @@ class _PurchaseReceivePdfViewState
                             ),
                           ),
                           TextSpan(
-                            text: widget.receive.billed
-                                ? 'BILLED'
-                                : 'NOT BILLED',
-                            style: const TextStyle(
+                            text: bStatusStr,
+                            style: TextStyle(
                               fontSize: 12,
-                              color: Color(0xFF0088FF),
+                              color: bColor,
                               fontWeight: FontWeight.w600,
                             ),
                           ),
@@ -3171,8 +4173,8 @@ class _PurchaseReceivePdfViewState
         return const Color(0xFF1E8E3E);
       case 'DRAFT':
         return const Color(0xFF78909C);
-      case 'INTRANSIT':
-        return const Color(0xFFFF8800); // Orange
+      case 'IN TRANSIT':
+        return const Color(0xFFFF8800);
       default:
         return const Color(0xFFC4C4C4);
     }
@@ -3246,14 +4248,16 @@ class _PurchaseReceivePdfViewState
         if (_isBatchesExpanded) ...[
           const SizedBox(height: 16),
           ...() {
-            final Map<String, List<BatchInfo>> grouped = {};
+            final Map<String, (String? itemId, List<BatchInfo> batches)>
+            grouped = {};
             for (var item in widget.receive.items) {
-              grouped[item.itemName] = item.batches;
+              grouped[item.itemName] = (item.itemId, item.batches);
             }
 
             return grouped.entries.map((itemEntry) {
               final itemName = itemEntry.key;
-              final batches = itemEntry.value;
+              final itemId = itemEntry.value.$1;
+              final batches = itemEntry.value.$2;
               final isExpanded = _expandedItems.contains(itemName);
 
               return Column(
@@ -3278,12 +4282,64 @@ class _PurchaseReceivePdfViewState
                       ),
                       child: Row(
                         children: [
-                          Text(
-                            itemName.toUpperCase(),
-                            style: const TextStyle(
-                              fontSize: 13,
-                              fontWeight: FontWeight.w500,
-                              color: AppTheme.primaryBlue,
+                          InkWell(
+                            onTap: (itemId == null || itemId.isEmpty)
+                                ? null
+                                : () async {
+                                    try {
+                                      final item = await ref
+                                          .read(itemRepositoryProvider)
+                                          .getItemById(itemId);
+                                      if (item != null) {
+                                        if (context.mounted) {
+                                          POItemDetailsSidebar.show(
+                                            context,
+                                            PurchaseOrderItem(
+                                              productId: item.id ?? '',
+                                              productName: item.productName,
+                                              itemCode:
+                                                  item.sku ?? item.itemCode,
+                                              productType: item.type,
+                                              rate: item.costPrice ?? 0.0,
+                                              accountName:
+                                                  item.purchaseAccountName ??
+                                                  'Cost of Goods Sold',
+                                              quantity: 1.0,
+                                              amount: item.costPrice ?? 0.0,
+                                              trackBatches: item.trackBatches,
+                                              trackSerialNumber:
+                                                  item.trackSerialNumber,
+                                              trackBinLocation:
+                                                  item.trackBinLocation,
+                                            ),
+                                            vendorName:
+                                                widget.receive.vendorName,
+                                          );
+                                        }
+                                      } else {
+                                        if (context.mounted) {
+                                          ZerpaiToast.error(
+                                            context,
+                                            'Item details not found',
+                                          );
+                                        }
+                                      }
+                                    } catch (e) {
+                                      if (context.mounted) {
+                                        ZerpaiToast.error(
+                                          context,
+                                          'Error loading item: $e',
+                                        );
+                                      }
+                                    }
+                                  },
+                            child: Text(
+                              itemName.toUpperCase(),
+                              style: const TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w500,
+                                color: AppTheme.primaryBlue,
+                              ),
                             ),
                           ),
                           const Spacer(),
@@ -3400,14 +4456,38 @@ class _PurchaseReceivePdfViewState
                                                 color: Color(0xFF6B7280),
                                               ),
                                             ),
+                                          if (batch.binLabel != null && batch.binLabel!.isNotEmpty)
+                                            Text(
+                                              'Bin: ${batch.binLabel}',
+                                              style: const TextStyle(
+                                                fontSize: 11,
+                                                color: Color(0xFF6B7280),
+                                              ),
+                                            ),
                                         ],
                                       ),
-                                      Text(
-                                        batch.quantity.toStringAsFixed(2),
-                                        style: const TextStyle(
-                                          fontSize: 13,
-                                          fontWeight: FontWeight.w500,
-                                        ),
+                                      Column(
+                                        crossAxisAlignment: CrossAxisAlignment.end,
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          Text(
+                                            _fmtQty(batch.quantity + batch.foc),
+                                            style: const TextStyle(
+                                              fontSize: 13,
+                                              fontWeight: FontWeight.w500,
+                                            ),
+                                          ),
+                                          if (batch.foc > 0) ...[
+                                            const SizedBox(height: 2),
+                                            Text(
+                                              '${_fmtQty(batch.quantity)} + ${_fmtQty(batch.foc)} foc',
+                                              style: const TextStyle(
+                                                fontSize: 10,
+                                                color: Color(0xFF6B7280),
+                                              ),
+                                            ),
+                                          ],
+                                        ],
                                       ),
                                     ],
                                   ),
@@ -3499,10 +4579,13 @@ class _PurchaseReceivePdfViewState
           ),
           ...List.generate(widget.receive.items.length, (index) {
             final item = widget.receive.items[index];
-            final totalQty = item.batches.fold<double>(
-              0,
-              (sum, b) => sum + b.quantity,
-            );
+            final totalQty = item.batches.isNotEmpty
+                ? item.batches.fold<double>(0, (sum, b) => sum + b.quantity)
+                : item.quantityToReceive;
+            final totalFoc = item.batches.isNotEmpty
+                ? item.batches.fold<double>(0, (sum, b) => sum + b.foc)
+                : 0.0;
+            final displaySum = totalQty + totalFoc;
             return Container(
               padding: const EdgeInsets.symmetric(vertical: 16),
               decoration: const BoxDecoration(
@@ -3543,16 +4626,17 @@ class _PurchaseReceivePdfViewState
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          totalQty.toStringAsFixed(2),
+                          '${_fmtQty(displaySum)} pcs',
                           style: const TextStyle(fontSize: 12),
                         ),
-                        const Text(
-                          'pcs',
-                          style: TextStyle(
-                            fontSize: 10,
-                            color: Color(0xFF6B7280),
+                        if (totalFoc > 0)
+                          Text(
+                            '${_fmtQty(totalQty)}pcs + ${_fmtQty(totalFoc)}foc',
+                            style: const TextStyle(
+                              fontSize: 10,
+                              color: Color(0xFF6B7280),
+                            ),
                           ),
-                        ),
                       ],
                     ),
                   ),
@@ -3742,3 +4826,1141 @@ class _ResizableHeaderCellState extends State<_ResizableHeaderCell> {
   }
 }
 
+class _HistoryEvent {
+  final String username;
+  final DateTime time;
+  final String content;
+  final IconData icon;
+
+  const _HistoryEvent({
+    required this.username,
+    required this.time,
+    required this.content,
+    required this.icon,
+  });
+}
+
+class _ActionSquare extends StatelessWidget {
+  final IconData icon;
+  final Color? color;
+  final VoidCallback? onTap;
+
+  const _ActionSquare({required this.icon, this.color, this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(6),
+      child: Container(
+        width: 34,
+        height: 34,
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(6),
+          border: Border.all(color: AppTheme.borderLight),
+        ),
+        child: Icon(icon, size: 16, color: color ?? AppTheme.textPrimary),
+      ),
+    );
+  }
+}
+
+class _ReceiveAttachmentOverlayContent extends StatefulWidget {
+  final PurchaseReceive receive;
+  final WidgetRef ref;
+  final VoidCallback onRefresh;
+  final VoidCallback onClose;
+
+  const _ReceiveAttachmentOverlayContent({
+    required this.receive,
+    required this.ref,
+    required this.onRefresh,
+    required this.onClose,
+  });
+
+  @override
+  State<_ReceiveAttachmentOverlayContent> createState() =>
+      _ReceiveAttachmentOverlayContentState();
+}
+
+class _ReceiveAttachmentOverlayContentState extends State<_ReceiveAttachmentOverlayContent> {
+  bool _isUploading = false;
+  List<Map<String, dynamic>> _attachments = [];
+  bool _isLoading = true;
+  bool _displayInPortal = false;
+  String? _expandedAttachmentId;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadAttachments();
+  }
+
+  Future<void> _loadAttachments() async {
+    try {
+      final supabase = Supabase.instance.client;
+      final res = await supabase
+          .from('purchase_receive_attachments')
+          .select('id,file_name,file_path,file_size,file_type,uploaded_at')
+          .eq('purchase_receive_id', widget.receive.id ?? '')
+          .order('uploaded_at', ascending: false);
+      if (mounted) {
+        setState(() {
+          _attachments = (res as List<dynamic>)
+              .map((e) => Map<String, dynamic>.from(e as Map))
+              .toList();
+          _isLoading = false;
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _isLoading = false;
+        });
+      }
+    }
+  }
+
+  String _formatFileSize(dynamic size) {
+    if (size == null) return 'File Size: 0 KB';
+    if (size is num) {
+      if (size / 1024 > 1024) {
+        return 'File Size: ${(size / (1024 * 1024)).toStringAsFixed(1)} MB';
+      } else {
+        return 'File Size: ${(size / 1024).toStringAsFixed(1)} KB';
+      }
+    }
+    final sizeStr = size.toString().trim();
+    if (sizeStr.toLowerCase().contains('kb') ||
+        sizeStr.toLowerCase().contains('mb') ||
+        sizeStr.toLowerCase().contains('b')) {
+      return 'File Size: $sizeStr';
+    }
+    final parsed = num.tryParse(sizeStr);
+    if (parsed != null) {
+      if (parsed / 1024 > 1024) {
+        return 'File Size: ${(parsed / (1024 * 1024)).toStringAsFixed(1)} MB';
+      } else {
+        return 'File Size: ${(parsed / 1024).toStringAsFixed(1)} KB';
+      }
+    }
+    return 'File Size: $sizeStr';
+  }
+
+  Future<String?> _getSignedUrl(String fileKey) async {
+    try {
+      final apiClient = ApiClient();
+      final response = await apiClient.get(
+        '/lookups/uploads/signed-url',
+        queryParameters: {'fileKey': fileKey},
+        useCache: false,
+      );
+      if (response.data is Map && response.data['signedUrl'] != null) {
+        return response.data['signedUrl'].toString();
+      }
+    } catch (e) {
+      debugPrint('Error getting signed URL: $e');
+    }
+    return null;
+  }
+
+  Future<void> _downloadAttachment(Map<String, dynamic> attachment) async {
+    try {
+      final filePath = attachment['file_path']?.toString();
+      final fileName = attachment['file_name']?.toString() ?? 'download';
+      if (filePath == null) return;
+
+      final signedUrl = await _getSignedUrl(filePath);
+      if (signedUrl != null) {
+        final anchor = web.document.createElement('a') as web.HTMLAnchorElement;
+        anchor.href = signedUrl;
+        anchor.download = fileName;
+        anchor.click();
+      } else {
+        if (mounted) {
+          ZerpaiToast.error(context, 'Failed to get download link');
+        }
+      }
+    } catch (e) {
+      if (mounted) {
+        ZerpaiToast.error(context, 'Error downloading file: $e');
+      }
+    }
+  }
+
+  Future<void> _openAttachmentInNewTab(Map<String, dynamic> attachment) async {
+    try {
+      final filePath = attachment['file_path']?.toString();
+      final fileType = attachment['file_type']?.toString() ?? '';
+      if (filePath == null) return;
+
+      String? mimeType;
+      final ext = fileType.toLowerCase().replaceAll('.', '');
+      if (ext == 'pdf') {
+        mimeType = 'application/pdf';
+      } else if (ext == 'jpg' || ext == 'jpeg') {
+        mimeType = 'image/jpeg';
+      } else if (ext == 'png') {
+        mimeType = 'image/png';
+      } else if (ext == 'gif') {
+        mimeType = 'image/gif';
+      } else if (ext == 'webp') {
+        mimeType = 'image/webp';
+      } else if (ext == 'txt') {
+        mimeType = 'text/plain';
+      }
+
+      final apiClient = ApiClient();
+      final response = await apiClient.get(
+        '/lookups/uploads/signed-url',
+        queryParameters: {
+          'fileKey': filePath,
+          if (mimeType != null) 'mimeType': mimeType,
+        },
+        useCache: false,
+      );
+
+      if (response.data is Map && response.data['signedUrl'] != null) {
+        web.window.open(response.data['signedUrl'].toString(), '_blank');
+      } else {
+        if (mounted) {
+          ZerpaiToast.error(context, 'Failed to get file link');
+        }
+      }
+    } catch (e) {
+      if (mounted) {
+        ZerpaiToast.error(context, 'Error opening file: $e');
+      }
+    }
+  }
+
+  Future<void> _uploadFile() async {
+    try {
+      final result = await FilePicker.platform.pickFiles(
+        allowMultiple: true,
+        withData: true,
+      );
+      if (result == null || !mounted) return;
+
+      setState(() {
+        _isUploading = true;
+      });
+
+      final supabase = Supabase.instance.client;
+      final apiClient = ApiClient();
+      for (final file in result.files) {
+        if (file.bytes == null) continue;
+
+        final base64Data = base64Encode(file.bytes!);
+        final ext = file.extension?.toLowerCase() ?? '';
+        String mimeType = 'application/octet-stream';
+        if (ext == 'pdf') {
+          mimeType = 'application/pdf';
+        } else if (ext == 'jpg' || ext == 'jpeg') {
+          mimeType = 'image/jpeg';
+        } else if (ext == 'png') {
+          mimeType = 'image/png';
+        } else if (ext == 'gif') {
+          mimeType = 'image/gif';
+        } else if (ext == 'webp') {
+          mimeType = 'image/webp';
+        } else if (ext == 'txt') {
+          mimeType = 'text/plain';
+        }
+
+        // Upload to Cloudflare R2 via backend
+        final response = await apiClient.post(
+          '/lookups/uploads',
+          data: {
+            'fileName': file.name,
+            'fileData': base64Data,
+            'mimeType': mimeType,
+            'prefix': 'purchase_receives',
+          },
+        );
+
+        final fileKey =
+            response.data['fileKey'] ?? 'purchase_receives/${file.name}';
+
+        final double sizeInKb = file.size / 1024;
+        final String formattedSize = sizeInKb >= 1024
+            ? '${(sizeInKb / 1024).toStringAsFixed(2)} MB'
+            : '${sizeInKb.toStringAsFixed(2)} KB';
+
+        // Save to DB
+        await supabase.from('purchase_receive_attachments').insert({
+          'purchase_receive_id': widget.receive.id,
+          'file_name': file.name,
+          'file_path': fileKey,
+          'file_size': formattedSize,
+          'file_type': file.extension ?? 'bin',
+          'entity_id':
+              widget.ref.read(entityProvider).entityId ??
+              '00000000-0000-0000-0000-000000000000',
+        });
+      }
+
+      await _loadAttachments();
+      widget.ref.invalidate(purchaseReceiveByIdProvider(widget.receive.id ?? ''));
+      widget.onRefresh();
+      if (mounted) {
+        ZerpaiToast.success(context, 'Attachments uploaded successfully');
+      }
+    } catch (e) {
+      if (mounted) {
+        ZerpaiToast.error(context, 'Failed to upload attachments: $e');
+      }
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isUploading = false;
+        });
+      }
+    }
+  }
+
+  Future<void> _deleteAttachment(Map<String, dynamic> attachment) async {
+    try {
+      final supabase = Supabase.instance.client;
+      final id = attachment['id'];
+      final filePath = attachment['file_path']?.toString();
+
+      if (filePath != null) {
+        final apiClient = ApiClient();
+        await apiClient.delete(
+          '/lookups/uploads',
+          data: {'fileKey': filePath},
+        );
+      }
+
+      await supabase.from('purchase_receive_attachments').delete().eq('id', id);
+
+      await _loadAttachments();
+      widget.ref.invalidate(purchaseReceiveByIdProvider(widget.receive.id ?? ''));
+      widget.onRefresh();
+      if (mounted) {
+        ZerpaiToast.success(context, 'Attachment deleted successfully');
+      }
+    } catch (e) {
+      if (mounted) {
+        ZerpaiToast.error(context, 'Failed to delete attachment: $e');
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: 320,
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(8),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.1),
+            blurRadius: 12,
+            offset: const Offset(0, 4),
+          ),
+        ],
+        border: Border.all(color: const Color(0xFFE5E7EB)),
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+            child: Row(
+              children: [
+                Text(
+                  'Attachments',
+                  style: AppTheme.bodyText.copyWith(
+                    fontWeight: FontWeight.bold,
+                    fontSize: 14,
+                    color: AppTheme.textPrimary,
+                  ),
+                ),
+                const Spacer(),
+                if (_isUploading)
+                  const SizedBox(
+                    width: 14,
+                    height: 14,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                else
+                  InkWell(
+                    onTap: widget.onClose,
+                    borderRadius: BorderRadius.circular(4),
+                    child: const Padding(
+                      padding: EdgeInsets.all(4),
+                      child: Icon(LucideIcons.x, color: Colors.red, size: 16),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          const Divider(height: 1, color: AppTheme.borderLight),
+          if (_isLoading)
+            const Padding(
+              padding: EdgeInsets.all(24),
+              child: Center(child: CircularProgressIndicator()),
+            )
+          else if (_attachments.isEmpty)
+            Padding(
+              padding: const EdgeInsets.all(24),
+              child: Text(
+                'No attachments yet',
+                style: AppTheme.metaHelper,
+                textAlign: TextAlign.center,
+              ),
+            )
+          else
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxHeight: 220),
+              child: ListView.separated(
+                shrinkWrap: true,
+                padding: const EdgeInsets.all(12),
+                itemCount: _attachments.length,
+                separatorBuilder: (context, index) => const SizedBox(height: 8),
+                itemBuilder: (context, index) {
+                  final att = _attachments[index];
+                  final name = att['file_name']?.toString() ?? 'Unnamed';
+                  final isPdf = name.toLowerCase().endsWith('.pdf');
+
+                  return Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 8,
+                    ),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFF3F4F6),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Container(
+                          width: 32,
+                          height: 32,
+                          decoration: BoxDecoration(
+                            color: isPdf
+                                ? const Color(0xFFFEE2E2)
+                                : const Color(0xFFE0F2FE),
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                          child: Center(
+                            child: Icon(
+                              LucideIcons.fileText,
+                              color: isPdf
+                                  ? Colors.red.shade700
+                                  : Colors.blue.shade700,
+                              size: 18,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                name,
+                                style: const TextStyle(
+                                  fontSize: 12,
+                                  color: AppTheme.textPrimary,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                _formatFileSize(att['file_size']),
+                                style: const TextStyle(
+                                  fontSize: 10,
+                                  color: AppTheme.textSecondary,
+                                ),
+                              ),
+                              if (_expandedAttachmentId == att['id']?.toString()) ...[
+                                const SizedBox(height: 6),
+                                Row(
+                                  children: [
+                                    InkWell(
+                                      onTap: () => _downloadAttachment(att),
+                                      child: const Text(
+                                        'Download',
+                                        style: TextStyle(
+                                          fontSize: 11,
+                                          color: Color(0xFF3B82F6),
+                                          fontWeight: FontWeight.w500,
+                                        ),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 16),
+                                    InkWell(
+                                      onTap: () => _deleteAttachment(att),
+                                      child: const Text(
+                                        'Remove',
+                                        style: TextStyle(
+                                          fontSize: 11,
+                                          color: Color(0xFF3B82F6),
+                                          fontWeight: FontWeight.w500,
+                                        ),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 16),
+                                    ZTooltip(
+                                      message: 'Open in new tab',
+                                      direction: ZTooltipDirection.bottom,
+                                      child: InkWell(
+                                        onTap: () => _openAttachmentInNewTab(att),
+                                        child: const Icon(
+                                          LucideIcons.externalLink,
+                                          size: 14,
+                                          color: Color(0xFF3B82F6),
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ],
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        IconButton(
+                          icon: const Icon(
+                            LucideIcons.trash2,
+                            size: 16,
+                            color: Colors.red,
+                          ),
+                          onPressed: () => _deleteAttachment(att),
+                          padding: EdgeInsets.zero,
+                          constraints: const BoxConstraints(),
+                          splashRadius: 16,
+                        ),
+                        const SizedBox(width: 8),
+                        IconButton(
+                          icon: const Icon(
+                            LucideIcons.moreVertical,
+                            size: 16,
+                            color: AppTheme.textSecondary,
+                          ),
+                          onPressed: () {
+                            setState(() {
+                              final idStr = att['id']?.toString();
+                              if (_expandedAttachmentId == idStr) {
+                                _expandedAttachmentId = null;
+                              } else {
+                                _expandedAttachmentId = idStr;
+                              }
+                            });
+                          },
+                          padding: EdgeInsets.zero,
+                          constraints: const BoxConstraints(),
+                          splashRadius: 16,
+                        ),
+                      ],
+                    ),
+                  );
+                },
+              ),
+            ),
+          const Divider(height: 1, color: AppTheme.borderLight),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    'Display attachments in vendor portal\nand emails',
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: AppTheme.textPrimary,
+                      height: 1.2,
+                    ),
+                  ),
+                ),
+                Transform.scale(
+                  scale: 0.8,
+                  child: Switch(
+                    value: _displayInPortal,
+                    onChanged: (val) {
+                      setState(() {
+                        _displayInPortal = val;
+                      });
+                    },
+                    activeTrackColor: AppTheme.primaryBlue,
+                    activeThumbColor: Colors.white,
+                    materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const Divider(height: 1, color: AppTheme.borderLight),
+          Padding(
+            padding: const EdgeInsets.all(16),
+            child: DottedBorder(
+              color: const Color(0xFFD1D5DB),
+              strokeWidth: 1,
+              dashPattern: const [4, 4],
+              borderType: BorderType.RRect,
+              radius: const Radius.circular(8),
+              child: InkWell(
+                onTap: _uploadFile,
+                borderRadius: BorderRadius.circular(8),
+                child: Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.symmetric(vertical: 16),
+                  child: const Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Icon(
+                        LucideIcons.uploadCloud,
+                        color: Color(0xFF3B82F6),
+                        size: 20,
+                      ),
+                      SizedBox(width: 8),
+                      Text(
+                        'Upload your Files',
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                          color: AppTheme.textPrimary,
+                        ),
+                      ),
+                      SizedBox(width: 4),
+                      Icon(
+                        LucideIcons.chevronDown,
+                        color: AppTheme.textSecondary,
+                        size: 14,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+          const Padding(
+            padding: EdgeInsets.only(bottom: 16),
+            child: Text(
+              'You can upload a maximum of 10 files, 10MB each',
+              style: TextStyle(fontSize: 10, color: AppTheme.textSecondary),
+              textAlign: TextAlign.center,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class ExtraQtyPopoverButton extends StatefulWidget {
+  final String poNumber;
+  final double ordered;
+  final double received;
+  final double extra;
+
+  const ExtraQtyPopoverButton({
+    Key? key,
+    required this.poNumber,
+    required this.ordered,
+    required this.received,
+    required this.extra,
+  }) : super(key: key);
+
+  @override
+  State<ExtraQtyPopoverButton> createState() => _ExtraQtyPopoverButtonState();
+}
+
+class _ExtraQtyPopoverButtonState extends State<ExtraQtyPopoverButton> {
+  final LayerLink _layerLink = LayerLink();
+  OverlayEntry? _overlayEntry;
+
+  @override
+  void dispose() {
+    _closePopover();
+    super.dispose();
+  }
+
+  void _closePopover() {
+    _overlayEntry?.remove();
+    _overlayEntry = null;
+  }
+
+  void _togglePopover() {
+    if (_overlayEntry != null) {
+      _closePopover();
+    } else {
+      _showPopover();
+    }
+  }
+
+  void _showPopover() {
+    final overlay = Overlay.of(context);
+    _overlayEntry = OverlayEntry(
+      builder: (context) => Stack(
+        children: [
+          Positioned.fill(
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: _closePopover,
+              child: Container(color: Colors.transparent),
+            ),
+          ),
+          CompositedTransformFollower(
+            link: _layerLink,
+            showWhenUnlinked: false,
+            targetAnchor: Alignment.bottomRight,
+            followerAnchor: Alignment.topRight,
+            offset: const Offset(0, 0),
+            child: Material(
+              color: Colors.transparent,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.only(right: 6),
+                    child: CustomPaint(
+                      size: const Size(12, 8),
+                      painter: ArrowPainter(
+                        color: Colors.white,
+                        borderColor: const Color(0xFFE5E7EB),
+                      ),
+                    ),
+                  ),
+                  Transform.translate(
+                    offset: const Offset(0, -1),
+                    child: Container(
+                      width: 320,
+                      decoration: BoxDecoration(
+                        color: Colors.white,
+                        borderRadius: BorderRadius.circular(6),
+                        border: Border.all(color: const Color(0xFFE5E7EB)),
+                        boxShadow: [
+                          BoxShadow(
+                            color: Colors.black.withOpacity(0.08),
+                            blurRadius: 8,
+                            offset: const Offset(0, 4),
+                          ),
+                        ],
+                      ),
+                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              const Text(
+                                'Extra Quantity Details',
+                                style: TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w600,
+                                  fontFamily: 'Inter',
+                                  color: Color(0xFF1F2937),
+                                ),
+                              ),
+                              IconButton(
+                                icon: const Icon(LucideIcons.x, size: 14, color: Colors.red),
+                                onPressed: _closePopover,
+                                padding: EdgeInsets.zero,
+                                constraints: const BoxConstraints(),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 8),
+                          const Divider(height: 1, color: Color(0xFFE5E7EB)),
+                          const SizedBox(height: 8),
+                          Table(
+                            columnWidths: const {
+                              0: FlexColumnWidth(2.0),
+                              1: FlexColumnWidth(1.2),
+                              2: FlexColumnWidth(1.2),
+                              3: FlexColumnWidth(1.2),
+                            },
+                            children: [
+                              const TableRow(
+                                children: [
+                                  Padding(
+                                    padding: EdgeInsets.only(bottom: 6),
+                                    child: Text('po number', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 11, fontFamily: 'Inter', color: Color(0xFF6B7280))),
+                                  ),
+                                  Padding(
+                                    padding: EdgeInsets.only(bottom: 6),
+                                    child: Text('ordered', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 11, fontFamily: 'Inter', color: Color(0xFF6B7280))),
+                                  ),
+                                  Padding(
+                                    padding: EdgeInsets.only(bottom: 6),
+                                    child: Text('received', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 11, fontFamily: 'Inter', color: Color(0xFF6B7280))),
+                                  ),
+                                  Padding(
+                                    padding: EdgeInsets.only(bottom: 6),
+                                    child: Text('extra', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 11, fontFamily: 'Inter', color: Color(0xFF6B7280))),
+                                  ),
+                                ],
+                              ),
+                              TableRow(
+                                children: [
+                                  Padding(
+                                    padding: const EdgeInsets.only(top: 4),
+                                    child: Text(
+                                      widget.poNumber,
+                                      style: const TextStyle(fontSize: 11, fontFamily: 'Inter', color: Color(0xFF2563EB)),
+                                    ),
+                                  ),
+                                  Padding(
+                                    padding: const EdgeInsets.only(top: 4),
+                                    child: Text(
+                                      widget.ordered == widget.ordered.roundToDouble() ? widget.ordered.toInt().toString() : widget.ordered.toStringAsFixed(2),
+                                      style: const TextStyle(fontSize: 11, fontFamily: 'Inter', color: Color(0xFF374151)),
+                                    ),
+                                  ),
+                                  Padding(
+                                    padding: const EdgeInsets.only(top: 4),
+                                    child: Text(
+                                      widget.received == widget.received.roundToDouble() ? widget.received.toInt().toString() : widget.received.toStringAsFixed(2),
+                                      style: const TextStyle(fontSize: 11, fontFamily: 'Inter', color: Color(0xFF374151)),
+                                    ),
+                                  ),
+                                  Padding(
+                                    padding: const EdgeInsets.only(top: 4),
+                                    child: Text(
+                                      widget.extra == widget.extra.roundToDouble() ? widget.extra.toInt().toString() : widget.extra.toStringAsFixed(2),
+                                      style: const TextStyle(fontSize: 11, fontFamily: 'Inter', color: Colors.red, fontWeight: FontWeight.w600),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+    overlay.insert(_overlayEntry!);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return CompositedTransformTarget(
+      link: _layerLink,
+      child: GestureDetector(
+        onTap: _togglePopover,
+        child: const Padding(
+          padding: EdgeInsets.symmetric(horizontal: 4),
+          child: Icon(
+            LucideIcons.info,
+            size: 15,
+            color: Color(0xFF2A95BF),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class ArrowPainter extends CustomPainter {
+  final Color color;
+  final Color borderColor;
+
+  ArrowPainter({required this.color, required this.borderColor});
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..color = color
+      ..style = PaintingStyle.fill;
+
+    final borderPaint = Paint()
+      ..color = borderColor
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.0;
+
+    final path = Path()
+      ..moveTo(0, size.height)
+      ..lineTo(size.width / 2, 0)
+      ..lineTo(size.width, size.height)
+      ..close();
+
+    canvas.drawPath(path, paint);
+
+    final borderPath = Path()
+      ..moveTo(0, size.height)
+      ..lineTo(size.width / 2, 0)
+      ..lineTo(size.width, size.height);
+    canvas.drawPath(borderPath, borderPaint);
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
+}
+
+class _ExtraQuantityDialog extends ConsumerStatefulWidget {
+  final List<PurchaseReceive> receives;
+
+  const _ExtraQuantityDialog({required this.receives});
+
+  @override
+  ConsumerState<_ExtraQuantityDialog> createState() => _ExtraQuantityDialogState();
+}
+
+class _ExtraQuantityDialogState extends ConsumerState<_ExtraQuantityDialog> {
+  late final Future<List<_ExtraQuantityRecord>> _recordsFuture;
+
+  @override
+  void initState() {
+    super.initState();
+    _recordsFuture = _loadExtraQuantities();
+  }
+
+  Future<List<_ExtraQuantityRecord>> _loadExtraQuantities() async {
+    final prRepository = ref.read(purchaseReceiveRepositoryProvider);
+    final warehousesAsync = ref.read(allWarehousesProvider);
+    final warehouses = warehousesAsync.asData?.value ?? [];
+
+    final List<_ExtraQuantityRecord> records = [];
+
+    for (final receiveSummary in widget.receives) {
+      if (receiveSummary.id == null) continue;
+      final receive = await prRepository.getPurchaseReceive(receiveSummary.id!);
+      if (receive == null) continue;
+
+      final whName = warehouses.firstWhere(
+        (w) => w['id']?.toString() == receive.warehouseId,
+        orElse: () => <String, dynamic>{},
+      )['name']?.toString() ?? '-';
+
+      for (final receiveItem in receive.items) {
+        if (receiveItem.itemId == null) continue;
+
+        final double totalQty = receiveItem.batches.isNotEmpty
+            ? receiveItem.batches.fold<double>(0, (sum, b) => sum + b.quantity)
+            : receiveItem.quantityToReceive;
+
+        if (totalQty > receiveItem.ordered) {
+          records.add(_ExtraQuantityRecord(
+            date: receive.receivedDate ?? receive.createdAt ?? DateTime.now(),
+            itemName: receiveItem.itemName,
+            purchaseOrderNumber: receive.purchaseOrderNumber ?? '-',
+            purchaseReceiveNumber: receive.purchaseReceiveNumber,
+            vendorName: receive.vendorName ?? '-',
+            warehouseName: whName,
+            quantity: totalQty - receiveItem.ordered,
+          ));
+        }
+      }
+    }
+    return records;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Dialog(
+      alignment: Alignment.topCenter,
+      insetPadding: EdgeInsets.zero,
+      backgroundColor: Colors.white,
+      surfaceTintColor: Colors.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.all(Radius.circular(8)),
+      ),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 850),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  const Text(
+                    'Extra Quantity',
+                    style: TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w600,
+                      color: AppTheme.textPrimary,
+                    ),
+                  ),
+                  GestureDetector(
+                    onTap: () => Navigator.pop(context),
+                    child: const Icon(
+                      Icons.close,
+                      size: 20,
+                      color: AppTheme.errorRed,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const Divider(height: 1, color: AppTheme.borderColor),
+            FutureBuilder<List<_ExtraQuantityRecord>>(
+              future: _recordsFuture,
+              builder: (context, snapshot) {
+                if (snapshot.connectionState == ConnectionState.waiting) {
+                  return ConstrainedBox(
+                    constraints: const BoxConstraints(maxHeight: 250),
+                    child: const Padding(
+                      padding: EdgeInsets.symmetric(vertical: 12),
+                      child: ZTableSkeleton(
+                        rows: 3,
+                        columns: 6,
+                      ),
+                    ),
+                  );
+                }
+                if (snapshot.hasError) {
+                  return Padding(
+                    padding: const EdgeInsets.all(24),
+                    child: Text('Error: ${snapshot.error}', style: const TextStyle(color: AppTheme.errorRed)),
+                  );
+                }
+
+                final records = snapshot.data ?? [];
+
+                return ConstrainedBox(
+                  constraints: const BoxConstraints(maxHeight: 450),
+                  child: SingleChildScrollView(
+                    child: Column(
+                      children: [
+                        // Table Header
+                        Container(
+                          color: AppTheme.bgLight,
+                          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
+                          child: const Row(
+                            children: [
+                              Expanded(flex: 2, child: Text('DATE', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11, color: AppTheme.textSecondary))),
+                              Expanded(flex: 3, child: Text('ITEM NAME', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11, color: AppTheme.textSecondary))),
+                              Expanded(flex: 2, child: Text('PURCHASE ORDER', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11, color: AppTheme.textSecondary))),
+                              Expanded(flex: 3, child: Text('VENDOR NAME', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11, color: AppTheme.textSecondary))),
+                              Expanded(flex: 2, child: Text('WAREHOUSE', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11, color: AppTheme.textSecondary))),
+                              SizedBox(width: 80, child: Text('QUANTITY', textAlign: TextAlign.right, style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11, color: AppTheme.textSecondary))),
+                            ],
+                          ),
+                        ),
+                        const Divider(height: 1, color: AppTheme.borderColor),
+                        if (records.isEmpty)
+                          const Padding(
+                            padding: EdgeInsets.all(40),
+                            child: Center(
+                              child: Text(
+                                'No extra quantity records found.',
+                                style: TextStyle(fontSize: 14, color: AppTheme.textSecondary),
+                              ),
+                            ),
+                          )
+                        else
+                          // Table Rows
+                          ListView.separated(
+                            shrinkWrap: true,
+                            physics: const NeverScrollableScrollPhysics(),
+                            itemCount: records.length,
+                            separatorBuilder: (context, index) => const Divider(height: 1, color: AppTheme.borderColor),
+                            itemBuilder: (context, index) {
+                              final r = records[index];
+                              return Padding(
+                                padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+                                child: Row(
+                                  children: [
+                                    Expanded(flex: 2, child: Text(DateFormat('dd-MM-yyyy').format(r.date), style: const TextStyle(fontSize: 13, color: AppTheme.textPrimary))),
+                                    Expanded(flex: 3, child: Text(r.itemName, style: const TextStyle(fontSize: 13, color: AppTheme.textPrimary))),
+                                    Expanded(
+                                      flex: 2,
+                                      child: Column(
+                                        crossAxisAlignment: CrossAxisAlignment.start,
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          Text(
+                                            r.purchaseOrderNumber,
+                                            style: const TextStyle(
+                                              fontSize: 13,
+                                              color: AppTheme.primaryBlue,
+                                              fontWeight: FontWeight.w500,
+                                            ),
+                                          ),
+                                          if (r.purchaseReceiveNumber != null) ...[
+                                            const SizedBox(height: 2),
+                                            Text(
+                                              r.purchaseReceiveNumber!,
+                                              style: const TextStyle(
+                                                fontSize: 11,
+                                                color: AppTheme.textSecondary,
+                                              ),
+                                            ),
+                                          ],
+                                        ],
+                                      ),
+                                    ),
+                                    Expanded(flex: 3, child: Text(r.vendorName, style: const TextStyle(fontSize: 13, color: AppTheme.textPrimary))),
+                                    Expanded(flex: 2, child: Text(r.warehouseName, style: const TextStyle(fontSize: 13, color: AppTheme.textPrimary))),
+                                    SizedBox(
+                                      width: 80,
+                                      child: Text(
+                                        r.quantity == r.quantity.roundToDouble()
+                                            ? r.quantity.toInt().toString()
+                                            : r.quantity.toStringAsFixed(2),
+                                        textAlign: TextAlign.right,
+                                        style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: AppTheme.textPrimary),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              );
+                            },
+                          ),
+                      ],
+                    ),
+                  ),
+                );
+              },
+            ),
+            const Divider(height: 1, color: AppTheme.borderColor),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.start,
+                children: [
+                  ZButton.secondary(
+                    label: 'Close',
+                    onPressed: () => Navigator.pop(context),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _ExtraQuantityRecord {
+  final DateTime date;
+  final String itemName;
+  final String purchaseOrderNumber;
+  final String? purchaseReceiveNumber;
+  final String vendorName;
+  final String warehouseName;
+  final double quantity;
+
+  _ExtraQuantityRecord({
+    required this.date,
+    required this.itemName,
+    required this.purchaseOrderNumber,
+    this.purchaseReceiveNumber,
+    required this.vendorName,
+    required this.warehouseName,
+    required this.quantity,
+  });
+}

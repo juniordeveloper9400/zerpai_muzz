@@ -6,8 +6,6 @@ import { TenantContext } from "../../common/middleware/tenant.middleware";
 
 @Injectable()
 export class TransactionLockingService {
-  private readonly defaultOrgId = "00000000-0000-0000-0000-000000000000";
-
   private getEntityFilter(tenant: TenantContext) {
     return eq(transactionLocks.entityId, tenant.entityId);
   }
@@ -39,6 +37,7 @@ export class TransactionLockingService {
       return await db
         .insert(transactionLocks)
         .values({
+          orgId: tenant.orgId,
           entityId: tenant.entityId,
           moduleName,
           lockDate: new Date(lockDate),

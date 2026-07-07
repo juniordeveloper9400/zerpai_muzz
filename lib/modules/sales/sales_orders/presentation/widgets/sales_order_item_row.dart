@@ -19,6 +19,9 @@ class SalesOrderItemRow {
   String? accountId;
   String? accountName;
   String? warehouseId;
+  bool hasBatchData;
+  int batchCount;
+  List<Map<String, String>> batchDataList;
   final LayerLink hsnLink = LayerLink();
   final LayerLink discountLink = LayerLink();
   final LayerLink warehouseLink = LayerLink();
@@ -27,6 +30,8 @@ class SalesOrderItemRow {
   final LayerLink accountsLink = LayerLink();
   final LayerLink priceListLink = LayerLink();
   final LayerLink taxLink = LayerLink();
+  String? salesOrderNumber;
+  String? salesOrderId;
   double profit = 0;
   bool isHeader;
 
@@ -34,6 +39,8 @@ class SalesOrderItemRow {
     required this.quantityCtrl,
     required this.rateCtrl,
     required this.discountCtrl,
+    this.salesOrderNumber,
+    this.salesOrderId,
     TextEditingController? fQtyCtrl,
     TextEditingController? mrpCtrl,
     TextEditingController? descriptionCtrl,
@@ -46,9 +53,13 @@ class SalesOrderItemRow {
     this.accountId,
     this.accountName,
     this.warehouseId,
+    this.hasBatchData = false,
+    this.batchCount = 0,
+    List<Map<String, String>>? batchDataList,
     this.profit = 0,
     this.isHeader = false,
   }) : fQtyCtrl = fQtyCtrl ?? TextEditingController(text: '0'),
+       batchDataList = batchDataList ?? <Map<String, String>>[],
        mrpCtrl = mrpCtrl ?? TextEditingController(text: '0'),
        descriptionCtrl = descriptionCtrl ?? TextEditingController(),
        rateFocus = FocusNode();

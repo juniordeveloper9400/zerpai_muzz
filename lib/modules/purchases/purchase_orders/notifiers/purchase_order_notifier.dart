@@ -1,15 +1,16 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../models/purchases_purchase_orders_order_model.dart';
-import '../providers/purchases_purchase_orders_provider.dart';
+import '../providers/purchases_purchase_orders_provider.dart' hide warehousesProvider;
+import 'package:zerpai_erp/modules/accounts/chart_of_accounts/providers/accountant_chart_of_accounts_provider.dart';
+import 'package:zerpai_erp/modules/accounts/chart_of_accounts/models/accountant_chart_of_accounts_account_model.dart';
 import '../../../auth/controller/auth_controller.dart';
 import '../../../items/items/models/item_model.dart';
 import '../../../items/items/models/tax_rate_model.dart';
 import '../../../inventory/providers/stock_provider.dart';
 import '../../../items/items/controllers/items_controller.dart';
-import 'package:zerpai_erp/modules/pricelists/pricelist/models/pricelist_model.dart';
-import 'package:zerpai_erp/modules/pricelists/pricelist/providers/pricelist_provider.dart';
-import 'package:zerpai_erp/modules/accounts/chart_of_accounts/models/accountant_chart_of_accounts_account_model.dart';
-import 'package:zerpai_erp/modules/accounts/chart_of_accounts/providers/accountant_chart_of_accounts_provider.dart';
+import 'package:zerpai_erp/modules/inventory/providers/warehouse_provider.dart';
+import 'package:zerpai_erp/modules/purchases/vendors/providers/vendor_provider.dart';
+import 'package:zerpai_erp/modules/purchases/vendors/models/purchases_vendors_vendor_model.dart';
 
 class PurchaseOrderState {
   final List<PurchaseOrderItem> items;
@@ -23,7 +24,7 @@ class PurchaseOrderState {
   final String deliveryType; // 'warehouse' | 'customer'
   final String? deliveryWarehouseId;
   final String? deliveryCustomerId;
-  final String? warehouseId; // Independent main warehouse
+  final String? warehouseId;
   final String? deliveryAddressName; // Editable name in the address card
   final double discount;
   final String discountType; // 'percentage' | 'fixed'
@@ -42,6 +43,8 @@ class PurchaseOrderState {
   final String poPrefix;
   final int poNextNumber;
   final int poPadding;
+  final String taxType; // 'exclusive' | 'inclusive'
+  final double tdsTcsRate;
 
   PurchaseOrderState({
     this.items = const [],
@@ -74,6 +77,8 @@ class PurchaseOrderState {
     this.poPrefix = 'PO-',
     this.poNextNumber = 1,
     this.poPadding = 5,
+    this.taxType = 'exclusive',
+    this.tdsTcsRate = 0.0,
   });
 
   double get subTotal => items
@@ -89,12 +94,23 @@ class PurchaseOrderState {
   }
 
   double get taxAmount {
+    if (isReverseCharge) return 0.0;
     return items
         .where((i) => !i.isHeader)
         .fold(0.0, (sum, item) => sum + item.taxAmount);
   }
 
-  double get total => subTotal - discountValue + taxAmount + adjustment;
+  double get tdsTcsAmount => (subTotal - discountValue) * (tdsTcsRate / 100);
+
+  double get total {
+    final base = taxType == 'inclusive'
+        ? subTotal - discountValue + adjustment
+        : subTotal - discountValue + taxAmount + adjustment;
+    if (tdsTcsType == 'tds' || tdsTcsType == 'tcs') {
+      return base - tdsTcsAmount;
+    }
+    return base;
+  }
 
   PurchaseOrderState copyWith({
     List<PurchaseOrderItem>? items,
@@ -128,6 +144,8 @@ class PurchaseOrderState {
     String? poPrefix,
     int? poNextNumber,
     int? poPadding,
+    String? taxType,
+    double? tdsTcsRate,
   }) {
     return PurchaseOrderState(
       items: items ?? this.items,
@@ -162,6 +180,8 @@ class PurchaseOrderState {
       poPrefix: poPrefix ?? this.poPrefix,
       poNextNumber: poNextNumber ?? this.poNextNumber,
       poPadding: poPadding ?? this.poPadding,
+      taxType: taxType ?? this.taxType,
+      tdsTcsRate: tdsTcsRate ?? this.tdsTcsRate,
     );
   }
 }
@@ -170,9 +190,30 @@ class PurchaseOrderNotifier extends StateNotifier<PurchaseOrderState> {
   final Ref _ref;
 
   PurchaseOrderNotifier(this._ref, {required bool isAuthenticated})
-    : super(PurchaseOrderState(orderDate: DateTime.now())) {
+      : super(PurchaseOrderState(orderDate: DateTime.now())) {
     addItemRow();
-    if (isAuthenticated) _loadSettings();
+    if (isAuthenticated) {
+      _loadSettings();
+      _listenToVendors();
+    }
+  }
+
+  void _listenToVendors() {
+    _ref.listen<VendorState>(vendorProvider, (previous, next) {
+      if (state.vendorId != null &&
+          state.vendorId!.isNotEmpty &&
+          state.destinationOfSupply.isEmpty) {
+        final vendor = next.vendors.firstWhere(
+          (v) => v.id == state.vendorId,
+          orElse: () => Vendor(id: '', displayName: ''),
+        );
+        if (vendor.id.isNotEmpty &&
+            vendor.sourceOfSupply != null &&
+            vendor.sourceOfSupply!.isNotEmpty) {
+          updateField(destinationOfSupply: vendor.sourceOfSupply);
+        }
+      }
+    });
   }
 
   Future<void> _loadSettings() async {
@@ -184,7 +225,7 @@ class PurchaseOrderNotifier extends StateNotifier<PurchaseOrderState> {
       poNextNumber: settings['next_number'] ?? settings['nextNumber'] ?? 1,
       poPadding: settings['padding'] as int? ?? 5,
     );
-    if (state.isNumberingAuto) {
+    if (state.orderNumber.isEmpty && state.isNumberingAuto) {
       final next = await repository.getNextPurchaseOrderNumber();
       state = state.copyWith(orderNumber: next['formatted'] as String? ?? '');
     }
@@ -225,13 +266,60 @@ class PurchaseOrderNotifier extends StateNotifier<PurchaseOrderState> {
     _loadSettings();
   }
 
-  void hydrate(PurchaseOrder order) {
+  void hydrate(PurchaseOrder order, {bool isClone = false}) {
+    String destinationOfSupply = '';
+    try {
+      final vendorsState = _ref.read(vendorProvider);
+      final vendor = vendorsState.vendors.firstWhere(
+        (v) => v.id == order.vendorId,
+        orElse: () => Vendor(id: '', displayName: ''),
+      );
+      if (vendor.id.isNotEmpty && vendor.sourceOfSupply != null) {
+        destinationOfSupply = vendor.sourceOfSupply!;
+      }
+    } catch (_) {}
+
+    final List<PurchaseOrderItem> hydratedItems = isClone
+        ? order.items
+            .map((item) => PurchaseOrderItem(
+                  productId: item.productId,
+                  productName: item.productName,
+                  hsnCode: item.hsnCode,
+                  itemCode: item.itemCode,
+                  description: item.description,
+                  accountId: item.accountId,
+                  accountName: item.accountName,
+                  discountAccountId: item.discountAccountId,
+                  discountAccountName: item.discountAccountName,
+                  quantity: item.quantity,
+                  cancelledQuantity: 0.0,
+                  rate: item.rate,
+                  taxId: item.taxId,
+                  taxName: item.taxName,
+                  taxRate: item.taxRate,
+                  taxAmount: item.taxAmount,
+                  discount: item.discount,
+                  discountType: item.discountType,
+                  amount: item.amount,
+                  productType: item.productType,
+                  availableStock: item.availableStock,
+                  stockOnHand: item.stockOnHand,
+                  priceListId: item.priceListId,
+                  pricelist: item.pricelist,
+                  warehouseId: item.warehouseId,
+                  warehouseName: item.warehouseName,
+                  isHeader: item.isHeader,
+                  headerText: item.headerText,
+                ))
+            .toList()
+        : order.items;
+
     state = PurchaseOrderState(
-      items: order.items,
-      orderNumber: order.orderNumber,
-      orderDate: order.orderDate,
-      expectedDeliveryDate: order.expectedDeliveryDate,
-      referenceNumber: order.referenceNumber,
+      items: hydratedItems,
+      orderNumber: isClone ? '' : order.orderNumber,
+      orderDate: isClone ? DateTime.now() : order.orderDate,
+      expectedDeliveryDate: isClone ? null : order.expectedDeliveryDate,
+      referenceNumber: isClone ? null : order.referenceNumber,
       vendorId: order.vendorId,
       paymentTerms: order.paymentTerms,
       shipmentPreference: order.shipmentPreference,
@@ -246,18 +334,42 @@ class PurchaseOrderNotifier extends StateNotifier<PurchaseOrderState> {
       adjustment: order.adjustment,
       notes: order.notes,
       termsAndConditions: order.termsAndConditions,
+      destinationOfSupply: destinationOfSupply,
       discountLevel: order.discountLevel,
       discountAccountId: order.discountAccountId,
+      discountAccountName: order.discountAccountName,
       isReverseCharge: order.isReverseCharge,
-      isNumberingAuto: false,
+      isNumberingAuto: isClone ? state.isNumberingAuto : false,
+      taxType: order.taxType,
     );
+
+    if (isClone) {
+      _loadSettings();
+    }
   }
 
   void addItemRow({int? index, PurchaseOrderItem? item}) {
     final List<PurchaseOrderItem> newItems = List.from(state.items);
-    final newItem =
-        item ??
-        PurchaseOrderItem(productId: '', quantity: 1.0, rate: 0.0, amount: 0.0);
+
+    String? defaultWarehouseId = state.warehouseId;
+    String? defaultWarehouseName;
+    if (defaultWarehouseId != null && defaultWarehouseId.isNotEmpty) {
+      try {
+        final warehouses = _ref.read(warehousesProvider).value ?? [];
+        final wh = warehouses.firstWhere((w) => w.id == defaultWarehouseId);
+        defaultWarehouseName = wh.name;
+      } catch (_) {}
+    }
+
+    final newItem = item ??
+        PurchaseOrderItem(
+          productId: '',
+          quantity: 0.0,
+          rate: 0.0,
+          amount: 0.0,
+          warehouseId: defaultWarehouseId,
+          warehouseName: defaultWarehouseName,
+        );
     if (index != null && index >= 0 && index <= newItems.length) {
       newItems.insert(index, newItem);
     } else {
@@ -303,7 +415,7 @@ class PurchaseOrderNotifier extends StateNotifier<PurchaseOrderState> {
     final newItems = List<PurchaseOrderItem>.from(state.items);
     newItems[index] = PurchaseOrderItem(
       productId: '',
-      quantity: 1.0,
+      quantity: 0.0,
       rate: 0.0,
       amount: 0.0,
       discount: 0.0,
@@ -323,6 +435,38 @@ class PurchaseOrderNotifier extends StateNotifier<PurchaseOrderState> {
     final newItems = List<PurchaseOrderItem>.from(state.items);
     newItems[index] = _recalculateItem(item, state.discountLevel);
     state = state.copyWith(items: newItems);
+  }
+
+  Future<void> updateItemWarehouse(
+      int index, String warehouseId, String warehouseName) async {
+    final item = state.items[index];
+    if (item.productId.isEmpty) {
+      final updated = item.copyWith(
+        warehouseId: warehouseId,
+        warehouseName: warehouseName,
+      );
+      updateItem(index, updated);
+      return;
+    }
+
+    double? availableStock;
+    double? stockOnHand;
+    try {
+      final stockArg = (productId: item.productId, warehouseId: warehouseId);
+      final stock = await _ref.read(
+        productStockInWarehouseProvider(stockArg).future,
+      );
+      availableStock = stock?.availableQuantity;
+      stockOnHand = stock?.quantityOnHand;
+    } catch (_) {}
+
+    final updated = item.copyWith(
+      warehouseId: warehouseId,
+      warehouseName: warehouseName,
+      availableStock: availableStock,
+      stockOnHand: stockOnHand,
+    );
+    updateItem(index, updated);
   }
 
   Future<void> selectProductForItem(
@@ -350,47 +494,31 @@ class PurchaseOrderNotifier extends StateNotifier<PurchaseOrderState> {
     double initialRate = product.costPrice ?? 0.0;
     String? selectedPriceListId;
 
-    try {
-      final activePriceLists = _ref.read(activePriceListsProvider);
-      final purchasePriceLists = activePriceLists.where(
-        (pl) =>
-            pl.transactionType == 'purchase' ||
-            pl.transactionType == 'Purchase',
-      );
-
-      for (final pl in purchasePriceLists) {
-        // Check if this price list has a specific rate for this item
-        if (pl.priceListType == 'individual_items') {
-          final override = pl.itemRates?.firstWhere(
-            (r) => r.itemId == product.id,
-            orElse: () => const PriceListItemRate(itemId: ''),
-          );
-          if (override != null && override.itemId.isNotEmpty) {
-            initialRate = pl.calculatePrice(
-              product.id ?? '',
-              product.costPrice ?? 0.0,
-            );
-            selectedPriceListId = pl.id;
-            break;
-          }
-        } else if (pl.priceListType == 'all_items') {
-          // If it's all items, we might want to apply it, but usually individual ones are prioritized.
-          // For now, let's just take the first one that modifies the price or is the first choice.
-          initialRate = pl.calculatePrice(
-            product.id ?? '',
-            product.costPrice ?? 0.0,
-          );
-          selectedPriceListId = pl.id;
-          break;
+    // Fetch tax info
+    bool isInterstate = false;
+    if (state.vendorId != null && state.vendorId!.isNotEmpty) {
+      try {
+        final vendorsState = _ref.read(vendorProvider);
+        final selectedVendor = vendorsState.vendors.firstWhere(
+          (v) => v.id == state.vendorId,
+          orElse: () => Vendor(id: '', displayName: ''),
+        );
+        if (selectedVendor.id.isNotEmpty &&
+            selectedVendor.sourceOfSupply != null &&
+            selectedVendor.sourceOfSupply!.isNotEmpty &&
+            state.destinationOfSupply.isNotEmpty) {
+          final srcKL = selectedVendor.sourceOfSupply!.toLowerCase().contains('kerala');
+          final destKL = state.destinationOfSupply.toLowerCase().contains('kerala');
+          isInterstate = !srcKL && !destKL;
         }
-      }
-    } catch (e) {
-      // ignore
+      } catch (_) {}
     }
 
-    // Fetch tax info
-    final resolvedTax = _resolvePurchaseTax(product);
-    final String? taxName = resolvedTax?.taxName ?? product.intraStateTaxName;
+    final resolvedTax = _resolvePurchaseTax(product, isInterstate: isInterstate);
+    final String? taxName = resolvedTax?.taxName ??
+        (isInterstate
+            ? product.interStateTaxName
+            : product.intraStateTaxName);
     final double taxRate = resolvedTax?.taxRate ?? 0.0;
 
     // Find account name
@@ -416,6 +544,13 @@ class PurchaseOrderNotifier extends StateNotifier<PurchaseOrderState> {
       }
     }
 
+    String? warehouseName;
+    try {
+      final warehouses = _ref.read(warehousesProvider).value ?? [];
+      final wh = warehouses.firstWhere((w) => w.id == warehouseId);
+      warehouseName = wh.name;
+    } catch (_) {}
+
     newItems[index] = PurchaseOrderItem(
       productId: product.id ?? '',
       productName: product.productName,
@@ -424,30 +559,37 @@ class PurchaseOrderNotifier extends StateNotifier<PurchaseOrderState> {
       hsnCode: product.hsnCode,
       accountId: product.purchaseAccountId,
       accountName: accountName,
-      quantity: 1.0,
+      quantity: 0.0,
       rate: initialRate,
-      amount: initialRate,
-      taxId: product.intraStateTaxId,
+      amount: 0.0,
+      taxId: isInterstate ? product.interStateTaxId : product.intraStateTaxId,
       taxName: taxName,
       taxRate: taxRate,
-      taxAmount: initialRate * (taxRate / 100),
+      taxAmount: 0.0,
       productType: product.type,
       availableStock: availableStock,
       stockOnHand: stockOnHand,
       priceListId: selectedPriceListId,
+      warehouseId: warehouseId,
+      warehouseName: warehouseName,
     );
 
     state = state.copyWith(items: newItems);
+
+    if (index == newItems.length - 1) {
+      addItemRow();
+    }
   }
 
-  Future<void> _refreshItemsStock(String warehouseId) async {
+  Future<void> _refreshItemsStock(String defaultWarehouseId) async {
     final updatedItems = await Future.wait(
       state.items.map((item) async {
         if (item.productId.isEmpty) return item;
+        final itemWh = item.warehouseId ?? defaultWarehouseId;
         try {
           final stockArg = (
             productId: item.productId,
-            warehouseId: warehouseId,
+            warehouseId: itemWh,
           );
           final stock = await _ref.read(
             productStockInWarehouseProvider(stockArg).future,
@@ -465,6 +607,23 @@ class PurchaseOrderNotifier extends StateNotifier<PurchaseOrderState> {
   }
 
   PurchaseOrderItem _recalculateItem(PurchaseOrderItem item, String level) {
+    bool isUnregistered = false;
+    if (state.vendorId != null && state.vendorId!.isNotEmpty) {
+      try {
+        final vendorsState = _ref.read(vendorProvider);
+        final selectedVendor = vendorsState.vendors.firstWhere(
+          (v) => v.id == state.vendorId,
+          orElse: () => Vendor(id: '', displayName: ''),
+        );
+        isUnregistered = selectedVendor.id.isNotEmpty &&
+            (selectedVendor.gstTreatment == null ||
+                selectedVendor.gstTreatment!
+                    .toLowerCase()
+                    .contains('unregistered') ||
+                selectedVendor.gstTreatment! == 'Unregistered Business');
+      } catch (_) {}
+    }
+
     double base = item.quantity * item.rate;
     double net = base;
     if (level == 'item') {
@@ -474,8 +633,23 @@ class PurchaseOrderNotifier extends StateNotifier<PurchaseOrderState> {
         net = base - item.discount;
       }
     }
-    double taxAmount = net * (item.taxRate / 100);
-    return item.copyWith(amount: net, taxAmount: taxAmount);
+
+    final double activeTaxRate = isUnregistered ? 0.0 : item.taxRate;
+    double taxAmount = state.isReverseCharge
+        ? 0.0
+        : (state.taxType == 'inclusive'
+            ? net * activeTaxRate / (100 + activeTaxRate)
+            : net * (activeTaxRate / 100));
+
+    double amountValue = net;
+
+    return item.copyWith(
+      amount: amountValue,
+      taxAmount: taxAmount,
+      taxRate: activeTaxRate,
+      taxId: isUnregistered ? null : item.taxId,
+      taxName: isUnregistered ? null : item.taxName,
+    );
   }
 
   void updateField({
@@ -509,9 +683,16 @@ class PurchaseOrderNotifier extends StateNotifier<PurchaseOrderState> {
     String? poPrefix,
     int? poNextNumber,
     int? poPadding,
+    String? taxType,
+    double? tdsTcsRate,
+    bool forceRecalculateTaxes = false,
   }) {
     final oldLevel = state.discountLevel;
     final oldWarehouse = state.warehouseId;
+    final oldTaxType = state.taxType;
+    final oldVendorId = state.vendorId;
+    final oldDestinationOfSupply = state.destinationOfSupply;
+    final oldIsReverseCharge = state.isReverseCharge;
     state = state.copyWith(
       orderNumber: orderNumber,
       orderDate: orderDate,
@@ -543,32 +724,245 @@ class PurchaseOrderNotifier extends StateNotifier<PurchaseOrderState> {
       poPrefix: poPrefix,
       poNextNumber: poNextNumber,
       poPadding: poPadding,
+      taxType: taxType,
+      tdsTcsRate: tdsTcsRate,
     );
 
-    if (discountLevel != null && discountLevel != oldLevel) {
-      final newItems = state.items
-          .map((i) => _recalculateItem(i, discountLevel))
-          .toList();
+    if (forceRecalculateTaxes ||
+        (isReverseCharge != null && isReverseCharge != oldIsReverseCharge) ||
+        (discountLevel != null && discountLevel != oldLevel) ||
+        (taxType != null && taxType != oldTaxType) ||
+        (vendorId != null && vendorId != oldVendorId) ||
+        (destinationOfSupply != null &&
+            destinationOfSupply != oldDestinationOfSupply)) {
+      final itemsState = _ref.read(itemsControllerProvider);
+      final newItems = state.items.map((i) {
+        if (i.productId.isEmpty || i.isHeader) return i;
+
+        Item? product;
+        try {
+          product = itemsState.items.firstWhere((p) => p.id == i.productId);
+        } catch (_) {}
+        if (product == null) {
+          return _recalculateItem(i, state.discountLevel);
+        }
+
+        bool isUnregistered = false;
+        bool isInterstate = false;
+        if (state.vendorId != null && state.vendorId!.isNotEmpty) {
+          try {
+            final vendorsState = _ref.read(vendorProvider);
+            final selectedVendor = vendorsState.vendors.firstWhere(
+              (v) => v.id == state.vendorId,
+              orElse: () => Vendor(id: '', displayName: ''),
+            );
+            isUnregistered = selectedVendor.id.isNotEmpty &&
+                (selectedVendor.gstTreatment == null ||
+                    selectedVendor.gstTreatment!
+                        .toLowerCase()
+                        .contains('unregistered') ||
+                    selectedVendor.gstTreatment! == 'Unregistered Business');
+            if (selectedVendor.id.isNotEmpty &&
+                selectedVendor.sourceOfSupply != null &&
+                selectedVendor.sourceOfSupply!.isNotEmpty &&
+                state.destinationOfSupply.isNotEmpty) {
+              final srcKL = selectedVendor.sourceOfSupply!.toLowerCase().contains('kerala');
+              final destKL = state.destinationOfSupply.toLowerCase().contains('kerala');
+              isInterstate = !srcKL && !destKL;
+            }
+          } catch (_) {}
+        }
+
+        final resolvedTax = isUnregistered
+            ? null
+            : _resolvePurchaseTax(product, isInterstate: isInterstate);
+        final String? taxName = isUnregistered
+            ? null
+            : (resolvedTax?.taxName ??
+                (isInterstate
+                    ? product.interStateTaxName
+                    : product.intraStateTaxName));
+        final double taxRate =
+            isUnregistered ? 0.0 : (resolvedTax?.taxRate ?? 0.0);
+
+        final updatedItem = i.copyWith(
+          taxId: isUnregistered
+              ? null
+              : (isInterstate
+                  ? product.interStateTaxId
+                  : product.intraStateTaxId),
+          taxName: taxName,
+          taxRate: taxRate,
+        );
+        return _recalculateItem(updatedItem, state.discountLevel);
+      }).toList();
       state = state.copyWith(items: newItems);
     }
 
     if (warehouseId != null && warehouseId != oldWarehouse) {
+      String? defaultWarehouseName;
+      try {
+        final warehouses = _ref.read(warehousesProvider).value ?? [];
+        final wh = warehouses.firstWhere((w) => w.id == warehouseId);
+        defaultWarehouseName = wh.name;
+      } catch (_) {}
+
+      final newItems = state.items.map((item) {
+        if (item.warehouseId == null ||
+            item.warehouseId == oldWarehouse ||
+            item.warehouseId!.isEmpty) {
+          return item.copyWith(
+            warehouseId: warehouseId,
+            warehouseName: defaultWarehouseName,
+          );
+        }
+        return item;
+      }).toList();
+      state = state.copyWith(items: newItems);
+
       _refreshItemsStock(warehouseId);
     }
   }
 
   void addItemsInBulk(List<PurchaseOrderItem> newItems) {
-    state = state.copyWith(
-      items: [
-        ...state.items.where((i) => i.productId.isNotEmpty), // keep filled ones
-        ...newItems,
-      ],
-    );
+    final List<PurchaseOrderItem> resolvedItems = [];
+    final itemsState = _ref.read(itemsControllerProvider);
+    final accountsState = _ref.read(chartOfAccountsProvider);
+
+    List<AccountNode> allAccounts = [];
+    void collect(List<AccountNode> nodes) {
+      for (final n in nodes) {
+        allAccounts.add(n);
+        collect(n.children);
+      }
+    }
+    collect(accountsState.roots);
+
+    for (var item in newItems) {
+      if (item.productId.isEmpty) {
+        resolvedItems.add(item);
+        continue;
+      }
+
+      Item? product;
+      try {
+        product = itemsState.items.firstWhere((p) => p.id == item.productId);
+      } catch (_) {}
+
+      String? accountId = item.accountId;
+      String? accountName = item.accountName;
+      if ((accountId == null || accountId.isEmpty) && product != null) {
+        accountId = product.purchaseAccountId;
+        if (accountId != null && accountId.isNotEmpty) {
+          try {
+            final acc = allAccounts.firstWhere((a) => a.id == accountId);
+            accountName = acc.name;
+          } catch (_) {
+            accountName = accountId;
+          }
+        }
+      }
+
+      String? taxId = item.taxId;
+      String? taxName = item.taxName;
+      double taxRate = item.taxRate;
+      if ((taxId == null || taxId.isEmpty) && product != null) {
+        bool isInterstate = false;
+        if (state.vendorId != null && state.vendorId!.isNotEmpty) {
+          try {
+            final vendorsState = _ref.read(vendorProvider);
+            final selectedVendor = vendorsState.vendors.firstWhere(
+              (v) => v.id == state.vendorId,
+              orElse: () => Vendor(id: '', displayName: ''),
+            );
+            if (selectedVendor.id.isNotEmpty &&
+                selectedVendor.sourceOfSupply != null &&
+                selectedVendor.sourceOfSupply!.isNotEmpty &&
+                state.destinationOfSupply.isNotEmpty) {
+              final srcKL = selectedVendor.sourceOfSupply!.toLowerCase().contains('kerala');
+              final destKL = state.destinationOfSupply.toLowerCase().contains('kerala');
+              isInterstate = !srcKL && !destKL;
+            }
+          } catch (_) {}
+        }
+
+        final resolvedTax = _resolvePurchaseTax(product, isInterstate: isInterstate);
+        taxId = isInterstate ? product.interStateTaxId : product.intraStateTaxId;
+        taxName = resolvedTax?.taxName ?? (isInterstate ? product.interStateTaxName : product.intraStateTaxName);
+        taxRate = resolvedTax?.taxRate ?? 0.0;
+      }
+
+      resolvedItems.add(
+        item.copyWith(
+          accountId: accountId,
+          accountName: accountName,
+          taxId: taxId,
+          taxName: taxName,
+          taxRate: taxRate,
+        ),
+      );
+    }
+
+    final recalculatedNewItems = resolvedItems
+        .map((i) => _recalculateItem(i, state.discountLevel))
+        .toList();
+
+    final List<PurchaseOrderItem> currentItems = state.items
+        .where((i) => i.productId.isNotEmpty)
+        .toList();
+
+    for (final newItem in recalculatedNewItems) {
+      final existingIndex = currentItems.indexWhere((i) => i.productId == newItem.productId);
+      if (existingIndex != -1) {
+        final existingItem = currentItems[existingIndex];
+        currentItems[existingIndex] = _recalculateItem(
+          existingItem.copyWith(
+            quantity: newItem.quantity,
+            rate: newItem.rate,
+            amount: newItem.rate * newItem.quantity,
+            priceListId: newItem.priceListId,
+            taxId: newItem.taxId,
+            taxName: newItem.taxName,
+            taxRate: newItem.taxRate,
+            taxAmount: newItem.taxAmount,
+            accountId: newItem.accountId,
+            accountName: newItem.accountName,
+          ),
+          state.discountLevel,
+        );
+      } else {
+        currentItems.add(newItem);
+      }
+    }
+
+    state = state.copyWith(items: currentItems);
     if (state.items.isEmpty) addItemRow(); // ensure at least one
   }
 
-  TaxRate? _resolvePurchaseTax(Item product) {
-    final taxId = product.intraStateTaxId;
+  TaxRate? _resolvePurchaseTax(Item product, {bool? isInterstate}) {
+    bool activeInterstate = isInterstate ?? false;
+    if (isInterstate == null) {
+      if (state.vendorId != null && state.vendorId!.isNotEmpty) {
+        try {
+          final vendorsState = _ref.read(vendorProvider);
+          final selectedVendor = vendorsState.vendors.firstWhere(
+            (v) => v.id == state.vendorId,
+            orElse: () => Vendor(id: '', displayName: ''),
+          );
+          if (selectedVendor.id.isNotEmpty &&
+              selectedVendor.sourceOfSupply != null &&
+              selectedVendor.sourceOfSupply!.isNotEmpty &&
+              state.destinationOfSupply.isNotEmpty) {
+            final srcKL = selectedVendor.sourceOfSupply!.toLowerCase().contains('kerala');
+            final destKL = state.destinationOfSupply.toLowerCase().contains('kerala');
+            activeInterstate = !srcKL && !destKL;
+          }
+        } catch (_) {}
+      }
+    }
+
+    final taxId =
+        activeInterstate ? product.interStateTaxId : product.intraStateTaxId;
     if (taxId == null || taxId.isEmpty) {
       return null;
     }
@@ -593,8 +987,8 @@ class PurchaseOrderNotifier extends StateNotifier<PurchaseOrderState> {
 
 final purchaseOrderFormNotifierProvider =
     StateNotifierProvider<PurchaseOrderNotifier, PurchaseOrderState>((ref) {
-      return PurchaseOrderNotifier(
-        ref,
-        isAuthenticated: ref.watch(isAuthenticatedProvider),
-      );
-    });
+  return PurchaseOrderNotifier(
+    ref,
+    isAuthenticated: ref.watch(isAuthenticatedProvider),
+  );
+});

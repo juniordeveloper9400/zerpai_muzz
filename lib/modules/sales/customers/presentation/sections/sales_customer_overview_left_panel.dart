@@ -1,6 +1,20 @@
 part of '../pages/sales_customer_overview.dart';
 
 extension _OverviewLeftPanel on _SalesCustomerOverviewScreenState {
+  String _customerInitials(String name) {
+    final parts = name
+        .trim()
+        .split(RegExp(r'\s+'))
+        .where((part) => part.isNotEmpty)
+        .toList();
+    if (parts.isEmpty) return '?';
+    if (parts.length == 1) {
+      return parts.first.characters.take(2).toString().toUpperCase();
+    }
+    return '${parts.first.characters.first}${parts.last.characters.first}'
+        .toUpperCase();
+  }
+
   Widget _buildLeftPanel(
     List<SalesCustomer> customers,
     SalesCustomer selected,
@@ -97,17 +111,45 @@ extension _OverviewLeftPanel on _SalesCustomerOverviewScreenState {
                     child: Row(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        SizedBox(
-                          width: 24,
-                          height: 24,
-                          child: Checkbox(
-                            value: false,
-                            onChanged: (_) {},
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(3),
+                        if (isExpanded)
+                          SizedBox(
+                            width: 24,
+                            height: 24,
+                            child: Checkbox(
+                              value: false,
+                              onChanged: (_) {},
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(3),
+                              ),
+                            ),
+                          )
+                        else
+                          Container(
+                            width: 28,
+                            height: 28,
+                            alignment: Alignment.center,
+                            decoration: BoxDecoration(
+                              color: isSelected
+                                  ? const Color(0xFFDBEAFE)
+                                  : const Color(0xFFF3F4F6),
+                              borderRadius: BorderRadius.circular(999),
+                              border: Border.all(
+                                color: isSelected
+                                    ? const Color(0xFF93C5FD)
+                                    : const Color(0xFFE5E7EB),
+                              ),
+                            ),
+                            child: Text(
+                              _customerInitials(c.displayName),
+                              style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w700,
+                                color: isSelected
+                                    ? const Color(0xFF2563EB)
+                                    : const Color(0xFF4B5563),
+                              ),
                             ),
                           ),
-                        ),
                         if (isExpanded) ...[
                           const SizedBox(width: 8),
                           Expanded(

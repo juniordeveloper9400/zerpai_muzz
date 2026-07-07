@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:lucide_icons/lucide_icons.dart';
-import 'package:skeletonizer/skeletonizer.dart';
 import 'package:zerpai_erp/core/providers/app_branding_provider.dart';
 import 'package:zerpai_erp/core/routing/app_routes.dart';
 import 'package:zerpai_erp/core/services/api_client.dart';
@@ -181,16 +180,14 @@ class _SettingsUsersUserCreationState
   }
 
   Widget _buildLoadingScaffold() {
-    return Skeletonizer(
-      ignoreContainers: true,
-      child: Column(
-        children: [
-          Expanded(
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.fromLTRB(40, 28, 40, 40),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
+    return Column(
+      children: [
+        Expanded(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(40, 28, 40, 40),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
                   const Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
@@ -257,27 +254,26 @@ class _SettingsUsersUserCreationState
                       ],
                     ),
                   ),
-                ],
-              ),
-            ),
-          ),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 40, vertical: 16),
-            decoration: const BoxDecoration(
-              color: Colors.white,
-              border: Border(top: BorderSide(color: AppTheme.borderLight)),
-            ),
-            child: const Row(
-              mainAxisAlignment: MainAxisAlignment.end,
-              children: [
-                ZBone(width: 96, height: 36),
-                SizedBox(width: 12),
-                ZBone(width: 96, height: 36),
               ],
             ),
           ),
-        ],
-      ),
+        ),
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 40, vertical: 16),
+          decoration: const BoxDecoration(
+            color: Colors.white,
+            border: Border(top: BorderSide(color: AppTheme.borderLight)),
+          ),
+          child: const Row(
+            mainAxisAlignment: MainAxisAlignment.end,
+            children: [
+              ZBone(width: 96, height: 36),
+              SizedBox(width: 12),
+              ZBone(width: 96, height: 36),
+            ],
+          ),
+        ),
+      ],
     );
   }
 
@@ -701,12 +697,9 @@ class _SettingsUsersUserCreationState
           // Tree items with Scrolling
           Expanded(
             child: state.isLoading
-                ? Skeletonizer(
-                    ignoreContainers: true,
-                    child: const Padding(
-                      padding: EdgeInsets.symmetric(horizontal: 12, vertical: 12),
-                      child: ZListSkeleton(itemCount: 7),
-                    ),
+                ? const Padding(
+                    padding: EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+                    child: ZListSkeleton(itemCount: 7),
                   )
                 : state.branches.isEmpty && state.warehouses.isEmpty
                     ? _buildEmptyState('No locations found.')

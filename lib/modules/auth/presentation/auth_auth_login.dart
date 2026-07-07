@@ -9,8 +9,6 @@ import 'package:zerpai_erp/modules/auth/models/auth_state.dart';
 import 'package:zerpai_erp/shared/widgets/inputs/custom_text_field.dart';
 import 'package:zerpai_erp/shared/widgets/z_button.dart';
 
-const String _kFallbackOrgSystemId = '0000000000';
-
 class AuthLoginPage extends ConsumerStatefulWidget {
   const AuthLoginPage({super.key});
 
@@ -50,7 +48,11 @@ class _AuthLoginPageState extends ConsumerState<AuthLoginPage> {
             ? next.user.routeSystemId
             : (next.user.orgSystemId.isNotEmpty
                 ? next.user.orgSystemId
-                : _kFallbackOrgSystemId);
+                : '');
+        if (routeSystemId.isEmpty) {
+          context.go(AppRoutes.authLogin);
+          return;
+        }
         context.go('/$routeSystemId/home');
       }
     });

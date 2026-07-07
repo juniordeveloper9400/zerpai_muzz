@@ -45,7 +45,7 @@ final salesQuotesProvider = FutureProvider<List<SalesOrder>>((ref) {
 });
 
 final salesInvoicesProvider = FutureProvider<List<SalesOrder>>((ref) {
-  return ref.watch(salesOrderApiServiceProvider).getSalesByType('invoice');
+  return ref.watch(salesOrderApiServiceProvider).getSalesInvoices();
 });
 
 final salesPaymentsProvider = FutureProvider<List<SalesPayment>>((ref) {
@@ -131,8 +131,10 @@ class SalesOrderController extends StateNotifier<AsyncValue<List<SalesOrder>>> {
     state = const AsyncValue.loading();
     try {
       final sales = await _apiService.getSalesOrders();
+      if (!mounted) return;
       state = AsyncValue.data(sales);
     } catch (e, stack) {
+      if (!mounted) return;
       state = AsyncValue.error(e, stack);
     }
   }

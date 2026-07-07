@@ -7,18 +7,23 @@ import { AccountantModule } from "../accountant/accountant.module";
 import { SupabaseModule } from "../supabase/supabase.module";
 import { SalesService } from "./services/sales.service";
 import { SequencesModule } from "../../sequences/sequences.module";
-import { SalesReturnsController } from "./controllers/sales-returns.controller";
-import { SalesReturnsService } from "./services/sales-returns.service";
+import { SalesReturnsModule } from "./sales-returns/sales-returns.module";
+import { CreditNotesModule } from "./credit-notes/credit-notes.module";
 
 @Module({
-  imports: [AccountantModule, SupabaseModule, SequencesModule],
-  controllers: [CustomersController, SalesController, SalesReturnsController],
+  imports: [
+    AccountantModule,
+    SupabaseModule,
+    SequencesModule,
+    SalesReturnsModule,
+    CreditNotesModule,
+  ],
+  controllers: [CustomersController, SalesController],
   providers: [
     CustomersService,
     HsnSacService,
     SalesService,
-    SalesReturnsService,
   ],
-  exports: [CustomersService, HsnSacService, SalesService, SalesReturnsService],
+  exports: [CustomersService, HsnSacService, SalesService],
 })
 export class SalesModule {}

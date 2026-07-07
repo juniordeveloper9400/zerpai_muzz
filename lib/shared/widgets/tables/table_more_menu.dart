@@ -75,4 +75,18 @@ class ZTableMoreMenu extends StatelessWidget {
       shape: const WidgetStatePropertyAll(RoundedRectangleBorder(borderRadius: BorderRadius.all(Radius.circular(8)))),
     );
   }
+
+  static MenuStyle submenuMenuStyle() {
+    return const MenuStyle(
+      backgroundColor: WidgetStatePropertyAll(Colors.white),
+      surfaceTintColor: WidgetStatePropertyAll(Colors.white),
+      padding: WidgetStatePropertyAll(EdgeInsets.all(8)),
+      elevation: WidgetStatePropertyAll(8),
+      shape: WidgetStatePropertyAll(
+        RoundedRectangleBorder(
+          borderRadius: BorderRadius.all(Radius.circular(12)),
+        ),
+      ),
+    );
+  }
 }

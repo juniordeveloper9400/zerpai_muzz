@@ -22,7 +22,9 @@
 		"test:e2e": "jest --config ./test/jest-e2e.json",
 		"db:generate": "drizzle-kit generate",
 		"db:push": "drizzle-kit push",
-		"db:pull": "drizzle-kit pull"
+		"db:pull": "drizzle-kit pull",
+		"db:pull:safe": "powershell -ExecutionPolicy Bypass -File ./scripts/db-pull-safe.ps1",
+		"db:pull:insecure": "powershell -ExecutionPolicy Bypass -File ./scripts/db-pull-safe.ps1 -Insecure"
 	},
 	"dependencies": {
 		"@aws-sdk/client-s3": "^3.1004.0",

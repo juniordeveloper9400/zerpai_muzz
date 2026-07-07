@@ -10,6 +10,7 @@ import 'package:zerpai_erp/core/routing/app_routes.dart';
 import 'package:zerpai_erp/modules/items/items/controllers/items_state.dart';
 import 'package:zerpai_erp/modules/items/items/controllers/items_controller.dart';
 import 'package:zerpai_erp/modules/auth/controller/auth_controller.dart';
+import 'package:zerpai_erp/core/auth/capability_service.dart';
 import 'package:zerpai_erp/modules/auth/services/permission_service.dart';
 import 'package:zerpai_erp/modules/auth/widgets/permission_wrapper.dart';
 

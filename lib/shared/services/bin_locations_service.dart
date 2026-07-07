@@ -156,6 +156,11 @@ class BinLocationsService {
   static final BinLocationsService instance = BinLocationsService._();
   final ApiClient _apiClient = ApiClient();
 
+  bool _isMissingWarehouseScopeError(Object error) {
+    final String raw = error.toString().toLowerCase();
+    return raw.contains('no warehouse linked');
+  }
+
   Future<List<ZoneRecord>> ensureDefaultZones({
     required String orgId,
     required String branchId,
@@ -270,15 +275,26 @@ class BinLocationsService {
 
     final results = await Future.wait(
       ids.map((branchId) async {
-        final zones = await getZones(orgId: orgId, branchId: branchId);
-        final int binCount = zones.fold<int>(
-          0,
-          (total, zone) => total + zone.totalBins,
-        );
-        return MapEntry(
-          branchId,
-          BranchZoneBinsSummary(zoneCount: zones.length, binCount: binCount),
-        );
+        try {
+          final zones = await getZones(orgId: orgId, branchId: branchId);
+          final int binCount = zones.fold<int>(
+            0,
+            (total, zone) => total + zone.totalBins,
+          );
+          return MapEntry(
+            branchId,
+            BranchZoneBinsSummary(zoneCount: zones.length, binCount: binCount),
+          );
+        } catch (error) {
+          // Branch list should render even when zone scope is not configured yet.
+          if (_isMissingWarehouseScopeError(error)) {
+            return MapEntry(
+              branchId,
+              const BranchZoneBinsSummary(zoneCount: 0, binCount: 0),
+            );
+          }
+          rethrow;
+        }
       }),
     );
 

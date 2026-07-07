@@ -1,4 +1,5 @@
-﻿import { Inject, Injectable, forwardRef } from "@nestjs/common";
+import { BadRequestException, Inject, Injectable, forwardRef } from "@nestjs/common";
+import { randomUUID } from "crypto";
 import { SupabaseService } from "../supabase/supabase.service";
 import { UsersService } from "../users/users.service";
 import { TenantContext } from "../../common/middleware/tenant.middleware";
@@ -6,6 +7,10 @@ import { ResendService } from "../email/resend.service";
 
 @Injectable()
 export class BranchesService {
+  private static readonly DEFAULT_BRANCH_INVITE_PASSWORD = "Zabnix@2025";
+  private static readonly UUID_REGEX =
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
   constructor(
     private readonly supabaseService: SupabaseService,
     @Inject(forwardRef(() => UsersService))
@@ -14,11 +19,32 @@ export class BranchesService {
   ) {}
 
   private generateTemporaryPassword() {
-    return "Zabnix@2025";
+    return BranchesService.DEFAULT_BRANCH_INVITE_PASSWORD;
+  }
+
+  private maskEmail(value: string): string {
+    const trimmed = value.trim();
+    const [localPart, domainPart] = trimmed.split("@");
+    if (!localPart || !domainPart) return trimmed;
+    if (localPart.length <= 2) {
+      return `${localPart[0] ?? "*"}***@${domainPart}`;
+    }
+    return `${localPart.slice(0, 2)}***@${domainPart}`;
+  }
+
+  private escapeHtml(value: unknown): string {
+    const input = String(value ?? "");
+    return input
+      .replaceAll("&", "&amp;")
+      .replaceAll("<", "&lt;")
+      .replaceAll(">", "&gt;")
+      .replaceAll('"', "&quot;")
+      .replaceAll("'", "&#39;");
   }
 
   private async ensureBranchAdminUser(
     orgId: string,
+    orgEntityId: string,
     email: string,
     fullName: string,
   ): Promise<string> {
@@ -45,14 +71,17 @@ export class BranchesService {
     if (existingUser?.id) {
       const userId = existingUser.id.toString();
       const authUpdate = await client.auth.admin.updateUserById(userId, {
+        password: this.generateTemporaryPassword(),
         user_metadata: {
           role: "branch_admin",
           org_id: orgId,
+          entity_id: orgEntityId,
           full_name: fullName,
         },
         app_metadata: {
           role: "branch_admin",
           org_id: orgId,
+          entity_id: orgEntityId,
         },
       });
       if (authUpdate.error) {
@@ -64,6 +93,7 @@ export class BranchesService {
       const { error: usersUpdateError } = await client
         .from("users")
         .update({
+          entity_id: orgEntityId,
           full_name: fullName,
           role: "branch_admin",
           is_active: true,
@@ -89,10 +119,12 @@ export class BranchesService {
         name: fullName,
         role: "branch_admin",
         org_id: orgId,
+        entity_id: orgEntityId,
       },
       app_metadata: {
         role: "branch_admin",
         org_id: orgId,
+        entity_id: orgEntityId,
       },
     });
 
@@ -106,6 +138,7 @@ export class BranchesService {
     const { error: usersInsertError } = await client.from("users").upsert(
       {
         id: userId,
+        entity_id: orgEntityId,
         email: normalizedEmail,
         full_name: fullName,
         role: "branch_admin",
@@ -129,25 +162,39 @@ export class BranchesService {
     branchId: string,
     userId: string,
     roleId: string,
+    options?: {
+      markDefaultWarehouse?: boolean;
+      defaultWarehouseId?: string | null;
+    },
   ) {
     const client = this.supabaseService.getClient();
+    const registryEntityId = await this.resolveBranchRegistryEntityId(branchId);
 
     const { error: branchAccessError } = await client
       .from("branch_user_access")
-      .upsert(
-        {
-          branch_id: branchId,
-          user_id: userId,
-          role_id: roleId,
-          is_default_branch: true,
-          updated_at: new Date().toISOString(),
-        },
-        { onConflict: "branch_id,user_id" },
-      );
+      .delete()
+      .eq("entity_id", registryEntityId)
+      .eq("user_id", userId);
 
     if (branchAccessError) {
       throw new Error(
-        `Failed to upsert branch_user_access for branch admin: ${branchAccessError.message}`,
+        `Failed to clear existing branch_user_access for branch admin: ${branchAccessError.message}`,
+      );
+    }
+
+    const { error: branchAccessInsertError } = await client
+      .from("branch_user_access")
+      .insert({
+        entity_id: registryEntityId,
+        user_id: userId,
+        role_id: roleId,
+        is_default_branch: true,
+        updated_at: new Date().toISOString(),
+      });
+
+    if (branchAccessInsertError) {
+      throw new Error(
+        `Failed to insert branch_user_access for branch admin: ${branchAccessInsertError.message}`,
       );
     }
 
@@ -165,18 +212,20 @@ export class BranchesService {
     }
 
     const hasAnyLocation = (existingLocationAccess ?? []).length > 0;
+    const shouldSeedAsDefault = !hasAnyLocation;
     const { error: locationUpsertError } = await client
       .from("user_branch_access")
       .upsert(
         {
           org_id: orgId,
           user_id: userId,
-          outlet_id: branchId,
-          is_default_business: !hasAnyLocation,
-          is_default_warehouse: false,
+          entity_id: registryEntityId,
+          is_default_business: shouldSeedAsDefault,
+          is_default_warehouse:
+            shouldSeedAsDefault && options?.markDefaultWarehouse === true,
           updated_at: new Date().toISOString(),
         },
-        { onConflict: "org_id,user_id,outlet_id" },
+        { onConflict: "org_id,user_id,entity_id" },
       );
 
     if (locationUpsertError) {
@@ -184,6 +233,146 @@ export class BranchesService {
         `Failed to upsert user_branch_access for branch admin: ${locationUpsertError.message}`,
       );
     }
+
+    if (
+      shouldSeedAsDefault &&
+      options?.defaultWarehouseId &&
+      options.defaultWarehouseId.trim().length > 0
+    ) {
+      const { error: userUpdateError } = await client
+        .from("users")
+        .update({
+          default_warehouse_id: options.defaultWarehouseId.trim(),
+          updated_at: new Date().toISOString(),
+        })
+        .eq("id", userId);
+
+      if (userUpdateError) {
+        throw new Error(
+          `Failed to set users.default_warehouse_id for branch admin: ${userUpdateError.message}`,
+        );
+      }
+    }
+  }
+
+  private async resolveBranchRegistryEntityId(branchId: string): Promise<string> {
+    const client = this.supabaseService.getClient();
+    const { data: registryRow, error: registryError } = await client
+      .from("organisation_branch_master")
+      .select("id")
+      .eq("type", "BRANCH")
+      .eq("ref_id", branchId)
+      .maybeSingle();
+
+    if (registryError) {
+      throw new Error(
+        `Failed to resolve branch registry entity id: ${registryError.message}`,
+      );
+    }
+    if (!registryRow?.id) {
+      throw new Error("Branch registry entity id not found");
+    }
+
+    return registryRow.id.toString();
+  }
+
+  private buildAutoWarehouseName(branch: any): string {
+    const branchName = branch?.name?.toString().trim() ?? "";
+    if (branchName.length > 0) {
+      return branchName;
+    }
+    return "Primary Warehouse";
+  }
+
+  private buildAutoWarehouseCode(branch: any): string | null {
+    const branchCode = branch?.branch_code?.toString().trim() ?? "";
+    if (branchCode.isEmpty) {
+      return null;
+    }
+    return `${branchCode}-WH`;
+  }
+
+  private async ensureDefaultWarehouseForBranch(
+    orgId: string,
+    branch: any,
+  ): Promise<string | null> {
+    const client = this.supabaseService.getClient();
+    const branchId = branch?.id?.toString().trim() ?? "";
+    if (branchId.isEmpty) {
+      throw new Error("Cannot provision warehouse for branch without id");
+    }
+
+    const { data: existingRows, error: existingError } = await client
+      .from("warehouses")
+      .select("id, is_default_for_branch, created_at")
+      .eq("org_id", orgId)
+      .eq("source_branch_id", branchId)
+      .order("is_default_for_branch", { ascending: false })
+      .order("created_at", { ascending: true });
+
+    if (existingError) {
+      throw new Error(
+        `Failed to fetch branch warehouses during auto-provision: ${existingError.message}`,
+      );
+    }
+
+    const existingWarehouse = (existingRows ?? [])[0];
+    if (existingWarehouse?.id) {
+      if (existingWarehouse.is_default_for_branch !== true) {
+        const { error: defaultUpdateError } = await client
+          .from("warehouses")
+          .update({
+            is_default_for_branch: true,
+            updated_at: new Date().toISOString(),
+          })
+          .eq("id", existingWarehouse.id);
+
+        if (defaultUpdateError) {
+          throw new Error(
+            `Failed to mark existing branch warehouse as default: ${defaultUpdateError.message}`,
+          );
+        }
+      }
+      return existingWarehouse.id.toString();
+    }
+
+    const registryEntityId = await this.resolveBranchRegistryEntityId(branchId);
+    const payload = {
+      entity_id: registryEntityId,
+      org_id: orgId,
+      source_branch_id: branchId,
+      is_default_for_branch: true,
+      name: this.buildAutoWarehouseName(branch),
+      warehouse_code: this.buildAutoWarehouseCode(branch),
+      attention: branch?.attention ?? null,
+      street: branch?.street ?? null,
+      place: branch?.place ?? null,
+      city: branch?.city ?? null,
+      state: branch?.state ?? null,
+      district_id: this.normalizeUuid(branch?.district_id),
+      local_body_id: this.normalizeUuid(branch?.local_body_id),
+      assembly_id: this.normalizeUuid(branch?.assembly_id),
+      ward_id: this.normalizeUuid(branch?.ward_id),
+      pincode: branch?.pincode ?? null,
+      country: branch?.country ?? "India",
+      phone: branch?.phone ?? null,
+      email: branch?.email ?? null,
+      is_active: branch?.is_active ?? true,
+    };
+
+    const { data, error } = await client
+      .from("warehouses")
+      .insert(payload)
+      .select("id")
+      .single();
+
+    if (error) {
+      throw new Error(
+        `Failed to auto-create default warehouse for branch: ${error.message}`,
+      );
+    }
+
+    return data?.id?.toString() ?? null;
   }
 
   private async ensureOrganisationMaster(orgId: string) {
@@ -296,7 +485,8 @@ export class BranchesService {
 
   private normalizeUuid(value: unknown) {
     const normalized = value?.toString().trim();
-    return normalized ? normalized : null;
+    if (!normalized) return null;
+    return BranchesService.UUID_REGEX.test(normalized) ? normalized : null;
   }
 
   private normalizeUuidList(values: unknown): string[] {
@@ -349,6 +539,52 @@ export class BranchesService {
     } catch {
       return null;
     }
+  }
+
+  private parseBranchCodeTemplate(rawCode?: string | null) {
+    const normalized = rawCode?.toString().trim();
+    if (!normalized) {
+      return { prefix: "BR-", padLength: 5 };
+    }
+    const match = normalized.match(/^(.*?)(\d+)$/);
+    if (!match) {
+      return { prefix: normalized, padLength: 5 };
+    }
+    return {
+      prefix: match[1] ?? "BR-",
+      padLength: (match[2] ?? "").length || 5,
+    };
+  }
+
+  private async generateNextBranchCode(
+    orgId: string,
+    prefix: string,
+    padLength: number,
+  ) {
+    const { data, error } = await this.supabaseService
+      .getClient()
+      .from("branches")
+      .select("branch_code")
+      .eq("org_id", orgId)
+      .ilike("branch_code", `${prefix}%`);
+
+    if (error) {
+      throw new Error(`Failed to generate branch code: ${error.message}`);
+    }
+
+    let maxValue = 0;
+    for (const row of data ?? []) {
+      const code = row?.branch_code?.toString().trim();
+      if (!code || !code.startsWith(prefix)) continue;
+      const suffix = code.substring(prefix.length);
+      const numeric = parseInt(suffix, 10);
+      if (!Number.isNaN(numeric) && numeric > maxValue) {
+        maxValue = numeric;
+      }
+    }
+
+    const nextValue = maxValue + 1;
+    return `${prefix}${nextValue.toString().padStart(padLength, "0")}`;
   }
 
   private async resolveAssemblyId(
@@ -747,8 +983,12 @@ export class BranchesService {
   }
 
   async findAll(tenantOrOrgId: TenantContext | string) {
+    const tenant =
+      typeof tenantOrOrgId === "string"
+        ? null
+        : (tenantOrOrgId as TenantContext);
     const { orgId } = this.resolveTenant(tenantOrOrgId);
-    const { data, error } = await this.supabaseService
+    let query = this.supabaseService
       .getClient()
       .from("branches")
       .select(
@@ -760,12 +1000,26 @@ export class BranchesService {
       .eq("org_id", orgId)
       .order("created_at", { ascending: true });
 
+    const scopedBranchIds = tenant?.accessibleBranchIds ?? [];
+    if (
+      tenant &&
+      tenant.role !== "admin" &&
+      scopedBranchIds.length > 0
+    ) {
+      query = query.in("id", scopedBranchIds);
+    }
+
+    const { data, error } = await query;
+
     if (error) throw new Error(`Failed to fetch branches: ${error.message}`);
 
     // Flatten the entity id for easier consumption
     return (data ?? []).map((branch) => ({
       ...branch,
-      entity_id: branch.entity?.[0]?.id || null,
+      entity_id:
+        (Array.isArray((branch as any).entity)
+          ? (branch as any).entity?.[0]?.id
+          : (branch as any).entity?.id) || null,
     }));
   }
 
@@ -789,7 +1043,7 @@ export class BranchesService {
     if (normalizedPhone) {
       const mobileRegex = /^[0-9]{10}$/;
       if (!mobileRegex.test(normalizedPhone)) {
-        throw new Error("Phone number must be exactly 10 digits.");
+        throw new BadRequestException("Phone number must be exactly 10 digits.");
       }
     }
 
@@ -812,13 +1066,45 @@ export class BranchesService {
             parsedPaymentStubAddress?.assembly_name?.toString(),
         )
       : null;
-    const { data, error } = await this.supabaseService
-      .getClient()
-      .from("branches")
-      .insert({
+    const client = this.supabaseService.getClient();
+    const parentId = await this.ensureOrganisationMaster(orgId);
+    const newBranchId = randomUUID();
+
+    const { error: registryError } = await client
+      .from("organisation_branch_master")
+      .upsert(
+        {
+          name: dto.name,
+          type: "BRANCH",
+          ref_id: newBranchId,
+          parent_id: parentId,
+          is_active: dto.is_active ?? true,
+        },
+        { onConflict: "type,ref_id" },
+      );
+
+    if (registryError) {
+      throw new Error(
+        `Failed to pre-register branch in organisation_branch_master: ${registryError.message}`,
+      );
+    }
+
+    const codeTemplate = this.parseBranchCodeTemplate(dto.branch_code);
+    let branchCodeToUse = dto.branch_code?.toString().trim() || null;
+    if (!branchCodeToUse) {
+      branchCodeToUse = await this.generateNextBranchCode(
+        orgId,
+        codeTemplate.prefix,
+        codeTemplate.padLength,
+      );
+    }
+
+    const insertBranch = async (code: string | null) =>
+      this.supabaseService.getClient().from("branches").insert({
+        id: newBranchId,
         org_id: orgId,
         name: dto.name,
-        branch_code: dto.branch_code ?? null,
+        branch_code: code,
         branch_type: this.normalizeBranchType(dto.branch_type),
         email: dto.email ?? null,
         phone: dto.phone ?? null,
@@ -876,52 +1162,136 @@ export class BranchesService {
           dto.default_transaction_series_id,
         ),
         is_active: dto.is_active ?? true,
-      })
-      .select()
-      .single();
+      }).select().single();
 
-    if (error) throw new Error(`Failed to create branch: ${error.message}`);
+    let insertResult = await insertBranch(branchCodeToUse);
+    const firstError = insertResult.error;
+    if (
+      firstError?.message?.includes("settings_branches_org_code_unique") ||
+      firstError?.message?.toLowerCase().includes("duplicate key value")
+    ) {
+      branchCodeToUse = await this.generateNextBranchCode(
+        orgId,
+        codeTemplate.prefix,
+        codeTemplate.padLength,
+      );
+      insertResult = await insertBranch(branchCodeToUse);
+    }
 
-    const { branchAdminRoleId } =
-      await this.usersService.ensureCoreDefaultRoles(tenant);
+    const { data, error } = insertResult;
+
+    if (error) {
+      await client
+        .from("organisation_branch_master")
+        .delete()
+        .eq("type", "BRANCH")
+        .eq("ref_id", newBranchId);
+      throw new Error(`Failed to create branch: ${error.message}`);
+    }
+
+    let defaultWarehouseId: string | null = null;
+    try {
+      defaultWarehouseId = await this.ensureDefaultWarehouseForBranch(
+        orgId,
+        data,
+      );
+    } catch (warehouseError) {
+      console.error(
+        "[Branches] default warehouse auto-provision failed after branch create:",
+        warehouseError,
+      );
+    }
 
     const branchEmail = dto.email?.toString().trim();
-    if (branchEmail) {
-      const branchPlace = dto.place?.toString().trim() ?? "";
-      const branchName = dto.name?.toString().trim() ?? "";
-      const fullName = `${branchPlace} ${branchName}`.trim() || "Branch Admin";
+    const branchName = dto.name?.toString().trim() ?? "";
+    const attentionName = dto.attention?.toString().trim() ?? "";
+    const fullName = attentionName || branchName || "Branch Admin";
+    const orgEntityId = tenant.entityId ?? parentId;
 
-      const branchAdminUserId = await this.ensureBranchAdminUser(
-        orgId,
-        branchEmail,
-        fullName,
+    let branchAdminRoleId: string | null = null;
+    try {
+      const roles = await this.usersService.ensureCoreDefaultRoles(tenant);
+      branchAdminRoleId = roles.branchAdminRoleId ?? null;
+    } catch (roleError) {
+      console.error(
+        "[Branches] ensureCoreDefaultRoles failed after branch create:",
+        roleError,
       );
-      await this.attachBranchAdminAccess(
-        orgId,
-        data.id,
-        branchAdminUserId,
-        branchAdminRoleId,
-      );
+    }
 
-      // Send greeting email via Resend
+    if (branchEmail && branchAdminRoleId && orgEntityId) {
       try {
-        const loginUrl = "https://zerpai--erp.web.app/";
-        const defaultPassword = "Zabnix@2025";
+        const branchAdminUserId = await this.ensureBranchAdminUser(
+          orgId,
+          orgEntityId,
+          branchEmail,
+          fullName,
+        );
+        await this.attachBranchAdminAccess(
+          orgId,
+          data.id,
+          branchAdminUserId,
+          branchAdminRoleId,
+          {
+            markDefaultWarehouse: defaultWarehouseId != null,
+            defaultWarehouseId,
+          },
+        );
+      } catch (accessError) {
+        console.error(
+          "[Branches] branch admin auto-link failed after branch create:",
+          accessError,
+        );
+      }
+    } else if (branchEmail && branchAdminRoleId && !orgEntityId) {
+      console.error(
+        "[Branches] branch admin auto-link skipped: org entity id not resolved",
+      );
+    }
+
+    if (branchEmail) {
+      try {
+        const loginUrl =
+          process.env.FRONTEND_APP_URL?.trim() ||
+          process.env.APP_LOGIN_URL?.trim() ||
+          "https://zerpai--erp.web.app/";
+        const defaultPassword = this.generateTemporaryPassword();
+        const branchCode = data.branch_code ?? dto.branch_code ?? "—";
+        const branchSystemId = data.system_id ?? "—";
+        const address = [dto.place, dto.city, dto.state, dto.country]
+          .map((v) => v?.toString().trim())
+          .filter((v) => !!v)
+          .join(", ");
+        const subscriptionWindow = [dto.subscription_from, dto.subscription_to]
+          .map((v) => v?.toString().trim())
+          .filter((v) => !!v)
+          .join(" to ");
+
+        console.log(
+          `[Branches] sending branch creation email -> branch_id=${data.id} email=${this.maskEmail(branchEmail)} from=${process.env.RESEND_FROM_EMAIL?.trim() ?? "missing"} login_url=${loginUrl}`,
+        );
 
         await this.resendService.sendEmail({
           to: branchEmail,
-          subject: "Branch Created - Zerpai",
+          subject: `Branch invitation · ${branchName || "Zerpai ERP"}`,
           html: `
             <div style="font-family: sans-serif; line-height: 1.5; color: #333;">
-              <h2>Welcome to Zerpai</h2>
-              <p>Hello <strong>${fullName}</strong>,</p>
-              <p>A new branch has been created and associated with your email ID in Zerpai ERP.</p>
+              <h2>Welcome to Zerpai ERP</h2>
+              <p>Hello <strong>${this.escapeHtml(fullName)}</strong>,</p>
+              <p>Your account has been linked to a new branch in Zerpai ERP.</p>
               <div style="background: #f9f9f9; padding: 15px; border-radius: 8px; margin: 20px 0;">
-                <p style="margin: 0;"><strong>Branch:</strong> ${branchName}</p>
-                <p style="margin: 5px 0;"><strong>Email:</strong> ${branchEmail}</p>
-                <p style="margin: 0;"><strong>Default Password:</strong> <code style="background: #eee; padding: 2px 4px;">${defaultPassword}</code></p>
+                <p style="margin: 0;"><strong>Branch Name:</strong> ${this.escapeHtml(branchName || "—")}</p>
+                <p style="margin: 5px 0;"><strong>Branch Code:</strong> ${this.escapeHtml(branchCode)}</p>
+                <p style="margin: 5px 0;"><strong>System ID:</strong> ${this.escapeHtml(branchSystemId)}</p>
+                <p style="margin: 5px 0;"><strong>Email:</strong> ${this.escapeHtml(branchEmail)}</p>
+                <p style="margin: 5px 0;"><strong>Phone:</strong> ${this.escapeHtml(dto.phone ?? "—")}</p>
+                <p style="margin: 5px 0;"><strong>Address:</strong> ${this.escapeHtml(address || "—")}</p>
+                <p style="margin: 5px 0;"><strong>Business Type:</strong> ${this.escapeHtml(dto.branch_type ?? "—")}</p>
+                <p style="margin: 5px 0;"><strong>Industry:</strong> ${this.escapeHtml(dto.industry ?? "—")}</p>
+                <p style="margin: 5px 0;"><strong>Subscription:</strong> ${this.escapeHtml(subscriptionWindow || "—")}</p>
+                <p style="margin: 0;"><strong>Default Password:</strong> <code style="background: #eee; padding: 2px 4px;">${this.escapeHtml(defaultPassword)}</code></p>
               </div>
-              <p>You can log in to your account by clicking the button below:</p>
+              <p><strong>Sign in</strong> to continue:</p>
               <p style="margin-top: 25px;">
                 <a href="${loginUrl}" style="background-color: #0088FF; color: white; padding: 12px 24px; text-decoration: none; border-radius: 6px; font-weight: bold;">Click here to Login</a>
               </p>
@@ -934,17 +1304,42 @@ export class BranchesService {
             </div>
           `,
         });
+
+        console.log(
+          `[Branches] branch creation email sent -> branch_id=${data.id} email=${this.maskEmail(branchEmail)}`,
+        );
       } catch (emailError) {
-        // We don't want to fail the whole branch creation if email fails, but we should log it
-        console.error("Failed to send branch creation email:", emailError);
+        console.error(
+          `[Branches] failed to send branch creation email -> branch_id=${data.id} email=${this.maskEmail(branchEmail)}`,
+          emailError,
+        );
       }
     }
 
-    await this.syncOrganisationBranchMasterRow(data);
-    await Promise.all([
-      this.syncTransactionSeries(tenant.entityId, transactionSeriesIds),
-      this.syncLocationUsers(tenant.entityId, locationUsers),
-    ]);
+    try {
+      await this.syncOrganisationBranchMasterRow(data);
+    } catch (syncMasterError) {
+      console.error(
+        "[Branches] organisation_branch_master sync failed after branch create:",
+        syncMasterError,
+      );
+    }
+    try {
+      await this.syncTransactionSeries(tenant.entityId, transactionSeriesIds);
+    } catch (syncSeriesError) {
+      console.error(
+        "[Branches] transaction series sync failed after branch create:",
+        syncSeriesError,
+      );
+    }
+    try {
+      await this.syncLocationUsers(tenant.entityId, locationUsers);
+    } catch (syncUsersError) {
+      console.error(
+        "[Branches] location users sync failed after branch create:",
+        syncUsersError,
+      );
+    }
     return this.findOne(data.id, tenant);
   }
 
@@ -1012,7 +1407,7 @@ export class BranchesService {
     if (dto.phone) {
       const mobileRegex = /^[0-9]{10}$/;
       if (!mobileRegex.test(dto.phone.toString().trim())) {
-        throw new Error("Phone number must be exactly 10 digits.");
+        throw new BadRequestException("Phone number must be exactly 10 digits.");
       }
     }
     for (const field of fields) {
@@ -1122,3 +1517,4 @@ export class BranchesService {
     return { success: true };
   }
 }
+

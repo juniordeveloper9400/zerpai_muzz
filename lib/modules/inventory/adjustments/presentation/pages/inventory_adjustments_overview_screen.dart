@@ -24,7 +24,7 @@ class InventoryAdjustmentsOverviewScreen extends ConsumerStatefulWidget {
 class _InventoryAdjustmentsOverviewScreenState
     extends ConsumerState<InventoryAdjustmentsOverviewScreen> {
   String get _orgId =>
-      GoRouterState.of(context).pathParameters['orgSystemId'] ?? '0000000000';
+      GoRouterState.of(context).pathParameters['orgSystemId'] ?? '';
 
   void _selectAdjustment(String id) {
     context.go('/$_orgId/inventory/adjustments?adjustmentId=$id');

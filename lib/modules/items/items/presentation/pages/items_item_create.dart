@@ -25,6 +25,8 @@ import 'package:zerpai_erp/modules/items/items/presentation/sections/formulation
 import 'package:zerpai_erp/modules/items/items/presentation/sections/sales_section.dart';
 import 'package:zerpai_erp/modules/items/items/presentation/sections/purchase_section.dart';
 import 'package:zerpai_erp/modules/items/items/presentation/sections/default_tax_rates_section.dart';
+import 'package:zerpai_erp/modules/items/items/presentation/dialogs/manage_pack_sizes_dialog.dart';
+import 'package:zerpai_erp/modules/items/items/presentation/dialogs/manage_reps_dialog.dart';
 import 'package:zerpai_erp/shared/widgets/inputs/category_dropdown.dart';
 import 'package:zerpai_erp/shared/widgets/inputs/manage_categories_dialog.dart';
 import 'package:zerpai_erp/shared/widgets/inputs/zerpai_builders.dart';
@@ -88,6 +90,8 @@ class _ItemCreateScreenState extends ConsumerState<ItemCreateScreen> {
   // Edit mode - stores the item being edited
   Item? editingItem;
   bool isEditMode = false;
+  bool get _canAddMissingItemCodeOnEdit =>
+      isEditMode && (editingItem?.itemCode.trim().isEmpty ?? false);
   bool _isHydratingInitialItem = false;
   bool _isDirty = false;
   bool _suspendDirtyTracking = true;
@@ -156,7 +160,7 @@ class _ItemCreateScreenState extends ConsumerState<ItemCreateScreen> {
     if (orgId != null && orgId.trim().isNotEmpty) {
       return orgId.trim();
     }
-    return '0000000000';
+    return '';
   }
 
   void _setSelectedTab(ItemTab tab) {
@@ -246,19 +250,21 @@ class _ItemCreateScreenState extends ConsumerState<ItemCreateScreen> {
     purchaseDescriptionCtrl.dispose();
     reorderPointCtrl.dispose();
     lockUnitPackCtrl.dispose();
-    storageDescCtrl.dispose();
     aboutCtrl.dispose();
     usesDescCtrl.dispose();
-    howToUseCtrl.dispose();
     dosageDescCtrl.dispose();
-    missedDoseDescCtrl.dispose();
+    howItWorksCtrl.dispose();
+    sideEffectsManagementCtrl.dispose();
     safetyAdviceCtrl.dispose();
-    for (final c in sideEffectCtrls) {
-      c.dispose();
-    }
-    for (final c in faqTextCtrls) {
-      c.dispose();
-    }
+    drugInteractionsCtrl.dispose();
+    goodToKnowCtrl.dispose();
+    productHighlightsCtrl.dispose();
+    ingredientsListCtrl.dispose();
+    referencesTextCtrl.dispose();
+    productDescriptionCtrl.dispose();
+    directionsForUseCtrl.dispose();
+    sideEffectsCtrl.dispose();
+    faqTextCtrl.dispose();
     super.dispose();
   }
 
@@ -288,10 +294,26 @@ class _ItemCreateScreenState extends ConsumerState<ItemCreateScreen> {
       'costPrice': costPriceCtrl.text,
       'salesAccountId': salesAccountId,
       'purchaseAccountId': purchaseAccountId,
+      'repId': repId,
       'salesDescription': salesDescriptionCtrl.text,
       'purchaseDescription': purchaseDescriptionCtrl.text,
       'manufacturerId': manufacturerId,
       'brandId': brandId,
+      'about': aboutCtrl.text,
+      'usesDescription': usesDescCtrl.text,
+      'dosageDescription': dosageDescCtrl.text,
+      'howItWorks': howItWorksCtrl.text,
+      'sideEffectsManagement': sideEffectsManagementCtrl.text,
+      'safetyAdvice': safetyAdviceCtrl.text,
+      'drugInteractions': drugInteractionsCtrl.text,
+      'goodToKnow': goodToKnowCtrl.text,
+      'productHighlights': productHighlightsCtrl.text,
+      'ingredientsList': ingredientsListCtrl.text,
+      'referencesText': referencesTextCtrl.text,
+      'productDescription': productDescriptionCtrl.text,
+      'directionsForUse': directionsForUseCtrl.text,
+      'sideEffectsText': sideEffectsCtrl.text,
+      'faqText': faqTextCtrl.text,
       'savedAt': DateTime.now().toIso8601String(),
     });
   }
@@ -319,11 +341,29 @@ class _ItemCreateScreenState extends ConsumerState<ItemCreateScreen> {
       costPriceCtrl.text = data['costPrice'] as String? ?? '';
       salesAccountId = data['salesAccountId'] as String?;
       purchaseAccountId = data['purchaseAccountId'] as String?;
+      repId = data['repId'] as String?;
       salesDescriptionCtrl.text = data['salesDescription'] as String? ?? '';
       purchaseDescriptionCtrl.text =
           data['purchaseDescription'] as String? ?? '';
       manufacturerId = data['manufacturerId'] as String?;
       brandId = data['brandId'] as String?;
+      aboutCtrl.text = data['about'] as String? ?? '';
+      usesDescCtrl.text = data['usesDescription'] as String? ?? '';
+      dosageDescCtrl.text = data['dosageDescription'] as String? ?? '';
+      howItWorksCtrl.text = data['howItWorks'] as String? ?? '';
+      sideEffectsManagementCtrl.text =
+          data['sideEffectsManagement'] as String? ?? '';
+      safetyAdviceCtrl.text = data['safetyAdvice'] as String? ?? '';
+      drugInteractionsCtrl.text = data['drugInteractions'] as String? ?? '';
+      goodToKnowCtrl.text = data['goodToKnow'] as String? ?? '';
+      productHighlightsCtrl.text = data['productHighlights'] as String? ?? '';
+      ingredientsListCtrl.text = data['ingredientsList'] as String? ?? '';
+      referencesTextCtrl.text = data['referencesText'] as String? ?? '';
+      productDescriptionCtrl.text =
+          data['productDescription'] as String? ?? '';
+      directionsForUseCtrl.text = data['directionsForUse'] as String? ?? '';
+      sideEffectsCtrl.text = data['sideEffectsText'] as String? ?? '';
+      faqTextCtrl.text = data['faqText'] as String? ?? '';
       _hasDraft = false;
       _isDirty = true;
     });
@@ -492,6 +532,7 @@ class _ItemCreateScreenState extends ConsumerState<ItemCreateScreen> {
       costPriceCtrl.text = item.costPrice?.toString() ?? '';
       purchaseCurrency = item.costPriceCurrency;
       purchaseAccountId = item.purchaseAccountId;
+      repId = item.repId;
       preferredVendorId = item.preferredVendorId;
       purchaseDescriptionCtrl.text = item.purchaseDescription ?? '';
 
@@ -503,6 +544,10 @@ class _ItemCreateScreenState extends ConsumerState<ItemCreateScreen> {
       weightUnit = item.weightUnit;
       manufacturerId = item.manufacturerId;
       brandId = item.brandId;
+      selectedPackSize = item.unitPack;
+      selectedLockUnitPack = item.lockUnitPack == null
+          ? null
+          : item.lockUnitPack!.toString();
       upcCtrl.text = item.upc ?? '';
       eanCtrl.text = item.ean ?? '';
       mpnCtrl.text = item.mpn ?? '';
@@ -523,27 +568,23 @@ class _ItemCreateScreenState extends ConsumerState<ItemCreateScreen> {
       trackAssocIngredients = item.trackAssocIngredients;
       buyingRuleId = item.buyingRuleId;
       scheduleOfDrugId = item.scheduleOfDrugId;
+      productTypeId = item.productTypeId;
 
-      storageDescCtrl.text = item.storageDescription ?? '';
       aboutCtrl.text = item.about ?? '';
       usesDescCtrl.text = item.usesDescription ?? '';
-      howToUseCtrl.text = item.howToUse ?? '';
       dosageDescCtrl.text = item.dosageDescription ?? '';
-      missedDoseDescCtrl.text = item.missedDoseDescription ?? '';
+      howItWorksCtrl.text = item.howItWorks ?? '';
+      sideEffectsManagementCtrl.text = item.sideEffectsManagement ?? '';
       safetyAdviceCtrl.text = item.safetyAdvice ?? '';
-
-      sideEffectCtrls.clear();
-      if (item.sideEffects != null) {
-        for (var se in item.sideEffects!) {
-          sideEffectCtrls.add(TextEditingController(text: se));
-        }
-      }
-      faqTextCtrls.clear();
-      if (item.faqText != null) {
-        for (var f in item.faqText!) {
-          faqTextCtrls.add(TextEditingController(text: f));
-        }
-      }
+      drugInteractionsCtrl.text = item.drugInteractions ?? '';
+      goodToKnowCtrl.text = item.goodToKnow ?? '';
+      productHighlightsCtrl.text = item.productHighlights ?? '';
+      ingredientsListCtrl.text = item.ingredientsList ?? '';
+      referencesTextCtrl.text = item.referencesText ?? '';
+      productDescriptionCtrl.text = item.productDescription ?? '';
+      directionsForUseCtrl.text = item.directionsForUse ?? '';
+      sideEffectsCtrl.text = _joinStructuredItems(item.sideEffects);
+      faqTextCtrl.text = _joinStructuredItems(item.faqText);
       _itemImages.clear();
       if (item.imageUrls != null) {
         _itemImages.addAll(item.imageUrls!);
@@ -796,6 +837,8 @@ class _ItemCreateScreenState extends ConsumerState<ItemCreateScreen> {
   String weightUnit = 'kg';
   String? manufacturerId;
   String? brandId;
+  String? selectedPackSize;
+  String? selectedLockUnitPack;
   final upcCtrl = TextEditingController();
   final eanCtrl = TextEditingController();
   final mpnCtrl = TextEditingController();
@@ -813,6 +856,7 @@ class _ItemCreateScreenState extends ConsumerState<ItemCreateScreen> {
   final purchaseDescriptionCtrl = TextEditingController();
   String purchaseCurrency = 'INR';
   String? purchaseAccountId;
+  String? repId;
   String? preferredVendorId;
   bool purchasable = true;
 
@@ -825,41 +869,57 @@ class _ItemCreateScreenState extends ConsumerState<ItemCreateScreen> {
   bool trackAssocIngredients = true;
   String? buyingRuleId;
   String? scheduleOfDrugId;
+  String? productTypeId;
   final reorderPointCtrl = TextEditingController();
   final lockUnitPackCtrl = TextEditingController();
   String? reorderTermsId;
 
   // eCommerce Controllers
-  final storageDescCtrl = TextEditingController();
   final aboutCtrl = TextEditingController();
   final usesDescCtrl = TextEditingController();
-  final howToUseCtrl = TextEditingController();
   final dosageDescCtrl = TextEditingController();
-  final missedDoseDescCtrl = TextEditingController();
+  final howItWorksCtrl = TextEditingController();
+  final sideEffectsManagementCtrl = TextEditingController();
   final safetyAdviceCtrl = TextEditingController();
-  final List<TextEditingController> sideEffectCtrls = [];
-  final List<TextEditingController> faqTextCtrls = [];
+  final drugInteractionsCtrl = TextEditingController();
+  final goodToKnowCtrl = TextEditingController();
+  final productHighlightsCtrl = TextEditingController();
+  final ingredientsListCtrl = TextEditingController();
+  final referencesTextCtrl = TextEditingController();
+  final productDescriptionCtrl = TextEditingController();
+  final directionsForUseCtrl = TextEditingController();
+  final sideEffectsCtrl = TextEditingController();
+  final faqTextCtrl = TextEditingController();
 
-  void _addSideEffect() {
-    setState(() => sideEffectCtrls.add(TextEditingController()));
+  String _joinStructuredItems(List<String>? values) {
+    if (values == null || values.isEmpty) return '';
+    return values
+        .map((value) => value.trim())
+        .where((value) => value.isNotEmpty)
+        .join('\n\n');
   }
 
-  void _removeSideEffect(int index) {
-    setState(() {
-      sideEffectCtrls[index].dispose();
-      sideEffectCtrls.removeAt(index);
-    });
-  }
+  List<String>? _splitStructuredItems(String raw) {
+    final text = raw.trim();
+    if (text.isEmpty) return null;
 
-  void _addFaq() {
-    setState(() => faqTextCtrls.add(TextEditingController()));
-  }
+    final paragraphParts = text
+        .split(RegExp(r'\r?\n\s*\r?\n'))
+        .map((part) => part.trim())
+        .where((part) => part.isNotEmpty)
+        .toList();
 
-  void _removeFaq(int index) {
-    setState(() {
-      faqTextCtrls[index].dispose();
-      faqTextCtrls.removeAt(index);
-    });
+    if (paragraphParts.length > 1) {
+      return paragraphParts;
+    }
+
+    final lineParts = text
+        .split(RegExp(r'\r?\n'))
+        .map((part) => part.trim())
+        .where((part) => part.isNotEmpty)
+        .toList();
+
+    return lineParts.isEmpty ? null : lineParts;
   }
 
   @override
@@ -1084,6 +1144,30 @@ class _ItemCreateScreenState extends ConsumerState<ItemCreateScreen> {
                         imageUrls = [];
                       }
 
+                      final normalizedSku = skuCtrl.text.trim();
+                      final normalizedItemCodeInput = itemCodeCtrl.text.trim();
+                      final normalizedExistingItemCode =
+                          editingItem?.itemCode.trim() ?? '';
+                      final resolvedItemCode = normalizedItemCodeInput.isNotEmpty
+                          ? normalizedItemCodeInput
+                          : normalizedExistingItemCode.isNotEmpty
+                          ? normalizedExistingItemCode
+                          : '';
+                      final validTaxGroupIds = itemsState.taxGroups
+                          .map((taxGroup) => taxGroup.id)
+                          .where((id) => id.isNotEmpty)
+                          .toSet();
+                      final resolvedIntraStateTaxId =
+                          intraStateTaxId != null &&
+                              validTaxGroupIds.contains(intraStateTaxId)
+                          ? intraStateTaxId
+                          : null;
+                      final resolvedInterStateTaxId =
+                          interStateTaxId != null &&
+                              validTaxGroupIds.contains(interStateTaxId)
+                          ? interStateTaxId
+                          : null;
+
                       final item = Item(
                         buyingRuleId:
                             buyingRuleId ??
@@ -1097,16 +1181,15 @@ class _ItemCreateScreenState extends ConsumerState<ItemCreateScreen> {
                               itemsState.drugSchedules,
                               _defaultDrugScheduleName,
                             ),
+                        productTypeId: productTypeId,
                         id: isEditMode ? editingItem?.id : null,
                         type: isGoods ? 'goods' : 'service',
                         productName: nameCtrl.text.trim(),
                         billingName: billingNameCtrl.text.trim().isEmpty
                             ? null
                             : billingNameCtrl.text.trim(),
-                        itemCode: itemCodeCtrl.text.trim(),
-                        sku: skuCtrl.text.trim().isEmpty
-                            ? null
-                            : skuCtrl.text.trim(),
+                        itemCode: resolvedItemCode,
+                        sku: normalizedSku.isEmpty ? null : normalizedSku,
                         unitId: selectedUnitId ?? '',
                         categoryId: isGoods ? selectedCategoryId : null,
                         isReturnable: isReturnable,
@@ -1120,8 +1203,8 @@ class _ItemCreateScreenState extends ConsumerState<ItemCreateScreen> {
                                   : sacCtrl.text.trim()),
                         taxPreference: _toBackendTaxPreference(taxPreference),
                         exemptionReason: exemptionReason,
-                        intraStateTaxId: intraStateTaxId,
-                        interStateTaxId: interStateTaxId,
+                        intraStateTaxId: resolvedIntraStateTaxId,
+                        interStateTaxId: resolvedInterStateTaxId,
                         sellingPrice: sellingPriceCtrl.text.isEmpty
                             ? null
                             : double.tryParse(sellingPriceCtrl.text),
@@ -1142,6 +1225,7 @@ class _ItemCreateScreenState extends ConsumerState<ItemCreateScreen> {
                             : double.tryParse(costPriceCtrl.text),
                         costPriceCurrency: purchaseCurrency,
                         purchaseAccountId: purchaseAccountId,
+                        repId: repId,
                         preferredVendorId: preferredVendorId,
                         purchaseDescription:
                             purchaseDescriptionCtrl.text.trim().isEmpty
@@ -1163,6 +1247,11 @@ class _ItemCreateScreenState extends ConsumerState<ItemCreateScreen> {
                         weightUnit: weightUnit,
                         manufacturerId: manufacturerId,
                         brandId: brandId,
+                        unitPack: isGoods
+                            ? ((selectedPackSize?.trim().isEmpty ?? true)
+                                  ? null
+                                  : selectedPackSize!.trim())
+                            : null,
                         mpn: mpnCtrl.text.trim().isEmpty
                             ? null
                             : mpnCtrl.text.trim(),
@@ -1208,36 +1297,56 @@ class _ItemCreateScreenState extends ConsumerState<ItemCreateScreen> {
                         imageUrls: imageUrls,
                         isActive: true,
                         isLock: false,
-                        storageDescription: storageDescCtrl.text.trim().isEmpty
-                            ? null
-                            : storageDescCtrl.text.trim(),
                         about: aboutCtrl.text.trim().isEmpty
                             ? null
                             : aboutCtrl.text.trim(),
                         usesDescription: usesDescCtrl.text.trim().isEmpty
                             ? null
                             : usesDescCtrl.text.trim(),
-                        howToUse: howToUseCtrl.text.trim().isEmpty
-                            ? null
-                            : howToUseCtrl.text.trim(),
                         dosageDescription: dosageDescCtrl.text.trim().isEmpty
                             ? null
                             : dosageDescCtrl.text.trim(),
-                        missedDoseDescription:
-                            missedDoseDescCtrl.text.trim().isEmpty
+                        howItWorks: howItWorksCtrl.text.trim().isEmpty
                             ? null
-                            : missedDoseDescCtrl.text.trim(),
+                            : howItWorksCtrl.text.trim(),
+                        sideEffectsManagement:
+                            sideEffectsManagementCtrl.text.trim().isEmpty
+                            ? null
+                            : sideEffectsManagementCtrl.text.trim(),
                         safetyAdvice: safetyAdviceCtrl.text.trim().isEmpty
                             ? null
                             : safetyAdviceCtrl.text.trim(),
-                        sideEffects: sideEffectCtrls
-                            .map((e) => e.text.trim())
-                            .where((e) => e.isNotEmpty)
-                            .toList(),
-                        faqText: faqTextCtrls
-                            .map((e) => e.text.trim())
-                            .where((e) => e.isNotEmpty)
-                            .toList(),
+                        drugInteractions:
+                            drugInteractionsCtrl.text.trim().isEmpty
+                            ? null
+                            : drugInteractionsCtrl.text.trim(),
+                        goodToKnow: goodToKnowCtrl.text.trim().isEmpty
+                            ? null
+                            : goodToKnowCtrl.text.trim(),
+                        productHighlights:
+                            productHighlightsCtrl.text.trim().isEmpty
+                            ? null
+                            : productHighlightsCtrl.text.trim(),
+                        referencesText:
+                            referencesTextCtrl.text.trim().isEmpty
+                            ? null
+                            : referencesTextCtrl.text.trim(),
+                        productDescription:
+                            productDescriptionCtrl.text.trim().isEmpty
+                            ? null
+                            : productDescriptionCtrl.text.trim(),
+                        directionsForUse:
+                            directionsForUseCtrl.text.trim().isEmpty
+                            ? null
+                            : directionsForUseCtrl.text.trim(),
+                        sideEffects: _splitStructuredItems(
+                          sideEffectsCtrl.text,
+                        ),
+                        faqText: _splitStructuredItems(faqTextCtrl.text),
+                        ingredientsList:
+                            ingredientsListCtrl.text.trim().isEmpty
+                            ? null
+                            : ingredientsListCtrl.text.trim(),
                       );
 
                       final success = isEditMode
@@ -1342,9 +1451,11 @@ class _ItemCreateScreenState extends ConsumerState<ItemCreateScreen> {
     }
   }
 
-  void _openCategoryConfigDialog() {
-    final itemsState = ref.read(itemsControllerProvider);
+  Future<void> _openCategoryConfigDialog() async {
     final controller = ref.read(itemsControllerProvider.notifier);
+    await controller.refreshCategories(useCache: false);
+    if (!mounted) return;
+    final itemsState = ref.read(itemsControllerProvider);
 
     showDialog(
       context: context,
@@ -1382,7 +1493,7 @@ class _ItemCreateScreenState extends ConsumerState<ItemCreateScreen> {
 
         if (result.gstRate != null) {
           final itemsState = ref.read(itemsControllerProvider);
-          final matchingRate = itemsState.taxRates
+          final matchingRate = itemsState.taxGroups
               .where((r) => (r.taxRate - result.gstRate!).abs() < 0.01)
               .firstOrNull;
           if (matchingRate != null) {

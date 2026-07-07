@@ -8,6 +8,11 @@
   - `lib/shared/widgets/` = reusable UI widgets, dialogs, inputs, page wrappers, report shells, and responsive UI primitives.
   - `lib/shared/services/` = cross-feature services consumed by modules, repositories, and shared UI.
   - `lib/modules/<module>/` = feature-specific code only.
+- UI owner pattern:
+  - `presentation/` = module UI owner folder
+  - many route-level screens/pages live under `presentation/pages/`
+  - `presentation/*.dart` files may act as export shims into `pages/`
+  - larger features may also use `presentation/widgets/`, `presentation/dialogs/`, and `presentation/sections/`
 - Do not place reusable widgets in `lib/core/widgets/`.
 - Do not create duplicate service implementations under both `core/services` and `shared/services`; prefer `shared/services` for cross-feature usage and reserve `core/` for app infrastructure concerns only.
 
@@ -35,6 +40,7 @@
 
 - All form-input dropdowns must use `FormDropdown<T>` from `lib/shared/widgets/inputs/dropdown_input.dart`.
 - Never use `DropdownButtonFormField` or `DropdownButton` anywhere in the codebase. `FormDropdown` provides built-in search, correct overlay styling, hover/keyboard navigation, and consistent Zerpai visual language.
+- All dropdown list rows, dropdown footer actions, and popup list actions must use blue hover/active background with white text/icon treatment; never leave dark/black text on blue hover.
 
 ## Tooltip Rule
 
@@ -59,6 +65,19 @@
 - Keep warehouse masters, storage/location masters, accounting stock, and physical stock as separate concepts in both data and UI.
 - Prefer additive migrations and scoped upserts over destructive resets when updating shared database environments.
 - Primary save/confirm actions must use the project success/primary button styling, secondary cancel actions must use the standard neutral secondary style, upload/select-image affordances must use the shared upload treatment, and borders/dividers must use the approved light border tokens instead of screen-local color guesses.
+
+## Product Content Separation Rule
+
+- Keep product composition/salt data separate from descriptive ingredients content.
+- Do not use `ingredients_list` to build composition.
+- Do not use `composition_salt` as ingredients description text.
+- Canonical structured composition must remain in:
+  - `contents`
+  - `drug_strengths`
+  - `product_contents`
+- Descriptive ingredients content must remain in:
+  - `products.ingredients_list`
+- `product_contents` exists to support one product mapping to multiple salts/compositions; do not flatten that relationship back into a single descriptive text field.
 
 ## Contextual Ribbon Button Rule
 
@@ -152,6 +171,18 @@ OUTPUT STYLE: expert-terse
   - touched-scope analyze/build verification
   - `log.md` entry containing backup path, moved files, shim status, residual risks.
 - Never delete handoff backups/handoff backend folders without explicit approval.
+- Backup file extension policy (strict):
+  - Any backup artifact file must use `.bak` extension.
+  - Do not keep backup artifacts with active source extensions
+    (e.g., `.dart`, `.ts`, `.js`, `.json`, `.md`) inside backup trees.
+  - Reason: prevent accidental tool pickup/import/analyzer interference.
+
+## Lean-CTX + PowerShell Command Quoting Rule
+
+- For `lean-ctx -c` commands that include `rg` regex patterns, always wrap the regex pattern in single quotes inside the command string.
+- Never use escaped double-quoted regex patterns containing pipe operators (`|`) inside `lean-ctx -c`, because PowerShell parsing can misinterpret tokens and attempt to execute parts of the pattern as commands.
+- Preferred pattern:
+  - `lean-ctx -c "rg -n 'pattern1|pattern2|pattern3' <paths...>"`
 
 ---
 

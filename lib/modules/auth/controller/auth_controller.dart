@@ -3,10 +3,12 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'dart:convert';
 import 'package:zerpai_erp/core/auth/auth_session_expiry_notifier.dart';
+import 'package:zerpai_erp/core/auth/permission_resolver.dart';
 import 'package:zerpai_erp/shared/services/api_client.dart';
 import '../models/auth_state.dart';
 import '../models/user_model.dart';
 import '../repositories/auth_repository.dart';
+import 'package:zerpai_erp/core/providers/entity_provider.dart';
 
 const bool _kEnableAuth = bool.fromEnvironment(
   'ENABLE_AUTH',
@@ -15,9 +17,11 @@ const bool _kEnableAuth = bool.fromEnvironment(
 
 class AuthController extends StateNotifier<AuthState> {
   final AuthRepository _authRepository;
+  final Ref _ref;
 
-  AuthController({required AuthRepository authRepository})
+  AuthController({required AuthRepository authRepository, required Ref ref})
     : _authRepository = authRepository,
+      _ref = ref,
       super(AuthInitial());
 
   int? _readJwtExp(String token) {
@@ -47,6 +51,34 @@ class AuthController extends StateNotifier<AuthState> {
     return true;
   }
 
+  Future<void> _persistHydratedTenant(User user) async {
+    final tenantId = (user.activeTenantId ?? '').trim();
+    final tenantType = (user.activeTenantType ?? '').trim().toUpperCase();
+    if (tenantId.isEmpty || (tenantType != 'ORG' && tenantType != 'BRANCH')) {
+      return;
+    }
+    final entityId = tenantType == 'BRANCH'
+        ? (user.activeEntityId ??
+              user.defaultBusinessBranchEntityId ??
+              user.orgEntityId)
+        : (user.activeEntityId ?? user.orgEntityId);
+    final routeSystemId =
+        (user.activeTenantRouteSystemId ?? '').trim().isNotEmpty
+        ? user.activeTenantRouteSystemId!.trim()
+        : (tenantType == 'BRANCH'
+              ? user.routeSystemId.trim()
+              : user.orgSystemId.trim());
+    await _authRepository.setSelectedTenant(
+      id: tenantId,
+      type: tenantType,
+      routeSystemId: routeSystemId,
+      entityId: entityId?.trim(),
+      entityName: tenantType == 'ORG' ? user.orgName : null,
+      orgId: user.orgId,
+      branchId: tenantType == 'BRANCH' ? tenantId : null,
+    );
+  }
+
   User _hydrateActiveTenant(User user) {
     final storedTenantId = _authRepository.getSelectedTenantId();
     final storedTenantType = _authRepository.getSelectedTenantType();
@@ -65,14 +97,26 @@ class AuthController extends StateNotifier<AuthState> {
       return user.copyWith(
         activeTenantId: defaultTenantId,
         activeTenantType: defaultTenantType,
+        activeEntityId: defaultTenantType == 'BRANCH'
+            ? user.defaultBusinessBranchEntityId
+            : user.orgEntityId,
         activeTenantRouteSystemId: user.routeSystemId,
       );
     }
 
+    final normalizedStoredType = (storedTenantType ?? '').trim().toUpperCase();
+    final fallbackEntityId =
+        (storedEntityId != null && storedEntityId.isNotEmpty)
+        ? storedEntityId
+        : (normalizedStoredType == 'BRANCH' &&
+                  storedTenantId == user.defaultBusinessBranchId
+              ? user.defaultBusinessBranchEntityId
+              : user.orgEntityId);
+
     return user.copyWith(
       activeTenantId: storedTenantId,
       activeTenantType: storedTenantType,
-      activeEntityId: storedEntityId,
+      activeEntityId: fallbackEntityId,
       activeTenantRouteSystemId:
           (storedTenantRouteSystemId != null &&
               storedTenantRouteSystemId.isNotEmpty)
@@ -97,19 +141,34 @@ class AuthController extends StateNotifier<AuthState> {
       type: normalizedType,
       routeSystemId: routeSystemId,
       entityId: entityId,
+      orgId: authState.user.orgId,
+      branchId: normalizedType == 'BRANCH' ? id : null,
     );
 
-    state = Authenticated(
-      token: authState.token,
-      user: authState.user.copyWith(
-        activeTenantId: id.trim(),
-        activeTenantType: normalizedType,
-        activeEntityId: entityId?.trim(),
-        activeTenantRouteSystemId: routeSystemId?.trim().isNotEmpty == true
-            ? routeSystemId!.trim()
-            : authState.user.activeTenantRouteSystemId,
-      ),
+    final optimisticUser = authState.user.copyWith(
+      activeTenantId: id.trim(),
+      activeTenantType: normalizedType,
+      activeEntityId: entityId?.trim(),
+      activeTenantRouteSystemId: routeSystemId?.trim().isNotEmpty == true
+          ? routeSystemId!.trim()
+          : authState.user.activeTenantRouteSystemId,
     );
+
+    await _persistHydratedTenant(optimisticUser);
+    state = Authenticated(token: authState.token, user: optimisticUser);
+    PermissionResolver.invalidateCache();
+
+    // Refresh profile after tenant switch so role/permissions reflect active scope.
+    final refreshed = await _authRepository.getCurrentUser();
+    if (refreshed != null && state is Authenticated) {
+      final current = state as Authenticated;
+      state = Authenticated(
+        token: current.token,
+        user: _hydrateActiveTenant(refreshed),
+      );
+      await _persistHydratedTenant((state as Authenticated).user);
+      PermissionResolver.invalidateCache();
+    }
   }
 
   /// Login user
@@ -124,7 +183,10 @@ class AuthController extends StateNotifier<AuthState> {
       final user = _hydrateActiveTenant(result['user'] as User);
       final token = result['token'] as String;
 
+      await _persistHydratedTenant(user);
+      ApiClient().resetAuthFailureState();
       state = Authenticated(user: user, token: token);
+      PermissionResolver.invalidateCache();
       authSessionExpiryNotifier.clearSilently();
     } catch (e) {
       state = Unauthenticated(errorMessage: e.toString());
@@ -137,9 +199,15 @@ class AuthController extends StateNotifier<AuthState> {
 
     try {
       await _authRepository.logout();
+      PermissionResolver.invalidateCache();
+      _ref.read(apiClientProvider).clearCache();
+      await _ref.read(entityProvider.notifier).clear();
       state = Unauthenticated();
     } catch (e) {
       // Even if logout fails on server, clear local state
+      PermissionResolver.invalidateCache();
+      _ref.read(apiClientProvider).clearCache();
+      await _ref.read(entityProvider.notifier).clear();
       state = Unauthenticated();
     }
   }
@@ -205,13 +273,16 @@ class AuthController extends StateNotifier<AuthState> {
           user: _hydrateActiveTenant(cachedUser),
           token: token,
         );
+        PermissionResolver.invalidateCache();
         authSessionExpiryNotifier.clearSilently();
       }
 
       var user = await _authRepository.getCurrentUser();
       if (user != null) {
         user = _hydrateActiveTenant(user);
+        ApiClient().resetAuthFailureState();
         state = Authenticated(user: user, token: token);
+        PermissionResolver.invalidateCache();
         authSessionExpiryNotifier.clearSilently();
         return;
       }
@@ -223,7 +294,9 @@ class AuthController extends StateNotifier<AuthState> {
             await _authRepository.getCurrentUser() ?? _authRepository.getUser();
         if (user != null) {
           user = _hydrateActiveTenant(user);
+          ApiClient().resetAuthFailureState();
           state = Authenticated(user: user, token: newToken);
+          PermissionResolver.invalidateCache();
           authSessionExpiryNotifier.clearSilently();
           return;
         }
@@ -243,6 +316,7 @@ class AuthController extends StateNotifier<AuthState> {
       final newToken = await _authRepository.refreshToken();
       if (newToken != null && state is Authenticated) {
         final authenticatedState = state as Authenticated;
+        ApiClient().resetAuthFailureState();
         state = Authenticated(user: authenticatedState.user, token: newToken);
       }
     } catch (e) {
@@ -270,7 +344,7 @@ final authRepositoryProvider = Provider<AuthRepository>((ref) {
 final authControllerProvider = StateNotifierProvider<AuthController, AuthState>(
   (ref) {
     final authRepository = ref.read(authRepositoryProvider);
-    return AuthController(authRepository: authRepository);
+    return AuthController(authRepository: authRepository, ref: ref);
   },
 );
 

@@ -307,7 +307,7 @@ class _SettingsZonesCreatePageState
       final createdZone = await BinLocationsService.instance.createZone(
         orgId: orgId.isNotEmpty
             ? orgId
-            : '00000000-0000-0000-0000-000000000002',
+            : '',
         branchId: _currentScopeId,
         branchName: _currentScopeName,
         zoneName: _zoneNameController.text.trim(),
@@ -330,7 +330,7 @@ class _SettingsZonesCreatePageState
         pathParameters: {
           'orgSystemId':
               GoRouterState.of(context).pathParameters['orgSystemId'] ??
-              '0000000000',
+              '',
           'zoneId': createdZone.id,
         },
         queryParameters: _scopeQueryParameters(zoneName: createdZone.zoneName),
@@ -657,7 +657,7 @@ class _SettingsZonesCreatePageState
                             'orgSystemId':
                                 GoRouterState.of(context)
                                     .pathParameters['orgSystemId'] ??
-                                '0000000000',
+                                '',
                           },
                           queryParameters: _scopeQueryParameters(),
                         ),
@@ -731,7 +731,7 @@ class _SettingsZonesCreatePageState
                                         'orgSystemId':
                                             GoRouterState.of(context)
                                                     .pathParameters['orgSystemId'] ??
-                                                '0000000000',
+                                                '',
                                       },
                                       queryParameters: _scopeQueryParameters(),
                                     ),

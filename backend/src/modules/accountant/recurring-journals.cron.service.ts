@@ -27,16 +27,27 @@ export class RecurringJournalsCronService {
       today.setHours(0, 0, 0, 0);
 
       for (const journal of activeJournals) {
+        const resolvedUserId = (
+          journal.createdById ||
+          journal.created_by ||
+          ""
+        )
+          .toString()
+          .trim();
+        if (!resolvedUserId) {
+          this.logger.warn(
+            `Skipping recurring journal [${journal.profileName}] due to missing created_by user context.`,
+          );
+          continue;
+        }
+
         // Construct a mock TenantContext from the journal record
         // This is necessary because the service methods now expect a tenant object.
         const tenant: TenantContext = {
           orgId: journal.orgId || journal.org_id,
           entityId: journal.entityId || journal.entity_id,
           branchId: journal.branchId || journal.branch_id,
-          userId:
-            journal.createdById ||
-            journal.created_by ||
-            "00000000-0000-0000-0000-000000000000",
+          userId: resolvedUserId,
           email: "system@zerpai.com", // Mock email for background tasks
           role: "ho_admin", // Assume HO Admin privileges for automated background tasks
           accessibleBranchIds: [],

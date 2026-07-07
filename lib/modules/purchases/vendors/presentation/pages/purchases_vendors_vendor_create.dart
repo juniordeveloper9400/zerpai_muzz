@@ -38,7 +38,8 @@ part '../sections/purchases_vendors_helpers.dart';
 part '../sections/purchases_vendors_dialogs.dart';
 
 class PurchasesVendorsVendorCreateScreen extends ConsumerStatefulWidget {
-  const PurchasesVendorsVendorCreateScreen({super.key});
+  final bool isDialog;
+  const PurchasesVendorsVendorCreateScreen({super.key, this.isDialog = false});
 
   @override
   ConsumerState<PurchasesVendorsVendorCreateScreen> createState() =>
@@ -47,8 +48,9 @@ class PurchasesVendorsVendorCreateScreen extends ConsumerStatefulWidget {
 
 class _PurchasesVendorsVendorCreateScreenState
     extends ConsumerState<PurchasesVendorsVendorCreateScreen>
-    with TickerProviderStateMixin, LicenceValidationMixin<PurchasesVendorsVendorCreateScreen> {
-
+    with
+        TickerProviderStateMixin,
+        LicenceValidationMixin<PurchasesVendorsVendorCreateScreen> {
   // LicenceValidationMixin: map local names to mixin contract
   @override
   TextEditingController get msmeCtrl => _msmeRegistrationNumberCtrl;
@@ -128,6 +130,7 @@ class _PurchasesVendorsVendorCreateScreenState
   final List<PlatformFile> _attachedFiles = [];
   final LayerLink _attachedFilesLink = LayerLink();
   OverlayEntry? _attachedFilesOverlayEntry;
+  bool _isUploadHovered = false;
 
   // License Details
   bool isDrugRegistered = false;
@@ -180,7 +183,7 @@ class _PurchasesVendorsVendorCreateScreenState
   String _shippingPhoneCode = '+91';
   String _workPhoneCode = '+91';
   String _mobilePhoneCode = '+91';
-  List<String> _sourceOfSupplyList = _initialSourceOfSupplyOptions;
+  List<String> _sourceOfSupplyList = [];
 
   // Contact Persons
   final List<_ContactPersonRow> contactRows = [];
@@ -227,7 +230,11 @@ class _PurchasesVendorsVendorCreateScreenState
         });
       }
     } catch (e) {
-      AppLogger.error('Error fetching next vendor number', error: e, module: 'purchases');
+      AppLogger.error(
+        'Error fetching next vendor number',
+        error: e,
+        module: 'purchases',
+      );
     }
   }
 
@@ -249,7 +256,11 @@ class _PurchasesVendorsVendorCreateScreenState
         });
       }
     } catch (e) {
-      AppLogger.error('Error loading payment terms', error: e, module: 'purchases');
+      AppLogger.error(
+        'Error loading payment terms',
+        error: e,
+        module: 'purchases',
+      );
     }
   }
 
@@ -277,7 +288,11 @@ class _PurchasesVendorsVendorCreateScreenState
         });
       }
     } catch (e) {
-      AppLogger.error('Error loading price lists', error: e, module: 'purchases');
+      AppLogger.error(
+        'Error loading price lists',
+        error: e,
+        module: 'purchases',
+      );
     }
   }
 
@@ -327,7 +342,11 @@ class _PurchasesVendorsVendorCreateScreenState
         });
       }
     } catch (e) {
-      AppLogger.error('Error loading countries/phone codes', error: e, module: 'purchases');
+      AppLogger.error(
+        'Error loading countries/phone codes',
+        error: e,
+        module: 'purchases',
+      );
     }
   }
 
@@ -345,7 +364,11 @@ class _PurchasesVendorsVendorCreateScreenState
         });
       }
     } catch (e) {
-      AppLogger.error('Error loading source of supply states', error: e, module: 'purchases');
+      AppLogger.error(
+        'Error loading source of supply states',
+        error: e,
+        module: 'purchases',
+      );
     }
   }
 
@@ -404,8 +427,56 @@ class _PurchasesVendorsVendorCreateScreenState
     super.dispose();
   }
 
+  String? _validateBeforeSave() {
+    final displayName = _displayNameCtrl.text.trim();
+    final vendorNumber = _vendorNumberCtrl.text.trim();
+    final firstName = _firstNameCtrl.text.trim();
+    final lastName = _lastNameCtrl.text.trim();
+    final companyName = _companyNameCtrl.text.trim();
+    final email = _emailCtrl.text.trim();
+    final hideSourceOfSupply = _shouldHideSourceOfSupply();
+    final hideGstRegistrationFields = _shouldHideGstRegistrationFields();
+
+    if (displayName.isEmpty) {
+      return 'Display name is required.';
+    }
+
+    if (vendorNumber.isEmpty) {
+      return 'Vendor number is required.';
+    }
+
+    if (companyName.isEmpty && firstName.isEmpty && lastName.isEmpty) {
+      return 'Enter either a company name or a primary contact name.';
+    }
+
+    if (_gstTreatment == null) {
+      return 'GST treatment is required.';
+    }
+
+    if (!hideGstRegistrationFields && _gstinPrefillCtrl.text.trim().isEmpty) {
+      return 'GSTIN / UIN is required for the selected GST treatment.';
+    }
+
+    if (!hideSourceOfSupply &&
+        (_sourceOfSupply == null || _sourceOfSupply!.trim().isEmpty)) {
+      return 'Source of supply is required.';
+    }
+
+    if (_enablePortal && email.isEmpty) {
+      return 'Email address is required when portal access is enabled.';
+    }
+
+    return null;
+  }
+
   Future<void> _handleSave() async {
     if (_formKey.currentState!.validate()) {
+      final validationMessage = _validateBeforeSave();
+      if (validationMessage != null) {
+        ZerpaiToast.error(context, validationMessage);
+        return;
+      }
+
       setState(() => isLoading = true);
 
       final vendor = Vendor(
@@ -417,8 +488,12 @@ class _PurchasesVendorsVendorCreateScreenState
         lastName: _lastNameCtrl.text.trim(),
         companyName: _companyNameCtrl.text.trim(),
         email: _emailCtrl.text.trim(),
-        phone: '${_workPhoneCode} ${_workPhoneCtrl.text.trim()}',
-        mobilePhone: '${_mobilePhoneCode} ${_mobilePhoneCtrl.text.trim()}',
+        phone: _workPhoneCtrl.text.trim().isEmpty
+            ? null
+            : _workPhoneCtrl.text.trim(),
+        mobilePhone: _mobilePhoneCtrl.text.trim().isEmpty
+            ? null
+            : _mobilePhoneCtrl.text.trim(),
         gstTreatment: _gstTreatment?.label,
         gstin: _gstinPrefillCtrl.text.trim(),
         sourceOfSupply: _sourceOfSupply,
@@ -452,7 +527,9 @@ class _PurchasesVendorsVendorCreateScreenState
           'state': _billingState ?? '',
           'zip': _billingPinCtrl.text.trim(),
           'country': _billingCountry ?? '',
-          'phone': '${_billingPhoneCode} ${_billingPhoneCtrl.text.trim()}',
+          'phone': _billingPhoneCtrl.text.trim().isEmpty
+              ? null
+              : '${_billingPhoneCode} ${_billingPhoneCtrl.text.trim()}',
           'phoneCode': _billingPhoneCode,
         },
         shippingAddress: {
@@ -463,7 +540,9 @@ class _PurchasesVendorsVendorCreateScreenState
           'state': _shippingState ?? '',
           'zip': _shippingPinCtrl.text.trim(),
           'country': _shippingCountry ?? '',
-          'phone': '${_shippingPhoneCode} ${_shippingPhoneCtrl.text.trim()}',
+          'phone': _shippingPhoneCtrl.text.trim().isEmpty
+              ? null
+              : '${_shippingPhoneCode} ${_shippingPhoneCtrl.text.trim()}',
           'phoneCode': _shippingPhoneCode,
         },
         contactPersons: contactRows
@@ -474,10 +553,13 @@ class _PurchasesVendorsVendorCreateScreenState
                 'lastName': r.lastNameCtrl.text.trim(),
                 'email': r.emailCtrl.text.trim(),
                 'workCode': r.workCode,
-                'workPhone': '${r.workCode} ${r.workPhoneCtrl.text.trim()}',
+                'workPhone': r.workPhoneCtrl.text.trim().isEmpty
+                    ? null
+                    : '${r.workCode} ${r.workPhoneCtrl.text.trim()}',
                 'mobileCode': r.mobileCode,
-                'mobilePhone':
-                    '${r.mobileCode} ${r.mobilePhoneCtrl.text.trim()}',
+                'mobilePhone': r.mobilePhoneCtrl.text.trim().isEmpty
+                    ? null
+                    : '${r.mobileCode} ${r.mobilePhoneCtrl.text.trim()}',
               },
             )
             .toList(),
@@ -494,7 +576,9 @@ class _PurchasesVendorsVendorCreateScreenState
         remarks: _remarksCtrl.text.trim(),
         xHandle: _xHandleCtrl.text.trim(),
         facebookHandle: _facebookCtrl.text.trim(),
-        whatsappNumber: _whatsappCtrl.text.trim(),
+        whatsappNumber: _whatsappCtrl.text.trim().isEmpty
+            ? null
+            : _whatsappCtrl.text.trim(),
       );
 
       try {
@@ -520,7 +604,9 @@ class _PurchasesVendorsVendorCreateScreenState
         final updatedVendor = vendor.copyWith(vendorNumber: finalVendorNumber);
 
         // 2. Create the vendor
-        await ref.read(vendorProvider.notifier).createVendor(updatedVendor);
+        final created = await ref
+            .read(vendorProvider.notifier)
+            .createVendor(updatedVendor);
 
         if (mounted) {
           ZerpaiToast.success(context, 'Vendor created successfully');
@@ -532,12 +618,20 @@ class _PurchasesVendorsVendorCreateScreenState
               usedNumber: finalVendorNumber,
             );
           } catch (e) {
-            AppLogger.warning('Failed to increment vendor sequence', error: e, module: 'purchases');
+            AppLogger.warning(
+              'Failed to increment vendor sequence',
+              error: e,
+              module: 'purchases',
+            );
           }
 
-          // 4. RESET FORM & FETCH NEXT NUMBER (Stay on page)
-          _resetForm();
-          _fetchNextVendorNumber();
+          if (widget.isDialog) {
+            context.pop(created);
+          } else {
+            // 4. RESET FORM & FETCH NEXT NUMBER (Stay on page)
+            _resetForm();
+            _fetchNextVendorNumber();
+          }
         }
       } catch (e) {
         if (mounted) {
@@ -625,18 +719,90 @@ class _PurchasesVendorsVendorCreateScreenState
 
   @override
   Widget build(BuildContext context) {
+    if (widget.isDialog) {
+      return Scaffold(
+        backgroundColor: Colors.white,
+        body: Column(
+          children: [
+            // Dialog Header with grey shade + X button
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
+              decoration: const BoxDecoration(
+                color: Color(0xFFF9FAFB),
+                border: Border(
+                  bottom: BorderSide(color: Color(0xFFE5E7EB), width: 1),
+                ),
+              ),
+              child: Row(
+                children: [
+                  const Text(
+                    'New Vendor',
+                    style: TextStyle(
+                      fontSize: 18,
+                      fontWeight: FontWeight.w600,
+                      color: Colors.black,
+                      fontFamily: 'Inter',
+                    ),
+                  ),
+                  const Spacer(),
+                  IconButton(
+                    icon: const Icon(
+                      LucideIcons.x,
+                      size: 20,
+                      color: Color(0xFFEF4444),
+                    ),
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints(),
+                    onPressed: () => context.pop(),
+                  ),
+                ],
+              ),
+            ),
+            // Dialog Content (scrollable)
+            Expanded(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 16.0,
+                  vertical: 24.0,
+                ),
+                child: Form(
+                  key: _formKey,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Padding(
+                        padding: const EdgeInsets.only(left: 32.0),
+                        child: _buildPrimaryInfo(),
+                      ),
+                      const SizedBox(height: 32),
+                      _buildTabSection(),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+            // Footer
+            _buildFooter(),
+          ],
+        ),
+      );
+    }
+
     return ZerpaiLayout(
       pageTitle: 'New Vendor',
       enableBodyScroll: true,
       footer: _buildFooter(),
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 32.0, vertical: 24.0),
+        padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 24.0),
         child: Form(
           key: _formKey,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              _buildPrimaryInfo(),
+              Padding(
+                padding: const EdgeInsets.only(left: 32.0),
+                child: _buildPrimaryInfo(),
+              ),
               const SizedBox(height: 32),
               _buildTabSection(),
             ],
@@ -662,7 +828,7 @@ class _PurchasesVendorsVendorCreateScreenState
             indicatorColor: const Color(0xFF2563EB),
             indicatorWeight: 2,
             indicatorSize: TabBarIndicatorSize.label,
-            labelPadding: const EdgeInsets.symmetric(horizontal: 16),
+            labelPadding: const EdgeInsets.symmetric(horizontal: 28),
             labelStyle: const TextStyle(
               fontSize: 13,
               fontWeight: FontWeight.w600,
@@ -685,26 +851,35 @@ class _PurchasesVendorsVendorCreateScreenState
   }
 
   Widget _buildTabContent(int index) {
+    Widget content;
     switch (index) {
       case 0:
-        return _buildOtherDetails();
+        content = _buildOtherDetails();
+        break;
       case 1:
-        return _buildLicenseSection();
+        content = _buildLicenseSection();
+        break;
       case 2:
-        return _buildAddressSection();
+        content = _buildAddressSection();
+        break;
       case 3:
         return _buildContactPersons();
       case 4:
-        return _buildBankDetails();
+        content = _buildBankDetails();
+        break;
       case 5:
-        return _buildCustomFields();
+        content = _buildCustomFields();
+        break;
       case 6:
-        return _buildReportingTags();
+        content = _buildReportingTags();
+        break;
       case 7:
-        return _buildRemarks();
+        content = _buildRemarks();
+        break;
       default:
-        return const SizedBox.shrink();
+        content = const SizedBox.shrink();
     }
+    return Padding(padding: const EdgeInsets.only(left: 32.0), child: content);
   }
 
   Widget _buildFooter() {
@@ -841,43 +1016,3 @@ const List<_GstTreatmentOption> _gstTreatmentOptions = [
         'business units in a Special Economic Zone (SEZ)',
   ),
 ];
-
-const List<String> _initialSourceOfSupplyOptions = [
-  '[AN] - Andaman and Nicobar Islands',
-  '[AD] - Andhra Pradesh',
-  '[AR] - Arunachal Pradesh',
-  '[AS] - Assam',
-  '[BR] - Bihar',
-  '[CH] - Chandigarh',
-  '[CG] - Chhattisgarh',
-  '[DN] - Dadra and Nagar Haveli and Daman and Diu',
-  '[DL] - Delhi',
-  '[GA] - Goa',
-  '[GJ] - Gujarat',
-  '[HR] - Haryana',
-  '[HP] - Himachal Pradesh',
-  '[JK] - Jammu and Kashmir',
-  '[JH] - Jharkhand',
-  '[KA] - Karnataka',
-  '[KL] - Kerala',
-  '[LA] - Ladakh',
-  '[LD] - Lakshadweep',
-  '[MP] - Madhya Pradesh',
-  '[MH] - Maharashtra',
-  '[MN] - Manipur',
-  '[ML] - Meghalaya',
-  '[MZ] - Mizoram',
-  '[NL] - Nagaland',
-  '[OD] - Odisha',
-  '[PY] - Puducherry',
-  '[PB] - Punjab',
-  '[RJ] - Rajasthan',
-  '[SK] - Sikkim',
-  '[TN] - Tamil Nadu',
-  '[TS] - Telangana',
-  '[TR] - Tripura',
-  '[UP] - Uttar Pradesh',
-  '[UK] - Uttarakhand',
-  '[WB] - West Bengal',
-];
-

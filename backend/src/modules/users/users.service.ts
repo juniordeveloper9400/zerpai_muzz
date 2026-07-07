@@ -66,9 +66,30 @@ export class UsersService {
     "branch_admin",
   ]);
 
+  private readonly roleScopeTypes = new Set<string>([
+    "platform",
+    "organization",
+    "branch",
+  ]);
+
+  private readonly permissionAliases: Record<string, string[]> = {
+    users: ["users_roles"],
+    shipments: ["sales_shipments"],
+    sales_shipments: ["shipments"],
+    ewaybill_perms: ["ewaybill_settings"],
+    ewaybill_settings: ["ewaybill_perms"],
+    branch_price_lists: ["price_list"],
+    price_list: ["branch_price_lists"],
+    recurring_bills: ["bills"],
+    bills: ["recurring_bills"],
+    accountant_settings: ["general_prefs"],
+    general_prefs: ["accountant_settings"],
+  };
+
   private getBranchAdminDefaultPermissions() {
     return {
-      branches: ["view", "create", "edit", "delete"],
+      branches: ["view", "edit"],
+      users: ["view"],
       warehouses: ["view", "create", "edit", "delete"],
       zones: ["view", "create", "edit", "delete"],
       item: ["full"],
@@ -112,12 +133,215 @@ export class UsersService {
       documents: ["view"],
       dashboard_charts: ["view"],
       general_prefs: ["view", "edit"],
-      transaction_series: ["view", "edit"],
+      transaction_series: ["view", "create", "edit", "delete"],
     } as Record<string, unknown>;
+  }
+
+  private mergePermissionActions(
+    existing: unknown,
+    requiredActions: string[],
+  ): string[] {
+    const values = Array.isArray(existing)
+      ? existing.map((entry) => String(entry))
+      : [];
+    const merged = new Set<string>(values);
+    for (const action of requiredActions) {
+      merged.add(action);
+    }
+    return Array.from(merged);
   }
 
   private normalizeRoleLabel(value: unknown): string {
     return value?.toString().trim().toLowerCase() ?? "";
+  }
+
+  private isAdminRole(tenant: TenantContext): boolean {
+    return tenant.role?.toString().trim().toLowerCase() == "admin";
+  }
+
+  private sanitizeRolePermissions(payload: unknown): Record<string, unknown> {
+    if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
+      return {};
+    }
+    return { ...(payload as Record<string, unknown>) };
+  }
+
+  private resolvePermissionSection(
+    permissions: Record<string, unknown>,
+    moduleKey: string,
+  ): unknown {
+    const direct = permissions[moduleKey];
+    if (direct != null) return direct;
+    const aliases = this.permissionAliases[moduleKey] ?? [];
+    for (const alias of aliases) {
+      const value = permissions[alias];
+      if (value != null) return value;
+    }
+    return null;
+  }
+
+  private ensureRolePermissionsWithinCreator(
+    creatorPermissions: Record<string, unknown> | null | undefined,
+    assignedPermissionsRaw: unknown,
+  ) {
+    const assignedPermissions = this.sanitizeRolePermissions(assignedPermissionsRaw);
+    const creator = creatorPermissions ?? {};
+
+    if (creator["full_access"] === true) {
+      return;
+    }
+
+    if (assignedPermissions["full_access"] === true) {
+      throw new Error(
+        "Privilege escalation blocked: creator cannot assign full_access.",
+      );
+    }
+
+    for (const [moduleKey, value] of Object.entries(assignedPermissions)) {
+      if (moduleKey === "__meta" || moduleKey === "full_access") continue;
+      if (Array.isArray(value)) {
+        const creatorValue = this.resolvePermissionSection(creator, moduleKey);
+        if (!Array.isArray(creatorValue)) {
+          throw new Error(
+            `Privilege escalation blocked: creator lacks '${moduleKey}' permissions.`,
+          );
+        }
+        const creatorActions = new Set(creatorValue.map((item) => String(item)));
+        if (creatorActions.has("full")) continue;
+        const requiredActions = value.map((item) => String(item));
+        for (const action of requiredActions) {
+          if (!creatorActions.has(action)) {
+            throw new Error(
+              `Privilege escalation blocked: missing '${moduleKey}.${action}'`,
+            );
+          }
+        }
+        continue;
+      }
+
+      if (value && typeof value === "object") {
+        const creatorValue = this.resolvePermissionSection(creator, moduleKey);
+        const creatorMap =
+          creatorValue && typeof creatorValue === "object" && !Array.isArray(creatorValue)
+            ? (creatorValue as Record<string, unknown>)
+            : null;
+        const hasCreatorMapFullAccess = creatorMap?.["full_access"] === true;
+        if (!hasCreatorMapFullAccess) {
+          throw new Error(
+            `Privilege escalation blocked: creator lacks nested '${moduleKey}' access.`,
+          );
+        }
+      }
+    }
+  }
+
+  private async getTenantEntityRecord(tenant: TenantContext) {
+    const entityId = this.getEntityId(tenant);
+    const { data, error } = await this.supabaseService
+      .getClient()
+      .from("organisation_branch_master")
+      .select("id,type,ref_id,parent_id")
+      .eq("id", entityId)
+      .maybeSingle();
+
+    if (error) {
+      throw new Error(`Failed to resolve tenant entity: ${error.message}`);
+    }
+    if (!data) {
+      throw new Error("Tenant entity not found for role operation");
+    }
+    return data as {
+      id: string;
+      type: "ORG" | "BRANCH";
+      ref_id: string;
+      parent_id: string | null;
+    };
+  }
+
+  private inferScopeFromEntityType(type: "ORG" | "BRANCH"): "organization" | "branch" {
+    return type === "ORG" ? "organization" : "branch";
+  }
+
+  private normalizeScope(scopeRaw: unknown, fallback: "organization" | "branch"): string {
+    const normalized = scopeRaw?.toString().trim().toLowerCase();
+    if (!normalized) return fallback;
+    if (!this.roleScopeTypes.has(normalized)) {
+      throw new Error(
+        "Invalid role scope. Allowed values: platform, organization, branch.",
+      );
+    }
+    return normalized;
+  }
+
+  private extractRoleMetaFromPermissions(permissionsRaw: unknown): {
+    scopeType: string;
+    ownerOrgId: string;
+    ownerBranchId: string;
+  } {
+    const permissions = this.sanitizeRolePermissions(permissionsRaw);
+    const meta =
+      permissions["__meta"] &&
+      typeof permissions["__meta"] === "object" &&
+      !Array.isArray(permissions["__meta"])
+        ? (permissions["__meta"] as Record<string, unknown>)
+        : {};
+    const scopeType = meta["scope_type"]?.toString().trim().toLowerCase() ?? "";
+    const ownerOrgId = meta["owner_org_id"]?.toString().trim() ?? "";
+    const ownerBranchId = meta["owner_branch_id"]?.toString().trim() ?? "";
+    return { scopeType, ownerOrgId, ownerBranchId };
+  }
+
+  private buildNormalizedRolePermissionsWithMeta(
+    permissionsRaw: unknown,
+    scopeType: string,
+    ownerOrgId: string,
+    ownerBranchId: string,
+  ): Record<string, unknown> {
+    const permissions = this.sanitizeRolePermissions(permissionsRaw);
+    permissions["__meta"] = {
+      scope_type: scopeType,
+      owner_org_id: ownerOrgId,
+      owner_branch_id: ownerBranchId,
+    };
+    return permissions;
+  }
+
+  private ensureScopeOwnership(
+    tenant: TenantContext,
+    roleMeta: { scopeType: string; ownerOrgId: string; ownerBranchId: string },
+    actorOrgId: string,
+    actorBranchId: string,
+  ) {
+    if (!roleMeta.scopeType) {
+      throw new Error("Role scope metadata is missing.");
+    }
+
+    if (roleMeta.scopeType === "platform") {
+      if (!this.isAdminRole(tenant)) {
+        throw new Error("Only platform admin can manage platform-scoped roles.");
+      }
+      return;
+    }
+
+    if (roleMeta.scopeType === "organization") {
+      if (!roleMeta.ownerOrgId || roleMeta.ownerOrgId !== actorOrgId) {
+        throw new Error(
+          "Organization-scoped role can only be managed within the same organization.",
+        );
+      }
+      return;
+    }
+
+    if (roleMeta.scopeType === "branch") {
+      if (!actorBranchId || !roleMeta.ownerBranchId || roleMeta.ownerBranchId !== actorBranchId) {
+        throw new Error(
+          "Branch-scoped role can only be managed within the same branch.",
+        );
+      }
+      return;
+    }
+
+    throw new Error("Unsupported role scope type.");
   }
 
   private isReservedRoleLabel(value: unknown): boolean {
@@ -137,7 +361,7 @@ export class UsersService {
 
       const { data: existing, error: findError } = await client
         .from("roles")
-        .select("id")
+        .select("id, permissions")
         .eq("entity_id", entityId)
         .ilike("label", label)
         .maybeSingle();
@@ -149,6 +373,51 @@ export class UsersService {
       }
 
       if (existing?.id) {
+        if (label.toLowerCase() == "branch admin") {
+          const currentPermissions =
+            existing.permissions &&
+            typeof existing.permissions === "object" &&
+            !Array.isArray(existing.permissions)
+              ? { ...(existing.permissions as Record<string, unknown>) }
+              : {};
+          const nextPermissions = {
+            ...currentPermissions,
+            branches: ["view", "edit"],
+            users: this.mergePermissionActions(
+              currentPermissions["users"],
+              ["view"],
+            ),
+            transaction_series: this.mergePermissionActions(
+              currentPermissions["transaction_series"],
+              ["view", "create", "edit", "delete"],
+            ),
+          };
+          delete nextPermissions["users_roles"];
+
+          const changed =
+            JSON.stringify(currentPermissions["branches"] ?? []) !==
+              JSON.stringify(nextPermissions.branches) ||
+            JSON.stringify(currentPermissions["users"] ?? []) !==
+              JSON.stringify(nextPermissions.users) ||
+            JSON.stringify(currentPermissions["transaction_series"] ?? []) !==
+              JSON.stringify(nextPermissions.transaction_series) ||
+            currentPermissions["users_roles"] != null;
+
+          if (changed) {
+            const { error: updateError } = await client
+              .from("roles")
+              .update({
+                permissions: nextPermissions,
+              })
+              .eq("id", existing.id);
+
+            if (updateError) {
+              throw new Error(
+                `Failed to update role '${label}' permissions: ${updateError.message}`,
+              );
+            }
+          }
+        }
         return existing.id.toString();
       }
 
@@ -318,6 +587,14 @@ export class UsersService {
     return normalized ? normalized : null;
   }
 
+  private assertUuid(value: unknown, fieldName: string): string {
+    const normalized = this.normalizeUuid(value);
+    if (!normalized) {
+      throw new Error(`${fieldName} is required`);
+    }
+    return normalized;
+  }
+
   private normalizeUuidList(values: unknown): string[] {
     if (!Array.isArray(values)) return [];
     return Array.from(
@@ -387,8 +664,33 @@ export class UsersService {
     tenantOrOrgId: TenantContext | string,
   ): Promise<any[]> {
     const locations = await this.branchesService.findAll(tenantOrOrgId);
+    const branchIds = locations
+      .map((location: any) => location.id?.toString().trim() ?? "")
+      .filter((id: string) => id.length > 0);
+
+    const fallbackEntityByBranchId = new Map<string, string>();
+    if (branchIds.length > 0) {
+      const { data } = await this.supabaseService
+        .getClient()
+        .from("organisation_branch_master")
+        .select("id, ref_id, type")
+        .eq("type", "BRANCH")
+        .in("ref_id", branchIds);
+      for (const row of data ?? []) {
+        const refId = (row as any).ref_id?.toString().trim() ?? "";
+        const entityId = (row as any).id?.toString().trim() ?? "";
+        if (refId.length > 0 && entityId.length > 0) {
+          fallbackEntityByBranchId.set(refId, entityId);
+        }
+      }
+    }
+
     return locations.map((location: any) => ({
       id: location.id?.toString() ?? "",
+      entity_id:
+        location.entity_id?.toString() ??
+        fallbackEntityByBranchId.get(location.id?.toString() ?? "") ??
+        "",
       name: (location.name ?? "").toString(),
       is_active: location.is_active ?? true,
       location_type: (location.location_type ?? "business").toString(),
@@ -401,7 +703,7 @@ export class UsersService {
     tenantOrOrgId: TenantContext | string,
     userId: string,
   ): Promise<any[]> {
-    const { orgId, entityId } = this.resolveTenant(tenantOrOrgId);
+    const { orgId } = this.resolveTenant(tenantOrOrgId);
     let query = this.supabaseService
       .getClient()
       .from("user_branch_access")
@@ -409,12 +711,7 @@ export class UsersService {
       .eq("user_id", userId)
       .order("created_at", { ascending: true });
 
-    // user_branch_access still has org_id; use entity_id when available
-    if (entityId) {
-      query = query.eq("entity_id", entityId);
-    } else {
-      query = query.eq("org_id", orgId);
-    }
+    query = query.eq("org_id", orgId);
 
     const { data, error } = await query;
 
@@ -435,14 +732,17 @@ export class UsersService {
     ]);
 
     const locationMap = new Map(
-      locations.map((location) => [location.id, location]),
+      locations
+        .filter((location) => location.entity_id?.toString().isNotEmpty == true)
+        .map((location) => [location.entity_id, location]),
     );
     const accessibleLocations = accessRows
       .map((row) => {
-        const location = locationMap.get(row.outlet_id);
+        const location = locationMap.get(row.entity_id);
         if (!location) return null;
         return {
           id: location.id,
+          entity_id: location.entity_id,
           name: location.name,
           location_type: location.location_type,
           is_default_business: row.is_default_business ?? false,
@@ -475,6 +775,8 @@ export class UsersService {
     userId: string,
     input: any,
   ) {
+    const orgId = this.assertUuid(tenant.orgId, "org_id");
+    const normalizedUserId = this.assertUuid(userId, "user_id");
     const branchIds = this.normalizeUuidList(
       input?.accessible_branch_ids ??
         input?.branch_ids ??
@@ -506,8 +808,8 @@ export class UsersService {
     const { error: deleteError } = await client
       .from("user_branch_access")
       .delete()
-      .eq("entity_id", this.getEntityId(tenant))
-      .eq("user_id", userId);
+      .eq("org_id", orgId)
+      .eq("user_id", normalizedUserId);
 
     if (deleteError) {
       throw new Error(
@@ -540,18 +842,36 @@ export class UsersService {
         ) ?? null;
     }
 
-    const { error: insertError } = await client
-      .from("user_branch_access")
-      .insert(
-        branchIds.map((branchId) => ({
-          org_id: tenant.orgId,
-          entity_id: tenant.entityId,
-          user_id: userId,
-          outlet_id: branchId,
+    const rowsToInsert = branchIds
+      .map((branchId) => {
+        const location = locationMap.get(branchId);
+        const entityId = this.normalizeUuid(location?.entity_id);
+        if (!entityId) return null;
+        return {
+          org_id: orgId,
+          entity_id: entityId,
+          user_id: normalizedUserId,
           is_default_business: branchId == defaultBusinessBranchId,
           is_default_warehouse: branchId == defaultWarehouseBranchId,
-        })),
+        };
+      })
+      .filter((row): row is {
+        org_id: string;
+        entity_id: string;
+        user_id: string;
+        is_default_business: boolean;
+        is_default_warehouse: boolean;
+      } => row != null);
+
+    if (rowsToInsert.length === 0) {
+      throw new Error(
+        "No valid branch entity mappings found for selected locations.",
       );
+    }
+
+    const { error: insertError } = await client
+      .from("user_branch_access")
+      .insert(rowsToInsert);
 
     if (insertError) {
       throw new Error(
@@ -607,14 +927,17 @@ export class UsersService {
     status = "all",
   ): Promise<any[]> {
     const client = this.supabaseService.getClient();
+    const branchScopedTenant =
+      typeof tenantOrOrgId !== "string" &&
+      tenantOrOrgId.accessibleBranchIds.length > 0;
     const [{ data, error }, publicUsers, accessRows, roleMap] =
       await Promise.all([
         client.auth.admin.listUsers({ perPage: 1000 }),
         this.fetchPublicUsers(tenantOrOrgId),
         client
           .from("user_branch_access")
-          .select("user_id")
-          .eq("entity_id", this.getEntityId(tenantOrOrgId)),
+          .select("user_id, entity_id")
+          .eq("org_id", this.resolveTenant(tenantOrOrgId).orgId),
         this.getRoleMap(
           typeof tenantOrOrgId === "string"
             ? ({ orgId: tenantOrOrgId } as TenantContext)
@@ -631,8 +954,30 @@ export class UsersService {
       );
     }
 
+    let allowedUserIds: Set<string> | null = null;
+    let allowedEntityIds: Set<string> | null = null;
+    if (branchScopedTenant) {
+      const accessibleLocations = await this.fetchAllLocations(tenantOrOrgId);
+      allowedEntityIds = new Set<string>(
+        accessibleLocations
+          .map((location) => location.entity_id?.toString().trim() ?? "")
+          .filter((id) => id.length > 0),
+      );
+      allowedUserIds = new Set<string>([tenantOrOrgId.userId]);
+      for (const row of accessRows.data ?? []) {
+        const entityId = row.entity_id?.toString().trim() ?? "";
+        const userId = row.user_id?.toString().trim() ?? "";
+        if (!entityId || !userId) continue;
+        if (allowedEntityIds.has(entityId)) {
+          allowedUserIds.add(userId);
+        }
+      }
+    }
+
     const accessCount = new Map<string, number>();
     for (const row of accessRows.data ?? []) {
+      const entityId = row.entity_id?.toString().trim() ?? "";
+      if (allowedEntityIds && !allowedEntityIds.has(entityId)) continue;
       const userId = row.user_id?.toString();
       if (!userId) continue;
       accessCount.set(userId, (accessCount.get(userId) ?? 0) + 1);
@@ -664,6 +1009,10 @@ export class UsersService {
     const normalizedStatus = status.toLowerCase().trim();
     return mergedUsers
       .filter((user) => {
+        if (!allowedUserIds) return true;
+        return allowedUserIds.has(user["id"]?.toString() ?? "");
+      })
+      .filter((user) => {
         if (normalizedStatus === "active") return user["is_active"] === true;
         if (normalizedStatus === "inactive") return user["is_active"] !== true;
         return true;
@@ -694,6 +1043,21 @@ export class UsersService {
 
     const publicRow = publicUsers.get(id);
     if (error && publicRow == null) return null;
+    if (
+      typeof tenantOrOrgId !== "string" &&
+      tenantOrOrgId.accessibleBranchIds.length > 0 &&
+      id !== tenantOrOrgId.userId
+    ) {
+      const accessibleBranchIds = new Set(
+        tenantOrOrgId.accessibleBranchIds.map((branchId) => branchId.trim()),
+      );
+      const visibleToBranchUser = (locationAccess.accessible_branch_ids ?? [])
+        .map((branchId: unknown) => branchId?.toString().trim() ?? "")
+        .some((branchId: string) => accessibleBranchIds.has(branchId));
+      if (!visibleToBranchUser) {
+        return null;
+      }
+    }
 
     const u = data?.user;
     const meta = u?.user_metadata ?? {};
@@ -763,9 +1127,28 @@ export class UsersService {
     tenant: TenantContext,
   ) {
     const client = this.supabaseService.getClient();
-
+    const normalizedUserId = this.assertUuid(userId, "user_id");
+    const normalizedBranchId = this.assertUuid(branchId, "branch_id");
     const locations = await this.fetchAllLocations(tenant);
-    const location = locations.find((l) => l.id === branchId);
+
+    const locationMap = new Map(
+      locations.map((location) => [location.id, location]),
+    );
+    const selectedLocation =
+      locationMap.get(normalizedBranchId) ??
+      locations.find((location) => location.entity_id === normalizedBranchId);
+    const selectedEntityId = this.normalizeUuid(selectedLocation?.entity_id);
+    if (!selectedEntityId) {
+      throw new Error(
+        "Selected location is missing entity mapping. Please refresh locations and try again.",
+      );
+    }
+
+    const resolvedBranchId = this.normalizeUuid(selectedLocation?.id);
+    if (!resolvedBranchId) {
+      throw new Error("Selected branch could not be resolved");
+    }
+    const location = locations.find((l) => l.id === resolvedBranchId);
     const isWarehouse = location?.location_type === "warehouse";
 
     // Reset defaults for this user in this tenant
@@ -775,8 +1158,8 @@ export class UsersService {
         is_default_business: false,
         is_default_warehouse: false,
       })
-      .eq("entity_id", this.getEntityId(tenant))
-      .eq("user_id", userId);
+      .eq("org_id", tenant.orgId)
+      .eq("user_id", normalizedUserId);
 
     // Set new default
     const { data, error } = await client
@@ -785,9 +1168,8 @@ export class UsersService {
         is_default_business: !isWarehouse,
         is_default_warehouse: isWarehouse,
       })
-      .eq("entity_id", this.getEntityId(tenant))
-      .eq("user_id", userId)
-      .eq("outlet_id", branchId)
+      .eq("entity_id", selectedEntityId)
+      .eq("user_id", normalizedUserId)
       .select()
       .single();
 
@@ -1090,6 +1472,43 @@ export class UsersService {
       throw new Error("Role label already exists");
     }
 
+    const entityRecord = await this.getTenantEntityRecord(tenant);
+    const actorOrgId =
+      entityRecord.type === "ORG"
+        ? entityRecord.ref_id
+        : (entityRecord.parent_id ?? tenant.orgId);
+    const actorBranchId =
+      entityRecord.type === "BRANCH" ? entityRecord.ref_id : "";
+    const scopeType = this.normalizeScope(
+      body?.scope_type,
+      this.inferScopeFromEntityType(entityRecord.type),
+    );
+    const ownerOrgId = scopeType === "platform"
+      ? (body?.owner_org_id?.toString().trim() ?? actorOrgId)
+      : scopeType === "organization"
+        ? (body?.owner_org_id?.toString().trim() || actorOrgId)
+        : (body?.owner_org_id?.toString().trim() || actorOrgId);
+    const ownerBranchId = scopeType === "branch"
+      ? (body?.owner_branch_id?.toString().trim() || actorBranchId)
+      : "";
+
+    this.ensureScopeOwnership(
+      tenant,
+      { scopeType, ownerOrgId, ownerBranchId },
+      actorOrgId,
+      actorBranchId,
+    );
+    this.ensureRolePermissionsWithinCreator(
+      tenant.permissions,
+      body?.permissions ?? {},
+    );
+    const normalizedPermissions = this.buildNormalizedRolePermissionsWithMeta(
+      body?.permissions ?? {},
+      scopeType,
+      ownerOrgId,
+      ownerBranchId,
+    );
+
     const { data, error } = await this.supabaseService
       .getClient()
       .from("roles")
@@ -1097,7 +1516,7 @@ export class UsersService {
         entity_id: tenant.entityId,
         label,
         description: body?.description?.toString().trim() ?? "",
-        permissions: body?.permissions ?? {},
+        permissions: normalizedPermissions,
         is_active: true,
       })
       .select("*")
@@ -1150,13 +1569,76 @@ export class UsersService {
       throw new Error("Role label already exists");
     }
 
+    const existing = await this.getRole(id, tenant);
+    if (!existing) {
+      throw new Error("Role not found");
+    }
+    const existingMeta = this.extractRoleMetaFromPermissions(existing.permissions);
+    const entityRecord = await this.getTenantEntityRecord(tenant);
+    const actorOrgId =
+      entityRecord.type === "ORG"
+        ? entityRecord.ref_id
+        : (entityRecord.parent_id ?? tenant.orgId);
+    const actorBranchId =
+      entityRecord.type === "BRANCH" ? entityRecord.ref_id : "";
+
+    // Validate ownership for existing role before allowing edits.
+    if (existingMeta.scopeType) {
+      this.ensureScopeOwnership(
+        tenant,
+        existingMeta,
+        actorOrgId,
+        actorBranchId,
+      );
+    }
+
+    const nextScopeType = this.normalizeScope(
+      body?.scope_type ?? existingMeta.scopeType,
+      this.inferScopeFromEntityType(entityRecord.type),
+    );
+    const nextOwnerOrgId =
+      nextScopeType === "organization"
+        ? (body?.owner_org_id?.toString().trim() ||
+            existingMeta.ownerOrgId ||
+            actorOrgId)
+        : (body?.owner_org_id?.toString().trim() ||
+            existingMeta.ownerOrgId ||
+            actorOrgId);
+    const nextOwnerBranchId =
+      nextScopeType === "branch"
+        ? (body?.owner_branch_id?.toString().trim() ||
+            existingMeta.ownerBranchId ||
+            actorBranchId)
+        : "";
+
+    this.ensureScopeOwnership(
+      tenant,
+      {
+        scopeType: nextScopeType,
+        ownerOrgId: nextOwnerOrgId,
+        ownerBranchId: nextOwnerBranchId,
+      },
+      actorOrgId,
+      actorBranchId,
+    );
+
+    const incomingPermissions =
+      body?.permissions != null ? body.permissions : existing.permissions ?? {};
+    this.ensureRolePermissionsWithinCreator(tenant.permissions, incomingPermissions);
+    const normalizedPermissions = this.buildNormalizedRolePermissionsWithMeta(
+      incomingPermissions,
+      nextScopeType,
+      nextOwnerOrgId,
+      nextOwnerBranchId,
+    );
+
     const { data, error } = await this.supabaseService
       .getClient()
       .from("roles")
       .update({
         label,
         description: body?.description?.toString().trim() ?? "",
-        permissions: body?.permissions ?? {},
+        permissions: normalizedPermissions,
         updated_at: new Date().toISOString(),
       })
       .eq("entity_id", this.getEntityId(tenant))

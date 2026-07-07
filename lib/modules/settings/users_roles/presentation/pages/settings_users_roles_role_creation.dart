@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 import 'package:zerpai_erp/modules/settings/shared/settings_users_roles_support.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import 'package:zerpai_erp/core/routing/app_routes.dart';
+import 'package:zerpai_erp/core/auth/permission_resolver.dart';
 import 'package:zerpai_erp/modules/auth/widgets/permission_wrapper.dart';
 import 'package:zerpai_erp/shared/services/api_client.dart';
 import 'package:zerpai_erp/core/theme/app_theme.dart';
@@ -126,6 +127,7 @@ class _SettingsUsersRolesRoleCreationState
       } else {
         await apiClient.put('users/roles/${widget.roleId}', data: payload);
       }
+      PermissionResolver.invalidateCache();
 
       if (!mounted) return;
       ZerpaiToast.success(

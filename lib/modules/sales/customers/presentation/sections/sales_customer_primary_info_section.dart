@@ -131,7 +131,7 @@ extension _PrimaryInfoSection on _SalesCustomerCreateScreenState {
           ],
 
           // 4.5 Business Type
-          if (customerType == 'Business') ...[
+          if (customerType == 'Business' && !_isBranchScopedRole) ...[
             _buildFormRow(
               label: 'Business Type',
               showInfo: true,

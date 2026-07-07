@@ -2,21 +2,28 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import 'package:zerpai_erp/modules/inventory/providers/warehouse_provider.dart';
+import 'package:zerpai_erp/modules/items/items/presentation/sections/items_stock_providers.dart';
 
 class WarehouseHoverPopover extends ConsumerStatefulWidget {
   final Widget child;
   final String warehouseName;
   final String selectedView;
-  final ValueChanged<String> onViewChanged;
+  final String? selectedStockType;
+  final ValueChanged<String>? onViewChanged;
+  final ValueChanged<String>? onStockTypeChanged;
   final ValueChanged<String> onWarehouseChanged;
+  final String? productId;
 
   const WarehouseHoverPopover({
     super.key,
     required this.child,
     required this.warehouseName,
     required this.selectedView,
-    required this.onViewChanged,
+    this.selectedStockType,
+    this.onViewChanged,
+    this.onStockTypeChanged,
     required this.onWarehouseChanged,
+    this.productId,
   });
 
   @override
@@ -29,6 +36,17 @@ class _WarehouseHoverPopoverState extends ConsumerState<WarehouseHoverPopover> {
 
   void _showOverlay() {
     if (_overlayEntry != null) return;
+    
+    final RenderBox? renderBox = context.findRenderObject() as RenderBox?;
+    if (renderBox == null) return;
+    final position = renderBox.localToGlobal(Offset.zero);
+    
+    // Determine if there is enough space below dynamically (popover needs ~350px height)
+    final double screenHeight = MediaQuery.of(context).size.height;
+    final double spaceBelow = screenHeight - position.dy - renderBox.size.height;
+    final double spaceAbove = position.dy;
+    
+    final bool showBelow = spaceBelow >= 350 || spaceBelow > spaceAbove;
     
     _overlayEntry = OverlayEntry(
       builder: (context) {
@@ -43,14 +61,23 @@ class _WarehouseHoverPopoverState extends ConsumerState<WarehouseHoverPopover> {
             ),
             CompositedTransformFollower(
               link: _layerLink,
-              targetAnchor: Alignment.topCenter,
-              followerAnchor: Alignment.bottomCenter,
-              offset: const Offset(0, -6),
+              targetAnchor: showBelow ? Alignment.bottomCenter : Alignment.topCenter,
+              followerAnchor: showBelow ? Alignment.topCenter : Alignment.bottomCenter,
+              offset: Offset(0, showBelow ? 6 : -6),
               child: Material(
                 color: Colors.transparent,
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
+                    if (showBelow)
+                      CustomPaint(
+                        size: const Size(14, 7),
+                        painter: _PopoverArrowPainter(
+                          color: Colors.white,
+                          borderColor: const Color(0xFFE5E7EB),
+                          isUp: true,
+                        ),
+                      ),
                     Container(
                       width: 620,
                       decoration: BoxDecoration(
@@ -68,7 +95,18 @@ class _WarehouseHoverPopoverState extends ConsumerState<WarehouseHoverPopover> {
                       child: _WarehousePopoverContent(
                         warehouseName: widget.warehouseName,
                         selectedView: widget.selectedView,
-                        onViewChanged: widget.onViewChanged,
+                        selectedStockType: widget.selectedStockType ?? 'Physical',
+                        onViewChanged: (v) {
+                          if (widget.onViewChanged != null) {
+                            widget.onViewChanged!(v);
+                          }
+                        },
+                        onStockTypeChanged: (t) {
+                          if (widget.onStockTypeChanged != null) {
+                            widget.onStockTypeChanged!(t);
+                          }
+                        },
+                        productId: widget.productId,
                         onWarehouseChanged: (name) {
                           widget.onWarehouseChanged(name);
                           _closeOverlay();
@@ -76,13 +114,15 @@ class _WarehouseHoverPopoverState extends ConsumerState<WarehouseHoverPopover> {
                         onClose: _closeOverlay,
                       ),
                     ),
-                    CustomPaint(
-                      size: const Size(14, 7),
-                      painter: _PopoverArrowPainter(
-                        color: Colors.white,
-                        borderColor: const Color(0xFFE5E7EB),
+                    if (!showBelow)
+                      CustomPaint(
+                        size: const Size(14, 7),
+                        painter: _PopoverArrowPainter(
+                          color: Colors.white,
+                          borderColor: const Color(0xFFE5E7EB),
+                          isUp: false,
+                        ),
                       ),
-                    ),
                   ],
                 ),
               ),
@@ -128,15 +168,21 @@ class _WarehousePopoverContent extends ConsumerStatefulWidget {
   final VoidCallback onClose;
   final String warehouseName;
   final String selectedView;
+  final String selectedStockType;
   final ValueChanged<String> onViewChanged;
+  final ValueChanged<String> onStockTypeChanged;
   final ValueChanged<String> onWarehouseChanged;
+  final String? productId;
   
   const _WarehousePopoverContent({
     required this.onClose, 
     required this.warehouseName,
     required this.selectedView,
+    required this.selectedStockType,
     required this.onViewChanged,
+    required this.onStockTypeChanged,
     required this.onWarehouseChanged,
+    this.productId,
   });
 
   @override
@@ -145,18 +191,32 @@ class _WarehousePopoverContent extends ConsumerStatefulWidget {
 
 class _WarehousePopoverContentState extends ConsumerState<_WarehousePopoverContent> {
   late String _localSelectedView;
-  String selectedStockType = 'Accounting';
+  late String _localSelectedStockType;
   bool isDropdownOpen = false;
+  final LayerLink _dropdownLink = LayerLink();
 
   @override
   void initState() {
     super.initState();
     _localSelectedView = widget.selectedView;
+    _localSelectedStockType = widget.selectedStockType;
+  }
+
+  @override
+  void didUpdateWidget(covariant _WarehousePopoverContent oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.selectedView != widget.selectedView) {
+      _localSelectedView = widget.selectedView;
+    }
+    if (oldWidget.selectedStockType != widget.selectedStockType) {
+      _localSelectedStockType = widget.selectedStockType;
+    }
   }
 
   void _toggleStockType(String type) {
     setState(() {
-      selectedStockType = type;
+      _localSelectedStockType = type;
+      widget.onStockTypeChanged(type);
       isDropdownOpen = false;
     });
   }
@@ -164,7 +224,7 @@ class _WarehousePopoverContentState extends ConsumerState<_WarehousePopoverConte
   @override
   Widget build(BuildContext context) {
     String footer1, footer2, footer3;
-    if (selectedStockType == 'Accounting') {
+    if (_localSelectedStockType == 'Accounting') {
       footer1 = 'Stock on Hand : This is calculated based on Bills and Invoices.';
       footer2 = 'Committed Stock : Stock that is committed to sales order(s) but not yet invoiced';
       footer3 = 'Available for Sale : Stock on Hand - Committed Stock';
@@ -194,21 +254,24 @@ class _WarehousePopoverContentState extends ConsumerState<_WarehousePopoverConte
                     Row(
                       children: [
                         const Text('View: ', style: TextStyle(fontSize: 12, color: Color(0xFF6B7280), fontFamily: 'Inter')),
-                        GestureDetector(
-                          onTap: () => setState(() => isDropdownOpen = !isDropdownOpen),
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-                            decoration: BoxDecoration(
-                              border: Border.all(color: const Color(0xFFE5E7EB)),
-                              borderRadius: BorderRadius.circular(4),
-                              color: Colors.white,
-                            ),
-                            child: Row(
-                              children: [
-                                Text(_localSelectedView, style: const TextStyle(fontSize: 12, fontFamily: 'Inter', color: Color(0xFF374151))),
-                                const SizedBox(width: 4),
-                                const Icon(LucideIcons.chevronDown, size: 14, color: Color(0xFF6B7280)),
-                              ],
+                        CompositedTransformTarget(
+                          link: _dropdownLink,
+                          child: GestureDetector(
+                            onTap: () => setState(() => isDropdownOpen = !isDropdownOpen),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                              decoration: BoxDecoration(
+                                border: Border.all(color: const Color(0xFFE5E7EB)),
+                                borderRadius: BorderRadius.circular(4),
+                                color: Colors.white,
+                              ),
+                              child: Row(
+                                children: [
+                                  Text(_localSelectedView, style: const TextStyle(fontSize: 12, fontFamily: 'Inter', color: Color(0xFF374151))),
+                                  const SizedBox(width: 4),
+                                  const Icon(LucideIcons.chevronDown, size: 14, color: Color(0xFF6B7280)),
+                                ],
+                              ),
                             ),
                           ),
                         ),
@@ -225,13 +288,13 @@ class _WarehousePopoverContentState extends ConsumerState<_WarehousePopoverConte
                                 child: Container(
                                   padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
                                   decoration: BoxDecoration(
-                                    color: selectedStockType == 'Accounting' ? const Color(0xFF3B82F6) : Colors.white,
+                                    color: _localSelectedStockType == 'Accounting' ? const Color(0xFF3B82F6) : Colors.white,
                                     borderRadius: const BorderRadius.only(topLeft: Radius.circular(3), bottomLeft: Radius.circular(3)),
                                   ),
                                   child: Text('Accounting Stock', style: TextStyle(
                                     fontSize: 12, 
                                     fontFamily: 'Inter', 
-                                    color: selectedStockType == 'Accounting' ? Colors.white : const Color(0xFF3B82F6)
+                                    color: _localSelectedStockType == 'Accounting' ? Colors.white : const Color(0xFF3B82F6)
                                   )),
                                 ),
                               ),
@@ -240,13 +303,13 @@ class _WarehousePopoverContentState extends ConsumerState<_WarehousePopoverConte
                                 child: Container(
                                   padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
                                   decoration: BoxDecoration(
-                                    color: selectedStockType == 'Physical' ? const Color(0xFF3B82F6) : Colors.white,
+                                    color: _localSelectedStockType == 'Physical' ? const Color(0xFF3B82F6) : Colors.white,
                                     borderRadius: const BorderRadius.only(topRight: Radius.circular(3), bottomRight: Radius.circular(3)),
                                   ),
                                   child: Text('Physical Stock', style: TextStyle(
                                     fontSize: 12, 
                                     fontFamily: 'Inter', 
-                                    color: selectedStockType == 'Physical' ? Colors.white : const Color(0xFF3B82F6)
+                                    color: _localSelectedStockType == 'Physical' ? Colors.white : const Color(0xFF3B82F6)
                                   )),
                                 ),
                               ),
@@ -266,115 +329,303 @@ class _WarehousePopoverContentState extends ConsumerState<_WarehousePopoverConte
               const Divider(height: 1, color: Color(0xFFE5E7EB)),
               Container( // TABLE HEADER
                 color: const Color(0xFFF9FAFB),
-                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                child: Row(
-                  children: [
-                    Expanded(flex: 3, child: Row(children: [const Text('Location Name', style: TextStyle(fontSize: 12, color: Color(0xFF6B7280), fontFamily: 'Inter')), const SizedBox(width: 4), const Icon(LucideIcons.search, size: 12, color: Color(0xFF9CA3AF))])),
-                    Expanded(
-                      flex: 4,
-                      child: Column(
-                        children: [
-                          Text('$selectedStockType Stock', style: const TextStyle(fontSize: 12, color: Color(0xFF6B7280), fontFamily: 'Inter')),
-                          const SizedBox(height: 8),
-                          const Divider(height: 1, color: Color(0xFFE5E7EB)),
-                          const SizedBox(height: 8),
-                          Row(
-                            children: const [
-                              Expanded(child: Text('Stock on Hand', textAlign: TextAlign.right, style: TextStyle(fontSize: 12, color: Color(0xFF6B7280), fontFamily: 'Inter'))),
-                              Expanded(child: Text('Committed Stock', textAlign: TextAlign.right, style: TextStyle(fontSize: 12, color: Color(0xFF6B7280), fontFamily: 'Inter'))),
+                child: IntrinsicHeight(
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Expanded(
+                        flex: 3,
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                          child: Row(
+                            children: [
+                              const Text('Location Name', style: TextStyle(fontSize: 12, color: Color(0xFF6B7280), fontFamily: 'Inter')),
+                              const SizedBox(width: 4),
+                              const Icon(LucideIcons.search, size: 12, color: Color(0xFF9CA3AF)),
                             ],
                           ),
-                        ],
+                        ),
                       ),
-                    ),
-                    Expanded(
-                      flex: 2, 
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.end,
-                        children: [
-                          const Text('Available for Sale', textAlign: TextAlign.right, style: TextStyle(fontSize: 12, color: Color(0xFF6B7280), fontFamily: 'Inter')),
-                          const SizedBox(height: 4),
-                          const Icon(LucideIcons.eye, size: 14, color: Color(0xFF9CA3AF)),
-                        ],
-                      )
-                    ),
-                  ],
+                      Container(width: 1, color: const Color(0xFFE5E7EB)),
+                      Expanded(
+                        flex: 4,
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 8),
+                          child: Column(
+                            children: [
+                              Text('$_localSelectedStockType Stock', style: const TextStyle(fontSize: 12, color: Color(0xFF6B7280), fontFamily: 'Inter')),
+                              const SizedBox(height: 8),
+                              const Divider(height: 1, color: Color(0xFFE5E7EB)),
+                              const SizedBox(height: 8),
+                              Row(
+                                children: [
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment: CrossAxisAlignment.center,
+                                      mainAxisAlignment: MainAxisAlignment.center,
+                                      children: [
+                                        const Text('Stock on Hand', textAlign: TextAlign.center, style: TextStyle(fontSize: 12, color: Color(0xFF6B7280), fontFamily: 'Inter')),
+                                        if (_localSelectedView == 'Stock on Hand') ...[
+                                          const SizedBox(height: 4),
+                                          const Icon(LucideIcons.eye, size: 14, color: Color(0xFF9CA3AF)),
+                                        ] else ...[
+                                          const SizedBox(height: 18),
+                                        ],
+                                      ],
+                                    ),
+                                  ),
+                                  Container(width: 1, height: 32, color: const Color(0xFFE5E7EB)),
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment: CrossAxisAlignment.center,
+                                      mainAxisAlignment: MainAxisAlignment.center,
+                                      children: [
+                                        const Text('Committed Stock', textAlign: TextAlign.center, style: TextStyle(fontSize: 12, color: Color(0xFF6B7280), fontFamily: 'Inter')),
+                                        if (_localSelectedView == 'Committed Stock') ...[
+                                          const SizedBox(height: 4),
+                                          const Icon(LucideIcons.eye, size: 14, color: Color(0xFF9CA3AF)),
+                                        ] else ...[
+                                          const SizedBox(height: 18),
+                                        ],
+                                      ],
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                      Container(width: 1, color: const Color(0xFFE5E7EB)),
+                      Expanded(
+                        flex: 2, 
+                        child: Padding(
+                          padding: const EdgeInsets.only(left: 8, right: 16, top: 8, bottom: 8),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.end,
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              const Text('Available for Sale', textAlign: TextAlign.right, style: TextStyle(fontSize: 12, color: Color(0xFF6B7280), fontFamily: 'Inter')),
+                              if (_localSelectedView == 'Available for Sale') ...[
+                                const SizedBox(height: 4),
+                                const Icon(LucideIcons.eye, size: 14, color: Color(0xFF9CA3AF)),
+                              ] else ...[
+                                const SizedBox(height: 18),
+                              ],
+                            ],
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
               ),
               const Divider(height: 1, color: Color(0xFFE5E7EB)),
               
               // DYNAMIC DB ROWS
-              ref.watch(warehousesProvider).when(
-                data: (warehouses) {
-                  // Sort: selected warehouse first
-                  final sorted = [...warehouses];
-                  sorted.sort((a, b) {
-                    final aSelected = a.name == widget.warehouseName;
-                    final bSelected = b.name == widget.warehouseName;
-                    if (aSelected && !bSelected) return -1;
-                    if (!aSelected && bSelected) return 1;
-                    return 0;
-                  });
-                  return Column(
-                    children: sorted.map((w) {
-                      final name = w.name;
-                      final isSelected = widget.warehouseName == name;
-                      
-                      // Mock values for now (keeping existing logic style)
-                      String wHand, wComm, wAvail;
-                      if (selectedStockType == 'Accounting') {
-                        // Show branch-default flag in first quantity column as requested.
-                        wHand = w.isDefaultForBranch ? 'true' : 'false';
-                        wComm = isSelected ? (name.contains('ZABNIX') ? '5.00' : '0.00') : '0.00';
-                        wAvail = '0.00';
-                      } else {
-                        wHand = w.isDefaultForBranch ? 'true' : 'false';
-                        wComm = isSelected ? (name.contains('ZABNIX') ? '10.00' : '0.00') : '0.00';
-                        wAvail = '0.00';
-                      }
+              (widget.productId == null || widget.productId!.isEmpty)
+                  ? ref.watch(warehousesProvider).when(
+                      data: (warehouses) {
+                        final sorted = [...warehouses];
+                        sorted.sort((a, b) {
+                          final aSelected = a.name == widget.warehouseName;
+                          final bSelected = b.name == widget.warehouseName;
+                          if (aSelected && !bSelected) return -1;
+                          if (!aSelected && bSelected) return 1;
+                          return 0;
+                        });
+                        return Column(
+                          children: sorted.map((w) {
+                            final name = w.name;
+                            final isSelected = widget.warehouseName == name;
+                            
+                            String wHand, wComm, wAvail;
+                            if (_localSelectedStockType == 'Accounting') {
+                              wHand = '0.00';
+                              wComm = '0.00';
+                              wAvail = '0.00';
+                            } else {
+                              wHand = '0.00';
+                              wComm = '0.00';
+                              wAvail = '0.00';
+                            }
 
-                      return InkWell(
-                        onTap: () => widget.onWarehouseChanged(name),
-                        child: Column(
-                          children: [
-                            Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-                              child: Row(
+                            return InkWell(
+                              onTap: () => widget.onWarehouseChanged(name),
+                              child: Column(
                                 children: [
-                                  Expanded(flex: 3, child: Row(children: [
-                                    Container(
-                                      width: 16, height: 16,
-                                      decoration: BoxDecoration(
-                                        shape: BoxShape.circle,
-                                        border: Border.all(
-                                          color: isSelected ? const Color(0xFF3B82F6) : const Color(0xFFD1D5DB), 
-                                          width: isSelected ? 2 : 1.5
+                                  IntrinsicHeight(
+                                    child: Row(
+                                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                                      children: [
+                                        Expanded(
+                                          flex: 3,
+                                          child: Padding(
+                                            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                                            child: Row(
+                                              children: [
+                                                Container(
+                                                  width: 16, height: 16,
+                                                  decoration: BoxDecoration(
+                                                    shape: BoxShape.circle,
+                                                    border: Border.all(
+                                                      color: isSelected ? const Color(0xFF3B82F6) : const Color(0xFFD1D5DB), 
+                                                      width: isSelected ? 2 : 1.5
+                                                    ),
+                                                  ),
+                                                  padding: isSelected ? const EdgeInsets.all(3) : null,
+                                                  child: isSelected ? Container(
+                                                    decoration: const BoxDecoration(shape: BoxShape.circle, color: Color(0xFF3B82F6)),
+                                                  ) : null,
+                                                ),
+                                                const SizedBox(width: 10), 
+                                                Expanded(child: Text(name, style: const TextStyle(fontSize: 13, fontFamily: 'Inter', color: Color(0xFF374151)), overflow: TextOverflow.ellipsis))
+                                              ],
+                                            ),
+                                          ),
                                         ),
-                                      ),
-                                      padding: isSelected ? const EdgeInsets.all(3) : null,
-                                      child: isSelected ? Container(
-                                        decoration: const BoxDecoration(shape: BoxShape.circle, color: Color(0xFF3B82F6)),
-                                      ) : null,
+                                        Container(width: 1, color: const Color(0xFFE5E7EB)),
+                                        Expanded(
+                                          flex: 2,
+                                          child: Padding(
+                                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 12),
+                                            child: Center(
+                                              child: Text(wHand, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.normal, fontFamily: 'Inter')),
+                                            ),
+                                          ),
+                                        ),
+                                        Container(width: 1, color: const Color(0xFFE5E7EB)),
+                                        Expanded(
+                                          flex: 2,
+                                          child: Padding(
+                                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 12),
+                                            child: Center(
+                                              child: Text(wComm, style: const TextStyle(fontSize: 13, fontFamily: 'Inter', color: Color(0xFF6B7280))),
+                                            ),
+                                          ),
+                                        ),
+                                        Container(width: 1, color: const Color(0xFFE5E7EB)),
+                                        Expanded(
+                                          flex: 2,
+                                          child: Padding(
+                                            padding: const EdgeInsets.only(left: 8, right: 16, top: 12, bottom: 12),
+                                            child: Align(
+                                              alignment: Alignment.centerRight,
+                                              child: Text(wAvail, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold, fontFamily: 'Inter')),
+                                            ),
+                                          ),
+                                        ),
+                                      ],
                                     ),
-                                    const SizedBox(width: 10), 
-                                    Expanded(child: Text(name, style: const TextStyle(fontSize: 13, fontFamily: 'Inter', color: Color(0xFF374151)), overflow: TextOverflow.ellipsis))
-                                  ])),
-                                  Expanded(flex: 2, child: Text(wHand, textAlign: TextAlign.right, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.normal, fontFamily: 'Inter'))),
-                                  Expanded(flex: 2, child: Text(wComm, textAlign: TextAlign.right, style: const TextStyle(fontSize: 13, fontFamily: 'Inter', color: Color(0xFF6B7280)))),
-                                  Expanded(flex: 2, child: Text(wAvail, textAlign: TextAlign.right, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold, fontFamily: 'Inter'))),
+                                  ),
+                                  const Divider(height: 1, color: Color(0xFFE5E7EB)),
                                 ],
                               ),
-                            ),
-                            const Divider(height: 1, color: Color(0xFFE5E7EB)),
-                          ],
-                        ),
-                      );
-                    }).toList(),
-                  );
-                },
-                loading: () => const Center(child: Padding(padding: EdgeInsets.all(16), child: CircularProgressIndicator(strokeWidth: 2))),
-                error: (e, _) => Center(child: Padding(padding: const EdgeInsets.all(16), child: Text('Error loading warehouses: $e', style: const TextStyle(fontSize: 12, color: Colors.grey)))),
-              ),
+                            );
+                          }).toList(),
+                        );
+                      },
+                      loading: () => const Center(child: Padding(padding: EdgeInsets.all(16), child: CircularProgressIndicator(strokeWidth: 2))),
+                      error: (e, _) => Center(child: Padding(padding: const EdgeInsets.all(16), child: Text('Error loading warehouses: $e', style: const TextStyle(fontSize: 12, color: Colors.grey)))),
+                    )
+                  : ref.watch(itemWarehouseStocksProvider(widget.productId!)).when(
+                      data: (stocks) {
+                        final sorted = [...stocks];
+                        sorted.sort((a, b) {
+                          final aSelected = a.name == widget.warehouseName;
+                          final bSelected = b.name == widget.warehouseName;
+                          if (aSelected && !bSelected) return -1;
+                          if (!aSelected && bSelected) return 1;
+                          return 0;
+                        });
+                        return Column(
+                          children: sorted.map((w) {
+                            final name = w.name;
+                            final isSelected = widget.warehouseName == name;
+
+                            final numbers = _localSelectedStockType == 'Accounting' ? w.accounting : w.physical;
+                            final wHand = '${numbers.onHand.toInt()}.00';
+                            final wComm = '${numbers.committed.toInt()}.00';
+                            final wAvail = '${numbers.available.toInt()}.00';
+
+                            return InkWell(
+                              onTap: () => widget.onWarehouseChanged(name),
+                              child: Column(
+                                children: [
+                                  IntrinsicHeight(
+                                    child: Row(
+                                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                                      children: [
+                                        Expanded(
+                                          flex: 3,
+                                          child: Padding(
+                                            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                                            child: Row(
+                                              children: [
+                                                Container(
+                                                  width: 16, height: 16,
+                                                  decoration: BoxDecoration(
+                                                    shape: BoxShape.circle,
+                                                    border: Border.all(
+                                                      color: isSelected ? const Color(0xFF3B82F6) : const Color(0xFFD1D5DB), 
+                                                      width: isSelected ? 2 : 1.5
+                                                    ),
+                                                  ),
+                                                  padding: isSelected ? const EdgeInsets.all(3) : null,
+                                                  child: isSelected ? Container(
+                                                    decoration: const BoxDecoration(shape: BoxShape.circle, color: Color(0xFF3B82F6)),
+                                                  ) : null,
+                                                ),
+                                                const SizedBox(width: 10), 
+                                                Expanded(child: Text(name, style: const TextStyle(fontSize: 13, fontFamily: 'Inter', color: Color(0xFF374151)), overflow: TextOverflow.ellipsis))
+                                              ],
+                                            ),
+                                          ),
+                                        ),
+                                        Container(width: 1, color: const Color(0xFFE5E7EB)),
+                                        Expanded(
+                                          flex: 2,
+                                          child: Padding(
+                                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 12),
+                                            child: Center(
+                                              child: Text(wHand, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.normal, fontFamily: 'Inter')),
+                                            ),
+                                          ),
+                                        ),
+                                        Container(width: 1, color: const Color(0xFFE5E7EB)),
+                                        Expanded(
+                                          flex: 2,
+                                          child: Padding(
+                                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 12),
+                                            child: Center(
+                                              child: Text(wComm, style: const TextStyle(fontSize: 13, fontFamily: 'Inter', color: Color(0xFF6B7280))),
+                                            ),
+                                          ),
+                                        ),
+                                        Container(width: 1, color: const Color(0xFFE5E7EB)),
+                                        Expanded(
+                                          flex: 2,
+                                          child: Padding(
+                                            padding: const EdgeInsets.only(left: 8, right: 16, top: 12, bottom: 12),
+                                            child: Align(
+                                              alignment: Alignment.centerRight,
+                                              child: Text(wAvail, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold, fontFamily: 'Inter')),
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                  const Divider(height: 1, color: Color(0xFFE5E7EB)),
+                                ],
+                              ),
+                            );
+                          }).toList(),
+                        );
+                      },
+                      loading: () => const Center(child: Padding(padding: EdgeInsets.all(16), child: CircularProgressIndicator(strokeWidth: 2))),
+                      error: (e, _) => Center(child: Padding(padding: const EdgeInsets.all(16), child: Text('Error loading warehouse stocks: $e', style: const TextStyle(fontSize: 12, color: Colors.grey)))),
+                    ),
               
               // FOOTER
               Container(
@@ -396,14 +647,15 @@ class _WarehousePopoverContentState extends ConsumerState<_WarehousePopoverConte
         ),
         
         if (isDropdownOpen)
-          Positioned(
-            top: 42,
-            left: 204,
+          CompositedTransformFollower(
+            link: _dropdownLink,
+            showWhenUnlinked: false,
+            offset: const Offset(0, 32),
             child: Material(
               elevation: 4,
               borderRadius: BorderRadius.circular(4),
               child: Container(
-                width: 160,
+                width: 130,
                 decoration: BoxDecoration(
                   color: Colors.white,
                   borderRadius: BorderRadius.circular(4),
@@ -486,15 +738,26 @@ class _CommonDropdownItemState extends State<_CommonDropdownItem> {
 class _PopoverArrowPainter extends CustomPainter {
   final Color color;
   final Color borderColor;
-  _PopoverArrowPainter({required this.color, required this.borderColor});
+  final bool isUp;
+  _PopoverArrowPainter({
+    required this.color,
+    required this.borderColor,
+    required this.isUp,
+  });
 
   @override
   void paint(Canvas canvas, Size size) {
-    final Path path = Path()
-      ..moveTo(0, 0)
-      ..lineTo(size.width, 0)
-      ..lineTo(size.width / 2, size.height)
-      ..close();
+    final Path path = Path();
+    if (isUp) {
+      path.moveTo(0, size.height);
+      path.lineTo(size.width, size.height);
+      path.lineTo(size.width / 2, 0);
+    } else {
+      path.moveTo(0, 0);
+      path.lineTo(size.width, 0);
+      path.lineTo(size.width / 2, size.height);
+    }
+    path.close();
 
     final paint = Paint()
       ..color = color
@@ -512,9 +775,18 @@ class _PopoverArrowPainter extends CustomPainter {
       ..color = color
       ..style = PaintingStyle.stroke
       ..strokeWidth = 2.0;
-    canvas.drawLine(const Offset(1, 0), Offset(size.width - 1, 0), mergePaint);
+      
+    if (isUp) {
+      canvas.drawLine(Offset(1, size.height), Offset(size.width - 1, size.height), mergePaint);
+    } else {
+      canvas.drawLine(const Offset(1, 0), Offset(size.width - 1, 0), mergePaint);
+    }
   }
 
   @override
-  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
+  bool shouldRepaint(covariant _PopoverArrowPainter oldDelegate) {
+    return oldDelegate.color != color ||
+        oldDelegate.borderColor != borderColor ||
+        oldDelegate.isUp != isUp;
+  }
 }

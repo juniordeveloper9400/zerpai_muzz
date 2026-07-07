@@ -6,6 +6,7 @@ import {
   IsUUID,
   ValidateNested,
   ArrayMinSize,
+  IsBoolean,
 } from "class-validator";
 import { Type } from "class-transformer";
 
@@ -27,10 +28,12 @@ class PurchaseOrderItemDto {
   accounts?: string;
 
   @IsNumber()
-  quantity: number;
+  @IsOptional()
+  quantity?: number;
 
   @IsNumber()
-  rate: number;
+  @IsOptional()
+  rate?: number;
 
   @IsUUID()
   @IsOptional()
@@ -53,15 +56,55 @@ class PurchaseOrderItemDto {
   discount_type?: string;
 
   @IsNumber()
-  amount: number;
-
-  @IsString()
   @IsOptional()
-  hsn_code?: string;
+  amount?: number;
+
+  @IsOptional()
+  hsn_code?: string | number;
 
   @IsString()
   @IsOptional()
   pricelist?: string;
+
+  @IsString()
+  @IsOptional()
+  warehouse_id?: string;
+
+  @IsString()
+  @IsOptional()
+  warehouse_name?: string;
+
+  @IsBoolean()
+  @IsOptional()
+  is_header?: boolean;
+
+  @IsString()
+  @IsOptional()
+  header_text?: string;
+
+  @IsUUID()
+  @IsOptional()
+  id?: string;
+
+  @IsNumber()
+  @IsOptional()
+  cancelled_quantity?: number;
+
+  @IsNumber()
+  @IsOptional()
+  sort_order?: number;
+
+  @IsBoolean()
+  @IsOptional()
+  track_batches?: boolean;
+
+  @IsBoolean()
+  @IsOptional()
+  track_serial_number?: boolean;
+
+  @IsBoolean()
+  @IsOptional()
+  track_bin_location?: boolean;
 }
 
 export class CreatePurchaseOrderDto {

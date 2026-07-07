@@ -1,9 +1,11 @@
 import 'dart:ui';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import 'package:zerpai_erp/core/theme/app_theme.dart';
 import 'package:zerpai_erp/modules/items/items/models/item_model.dart';
+import 'package:zerpai_erp/modules/items/items/controllers/items_controller.dart';
 // import 'sales_item_quick_edit_dialog.dart';
 
 class BulkItemsDialog extends ConsumerStatefulWidget {
@@ -21,6 +23,7 @@ class BulkItemsDialog extends ConsumerStatefulWidget {
 }
 
 class _BulkItemsDialogState extends ConsumerState<BulkItemsDialog> {
+  final Map<String, TextEditingController> _quantityControllers = {};
   String _searchQuery = '';
   Set<String> _selectedCategoryIds = {};
   bool _includeSubCategories = false;
@@ -38,33 +41,78 @@ class _BulkItemsDialogState extends ConsumerState<BulkItemsDialog> {
   String? _hoveredQuantityBoxItemId;
   bool _isCategoryHovered = false;
 
-  List<Map<String, String>> get _categoryOptions {
-    final map = <String, String>{};
-    for (final product in widget.products) {
-      final categoryName = product.categoryName?.trim();
-      if (categoryName == null || categoryName.isEmpty) continue;
-      final categoryId = product.categoryId?.trim().isNotEmpty == true
-          ? product.categoryId!.trim()
-          : categoryName.toLowerCase();
-      map[categoryId] = categoryName;
+  @override
+  void dispose() {
+    for (final controller in _quantityControllers.values) {
+      controller.dispose();
     }
-    return map.entries
-        .map((entry) => {'id': entry.key, 'name': entry.value})
-        .toList()
-      ..sort(
-        (a, b) => (a['name'] ?? '').toLowerCase().compareTo(
-          (b['name'] ?? '').toLowerCase(),
-        ),
+    super.dispose();
+  }
+
+  TextEditingController _ensureQuantityController(String itemId, int quantity) {
+    return _quantityControllers.putIfAbsent(
+      itemId,
+      () => TextEditingController(text: '$quantity'),
+    )..text = '${_itemQuantities[itemId] ?? quantity}';
+  }
+
+  void _removeSelectedItem(String itemId) {
+    _selectedItems.removeWhere((item) => item.id == itemId);
+    _itemQuantities.remove(itemId);
+    _itemRates.remove(itemId);
+    _itemDiscounts.remove(itemId);
+    _itemDiscountIsPercent.remove(itemId);
+    _quantityControllers.remove(itemId)?.dispose();
+  }
+
+  void _setItemQuantity(String itemId, int quantity) {
+    final normalized = quantity < 1 ? 1 : quantity;
+    _itemQuantities[itemId] = normalized;
+    final controller = _quantityControllers[itemId];
+    if (controller != null && controller.text != '$normalized') {
+      controller.value = TextEditingValue(
+        text: '$normalized',
+        selection: TextSelection.collapsed(offset: '$normalized'.length),
       );
+    }
+  }
+
+  List<Map<String, String>> get _categoryOptions {
+    final allCategories = ref.read(itemsControllerProvider).categories;
+    final categories = allCategories
+        .where((c) {
+          final parentId = c['parent_id'];
+          if (_includeSubCategories) {
+            return true;
+          } else {
+            return parentId != null && parentId.toString().trim().isNotEmpty;
+          }
+        })
+        .map(
+          (c) => {
+            'id': c['id']?.toString() ?? '',
+            'name': c['name']?.toString() ?? '',
+          },
+        )
+        .toList();
+
+    categories.sort(
+      (a, b) => (a['name'] ?? '').toLowerCase().compareTo(
+        (b['name'] ?? '').toLowerCase(),
+      ),
+    );
+    return categories;
   }
 
   Map<String, String> get _categoryNameById {
     final map = <String, String>{};
-    for (final option in _categoryOptions) {
-      final id = (option['id'] ?? '').trim();
-      final name = (option['name'] ?? '').trim();
-      if (id.isEmpty || name.isEmpty) continue;
-      map[id] = name;
+    final allCategories = ref.read(itemsControllerProvider).categories;
+    for (final c in allCategories) {
+      final id = c['id']?.toString() ?? '';
+      final name = c['name']?.toString() ?? '';
+      if (id.isNotEmpty) {
+        map[id] = name;
+      }
     }
     return map;
   }
@@ -109,7 +157,8 @@ class _BulkItemsDialogState extends ConsumerState<BulkItemsDialog> {
     }
 
     final query = _searchQuery.trim().toLowerCase();
-    if (query.isEmpty) return results;
+    if (query.isEmpty) return results.take(20).toList();
+    if (query.length < 3) return [];
 
     bool matches(Item p) {
       final fields = <String?>[
@@ -411,6 +460,21 @@ class _BulkItemsDialogState extends ConsumerState<BulkItemsDialog> {
                                     ),
                                   ),
                                 ),
+                                if (_searchQuery.isNotEmpty &&
+                                    _searchQuery.length < 3) ...[
+                                  const SizedBox(height: 8),
+                                  const Align(
+                                    alignment: Alignment.centerLeft,
+                                    child: Text(
+                                      'atleast 3 letter should be typed to display values',
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        color: Colors.orange,
+                                        fontWeight: FontWeight.w500,
+                                      ),
+                                    ),
+                                  ),
+                                ],
                               ],
                             ),
                           ),
@@ -446,18 +510,10 @@ class _BulkItemsDialogState extends ConsumerState<BulkItemsDialog> {
                                         onTap: () {
                                           setState(() {
                                             if (isSelected) {
-                                              _selectedItems.removeWhere(
-                                                (i) => i.id == item.id,
-                                              );
-                                              _itemQuantities.remove(item.id!);
-                                              _itemRates.remove(item.id!);
-                                              _itemDiscounts.remove(item.id!);
-                                              _itemDiscountIsPercent.remove(
-                                                item.id!,
-                                              );
+                                              _removeSelectedItem(item.id!);
                                             } else {
                                               _selectedItems.add(item);
-                                              _itemQuantities[item.id!] = 1;
+                                              _setItemQuantity(item.id!, 1);
                                               _itemRates[item.id!] =
                                                   item.sellingPrice ?? 0.0;
                                               _itemDiscounts[item.id!] = 0.0;
@@ -689,20 +745,14 @@ class _BulkItemsDialogState extends ConsumerState<BulkItemsDialog> {
                                                                   .id!] ??
                                                               1;
                                                           if (current > 1) {
-                                                            _itemQuantities[item
-                                                                    .id!] =
-                                                                current - 1;
+                                                            _setItemQuantity(
+                                                              item.id!,
+                                                              current - 1,
+                                                            );
                                                           } else {
-                                                            _selectedItems
-                                                                .removeWhere(
-                                                                  (i) =>
-                                                                      i.id ==
-                                                                      item.id,
-                                                                );
-                                                            _itemQuantities
-                                                                .remove(
-                                                                  item.id!,
-                                                                );
+                                                            _removeSelectedItem(
+                                                              item.id!,
+                                                            );
                                                           }
                                                         });
                                                       },
@@ -739,31 +789,97 @@ class _BulkItemsDialogState extends ConsumerState<BulkItemsDialog> {
                                                         ),
                                                       ),
                                                     ),
-                                                    Container(
+                                                    SizedBox(
                                                       width: 36,
-                                                      alignment:
-                                                          Alignment.center,
-                                                      child: Text(
-                                                        '${_itemQuantities[item.id!] ?? 1}',
-                                                        style: const TextStyle(
-                                                          fontSize: 13,
-                                                          fontWeight:
-                                                              FontWeight.w600,
-                                                          color: Color(
-                                                            0xFF374151,
-                                                          ),
-                                                        ),
+                                                      child: StatefulBuilder(
+                                                        builder: (context, setInnerState) {
+                                                          final currentQty =
+                                                              _itemQuantities[item
+                                                                  .id!] ??
+                                                              1;
+                                                          final controller =
+                                                              _ensureQuantityController(
+                                                                item.id!,
+                                                                currentQty,
+                                                              );
+                                                          return TextFormField(
+                                                            key: ValueKey(
+                                                              'qty_${item.id}',
+                                                            ),
+                                                            controller:
+                                                                controller,
+                                                            keyboardType:
+                                                                const TextInputType.numberWithOptions(
+                                                                  decimal:
+                                                                      false,
+                                                                ),
+                                                            textAlign: TextAlign
+                                                                .center,
+                                                            inputFormatters: [
+                                                              FilteringTextInputFormatter
+                                                                  .digitsOnly,
+                                                            ],
+                                                            style:
+                                                                const TextStyle(
+                                                                  fontSize: 13,
+                                                                  fontWeight:
+                                                                      FontWeight
+                                                                          .w600,
+                                                                  color: Color(
+                                                                    0xFF374151,
+                                                                  ),
+                                                                ),
+                                                            decoration:
+                                                                const InputDecoration(
+                                                                  border:
+                                                                      InputBorder
+                                                                          .none,
+                                                                  enabledBorder:
+                                                                      InputBorder
+                                                                          .none,
+                                                                  focusedBorder:
+                                                                      InputBorder
+                                                                          .none,
+                                                                  errorBorder:
+                                                                      InputBorder
+                                                                          .none,
+                                                                  disabledBorder:
+                                                                      InputBorder
+                                                                          .none,
+                                                                  isDense: true,
+                                                                  contentPadding:
+                                                                      EdgeInsets
+                                                                          .zero,
+                                                                ),
+                                                            onChanged: (value) {
+                                                              final parsed =
+                                                                  int.tryParse(
+                                                                    value,
+                                                                  ) ??
+                                                                  0;
+                                                              setState(() {
+                                                                _itemQuantities[item
+                                                                        .id!] =
+                                                                    parsed;
+                                                              });
+                                                              setInnerState(
+                                                                () {},
+                                                              );
+                                                            },
+                                                          );
+                                                        },
                                                       ),
                                                     ),
                                                     InkWell(
                                                       onTap: () {
                                                         setState(() {
-                                                          _itemQuantities[item
-                                                                  .id!] =
-                                                              (_itemQuantities[item
-                                                                      .id!] ??
-                                                                  1) +
-                                                              1;
+                                                          _setItemQuantity(
+                                                            item.id!,
+                                                            (_itemQuantities[item
+                                                                        .id!] ??
+                                                                    1) +
+                                                                1,
+                                                          );
                                                         });
                                                       },
                                                       child: Container(
@@ -798,10 +914,7 @@ class _BulkItemsDialogState extends ConsumerState<BulkItemsDialog> {
                                               InkWell(
                                                 onTap: () {
                                                   setState(() {
-                                                    _selectedItems.removeWhere(
-                                                      (i) => i.id == item.id,
-                                                    );
-                                                    _itemQuantities.remove(
+                                                    _removeSelectedItem(
                                                       item.id!,
                                                     );
                                                   });
@@ -850,8 +963,11 @@ class _BulkItemsDialogState extends ConsumerState<BulkItemsDialog> {
                                     : () {
                                         Map<Item, int> selectedWithQty = {};
                                         for (var item in _selectedItems) {
-                                          selectedWithQty[item] =
+                                          final quantity =
                                               _itemQuantities[item.id!] ?? 1;
+                                          selectedWithQty[item] = quantity <= 0
+                                              ? 1
+                                              : quantity;
                                         }
                                         widget.onItemsSelected(selectedWithQty);
                                         Navigator.of(context).pop();

@@ -72,7 +72,7 @@ class _UserFormDialogState extends State<UserFormDialog> {
       role: _selectedRole,
       orgId: widget.user?.orgId ?? 'default-org',
       orgName: widget.user?.orgName ?? 'Default Organization',
-      orgSystemId: widget.user?.orgSystemId ?? '0000000000',
+      orgSystemId: widget.user?.orgSystemId ?? '',
       isActive: widget.user?.isActive ?? true,
       createdAt: widget.user?.createdAt ?? DateTime.now(),
       updatedAt: DateTime.now(),

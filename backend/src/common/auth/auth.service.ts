@@ -1,11 +1,12 @@
 import {
   ForbiddenException,
   Injectable,
+  Logger,
+  ServiceUnavailableException,
   UnauthorizedException,
 } from "@nestjs/common";
 import { createClient, SupabaseClient } from "@supabase/supabase-js";
 import { SupabaseService } from "../../modules/supabase/supabase.service";
-import { UsersService } from "../../modules/users/users.service";
 import { ResendService } from "../../modules/email/resend.service";
 
 export interface JwtPayload {
@@ -24,10 +25,10 @@ export interface JwtPayload {
 @Injectable()
 export class AuthService {
   private anonClient: SupabaseClient | null = null;
+  private readonly logger = new Logger(AuthService.name);
 
   constructor(
     private readonly supabaseService: SupabaseService,
-    private readonly usersService: UsersService,
     private readonly resendService: ResendService,
   ) {}
 
@@ -46,6 +47,10 @@ export class AuthService {
     switch (value) {
       case "super_admin":
         return "admin";
+      case "ho admin":
+        return "ho_admin";
+      case "branch admin":
+        return "branch_admin";
       case "manager":
       case "staff":
       case "branch_manager":
@@ -91,6 +96,44 @@ export class AuthService {
     }
   }
 
+  private mergePermissionActions(
+    existing: unknown,
+    requiredActions: string[],
+  ): string[] {
+    const values = Array.isArray(existing)
+      ? existing.map((entry) => String(entry))
+      : [];
+    const merged = new Set<string>(values);
+    for (const action of requiredActions) {
+      merged.add(action);
+    }
+    return Array.from(merged);
+  }
+
+  private isTransientSupabaseReadError(error: unknown): boolean {
+    const message = `${(error as any)?.code ?? ""} ${(error as any)?.message ?? ""}`
+      .toLowerCase()
+      .trim();
+    if (!message) return false;
+
+    return (
+      message.includes("schema cache") ||
+      message.includes("timed out acquiring connection from connection pool") ||
+      message.includes("statement timeout") ||
+      message.includes("canceling statement due to statement timeout") ||
+      message.includes("pgrst003")
+    );
+  }
+
+  private throwSupabaseReadError(context: string, error: any): never {
+    if (this.isTransientSupabaseReadError(error)) {
+      throw new ServiceUnavailableException(
+        `${context} temporarily unavailable. Please retry.`,
+      );
+    }
+    throw new Error(`Failed to fetch ${context}: ${error.message}`);
+  }
+
   private async findPublicUser(userId: string) {
     const { data, error } = await this.supabaseService
       .getClient()
@@ -100,7 +143,7 @@ export class AuthService {
       .maybeSingle();
 
     if (error) {
-      throw new Error(`Failed to fetch users row: ${error.message}`);
+      this.throwSupabaseReadError("users row", error);
     }
 
     return data ?? null;
@@ -115,7 +158,7 @@ export class AuthService {
       .maybeSingle();
 
     if (error) {
-      throw new Error(`Failed to fetch organization: ${error.message}`);
+      this.throwSupabaseReadError("organization", error);
     }
 
     return data ?? null;
@@ -144,10 +187,176 @@ export class AuthService {
     return data?.["system_id"]?.toString() ?? null;
   }
 
-  private async buildRolePermissions(entityId: string, roleId: string) {
+  private async findBranchEntityIdByRefId(branchId?: string | null) {
+    const normalized = branchId?.toString().trim();
+    if (!normalized) return null;
+    const isUuid =
+      /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-5][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$/.test(
+        normalized,
+      );
+    if (!isUuid) return null;
+
+    const { data, error } = await this.supabaseService
+      .getClient()
+      .from("organisation_branch_master")
+      .select("id")
+      .eq("ref_id", normalized)
+      .eq("type", "BRANCH")
+      .maybeSingle();
+
+    if (error) {
+      return null;
+    }
+
+    return data?.["id"]?.toString() ?? null;
+  }
+
+  private async findBranchRefIdByEntityId(entityId?: string | null) {
+    const normalized = entityId?.toString().trim();
+    if (!normalized) return null;
+    const isUuid =
+      /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-5][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$/.test(
+        normalized,
+      );
+    if (!isUuid) return null;
+
+    const { data, error } = await this.supabaseService
+      .getClient()
+      .from("organisation_branch_master")
+      .select("ref_id, type")
+      .eq("id", normalized)
+      .eq("type", "BRANCH")
+      .maybeSingle();
+
+    if (error) return null;
+    return data?.["ref_id"]?.toString() ?? null;
+  }
+
+  private async findAccessibleBranchIdsFromAccess(
+    userId: string,
+    orgId: string,
+  ): Promise<string[]> {
+    const { data, error } = await this.supabaseService
+      .getClient()
+      .from("user_branch_access")
+      .select("entity_id")
+      .eq("user_id", userId)
+      .eq("org_id", orgId);
+
+    if (error || !Array.isArray(data) || data.length === 0) {
+      return [];
+    }
+
+    const entityIds = data
+      .map((row: any) => row?.entity_id?.toString().trim() ?? "")
+      .filter((value: string) => value.length > 0);
+    if (entityIds.length === 0) {
+      return [];
+    }
+
+    const { data: branches, error: branchError } = await this.supabaseService
+      .getClient()
+      .from("organisation_branch_master")
+      .select("id, ref_id, type")
+      .in("id", entityIds)
+      .eq("type", "BRANCH");
+
+    if (branchError || !Array.isArray(branches)) {
+      return [];
+    }
+
+    const ids = new Set<string>();
+    for (const row of branches) {
+      const branchId = row?.["ref_id"]?.toString().trim() ?? "";
+      if (branchId) ids.add(branchId);
+    }
+    return Array.from(ids);
+  }
+
+  private async findBranchAccessSummary(userId: string, orgId: string) {
+    const { data, error } = await this.supabaseService
+      .getClient()
+      .from("user_branch_access")
+      .select("entity_id, is_default_business, is_default_warehouse")
+      .eq("user_id", userId)
+      .eq("org_id", orgId);
+
+    if (error) {
+      this.throwSupabaseReadError("user branch access", error);
+    }
+
+    if (!Array.isArray(data) || data.length === 0) {
+      return {
+        accessibleBranchIds: [] as string[],
+        defaultBusinessBranchId: null as string | null,
+        defaultWarehouseBranchId: null as string | null,
+      };
+    }
+
+    const entityIds = data
+      .map((row: any) => row?.entity_id?.toString().trim() ?? "")
+      .filter((value: string) => value.length > 0);
+    if (entityIds.length === 0) {
+      return {
+        accessibleBranchIds: [] as string[],
+        defaultBusinessBranchId: null as string | null,
+        defaultWarehouseBranchId: null as string | null,
+      };
+    }
+
+    const { data: branchRows, error: branchError } = await this.supabaseService
+      .getClient()
+      .from("organisation_branch_master")
+      .select("id, ref_id, type")
+      .in("id", entityIds)
+      .eq("type", "BRANCH");
+
+    if (branchError) {
+      this.throwSupabaseReadError("branch access entities", branchError);
+    }
+
+    const branchByEntityId = new Map<string, string>();
+    for (const row of branchRows ?? []) {
+      const entityId = row?.["id"]?.toString().trim() ?? "";
+      const branchId = row?.["ref_id"]?.toString().trim() ?? "";
+      if (entityId && branchId) {
+        branchByEntityId.set(entityId, branchId);
+      }
+    }
+
+    const accessibleBranchIds: string[] = [];
+    let defaultBusinessBranchId: string | null = null;
+    let defaultWarehouseBranchId: string | null = null;
+
+    for (const row of data) {
+      const entityId = row?.["entity_id"]?.toString().trim() ?? "";
+      const branchId = branchByEntityId.get(entityId);
+      if (!branchId) continue;
+
+      accessibleBranchIds.push(branchId);
+      if (row?.["is_default_business"] === true && !defaultBusinessBranchId) {
+        defaultBusinessBranchId = branchId;
+      }
+      if (row?.["is_default_warehouse"] === true && !defaultWarehouseBranchId) {
+        defaultWarehouseBranchId = branchId;
+      }
+    }
+
+    return {
+      accessibleBranchIds: Array.from(new Set(accessibleBranchIds)),
+      defaultBusinessBranchId,
+      defaultWarehouseBranchId,
+    };
+  }
+
+  private async buildRoleContext(entityId: string, roleId: string) {
     const normalizedRole = this.normalizeRole(roleId);
     if (normalizedRole === "admin") {
-      return { full_access: true };
+      return {
+        permissions: { full_access: true },
+        label: this.getBuiltinRoleLabel(normalizedRole),
+        isDefault: true,
+      };
     }
 
     // Built-in roles are handled above; only custom org roles should hit settings_roles.
@@ -171,13 +380,18 @@ export class AuthService {
     const { data, error } = response;
 
     if (error) {
-      throw new Error(
-        `Failed to fetch settings role permissions: ${error.message}`,
-      );
+      this.throwSupabaseReadError("settings role permissions", error);
+    }
+
+    let permissions: Record<string, unknown> = {};
+    let label = this.getBuiltinRoleLabel(normalizedRole);
+
+    if (data?.label) {
+      label = data.label.toString();
     }
 
     if (data?.permissions != null) {
-      return data.permissions as Record<string, unknown>;
+      permissions = data.permissions as Record<string, unknown>;
     }
 
     // If the DB role row exists but has no permissions JSON set yet, check if its
@@ -187,14 +401,28 @@ export class AuthService {
     if (data?.label) {
       const labelNormalized = this.normalizeRole(data.label as string);
       if (labelNormalized === "ho_admin") {
-        return { full_access: true };
+        permissions = { full_access: true };
       }
       if (labelNormalized === "branch_admin") {
-        return { full_access: true };
+        const nextPermissions = {
+          ...permissions,
+          branches: ["view", "edit"],
+          users: this.mergePermissionActions(permissions["users"], ["view"]),
+          transaction_series: this.mergePermissionActions(
+            permissions["transaction_series"],
+            ["view", "create", "edit", "delete"],
+          ),
+        } as Record<string, unknown>;
+        delete nextPermissions["users_roles"];
+        permissions = nextPermissions;
       }
     }
 
-    return {};
+    return {
+      permissions,
+      label,
+      isDefault: normalizedRole === "admin",
+    };
   }
 
   private async findOrgEntityId(orgId: string) {
@@ -210,44 +438,131 @@ export class AuthService {
     return data?.id?.toString() ?? null;
   }
 
-  private async buildAuthenticatedUser(userId: string, orgId: string) {
-    const [organization, orgEntityId] = await Promise.all([
-      this.findOrganization(orgId),
-      this.findOrgEntityId(orgId),
-    ]);
+  private async findOrgIdByUserEntityId(entityId?: string | null) {
+    const normalized = entityId?.toString().trim();
+    if (!normalized) return null;
+    const isUuid =
+      /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-5][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$/.test(
+        normalized,
+      );
+    if (!isUuid) return null;
 
-    let userRecord: any;
-    if (orgEntityId) {
-      userRecord = await this.usersService.findOne(userId, {
-        orgId,
-        entityId: orgEntityId,
-      } as any);
-    } else {
-      // orgEntityId not yet in organisation_branch_master — fall back to direct users table lookup
-      userRecord = await this.findPublicUser(userId);
+    const { data: entityRow, error: entityError } = await this.supabaseService
+      .getClient()
+      .from("organisation_branch_master")
+      .select("id, type, ref_id, parent_id")
+      .eq("id", normalized)
+      .maybeSingle();
+
+    if (entityError || !entityRow) return null;
+
+    const type = entityRow["type"]?.toString();
+    if (type === "ORG") {
+      return entityRow["ref_id"]?.toString() ?? null;
     }
+
+    if (type === "BRANCH") {
+      const parentId = entityRow["parent_id"]?.toString() ?? null;
+      if (!parentId) return null;
+      const { data: parentRow, error: parentError } = await this.supabaseService
+        .getClient()
+        .from("organisation_branch_master")
+        .select("type, ref_id")
+        .eq("id", parentId)
+        .eq("type", "ORG")
+        .maybeSingle();
+
+      if (parentError || !parentRow) return null;
+      return parentRow["ref_id"]?.toString() ?? null;
+    }
+
+    return null;
+  }
+
+  private async resolveOrgIdFromAuthOrUser(
+    authUser: any,
+    publicUser: any,
+  ): Promise<string | null> {
+    const metadataOrgId =
+      authUser?.app_metadata?.["org_id"]?.toString() ??
+      authUser?.user_metadata?.["org_id"]?.toString() ??
+      null;
+    if (metadataOrgId && metadataOrgId.trim().length > 0) {
+      return metadataOrgId.trim();
+    }
+
+    return this.findOrgIdByUserEntityId(publicUser?.["entity_id"]?.toString());
+  }
+
+  private async buildAuthenticatedUser(
+    userId: string,
+    orgId: string,
+    publicUserOverride?: any,
+  ) {
+    const [organization, orgEntityId, userRecord, branchAccess] =
+      await Promise.all([
+        this.findOrganization(orgId),
+        this.findOrgEntityId(orgId),
+        publicUserOverride
+          ? Promise.resolve(publicUserOverride)
+          : this.findPublicUser(userId),
+        this.findBranchAccessSummary(userId, orgId),
+      ]);
 
     if (!userRecord) {
       throw new UnauthorizedException("User profile not found");
     }
 
     const normalizedRole = this.normalizeRole(userRecord["role"]);
-    const permissions = await this.buildRolePermissions(
+    const roleContext = await this.buildRoleContext(
       orgEntityId ?? orgId,
       normalizedRole,
     );
-    const accessibleBranchIds = Array.isArray(
-      userRecord["accessible_branch_ids"],
-    )
-      ? userRecord["accessible_branch_ids"].map((value: unknown) =>
-          String(value),
-        )
-      : [];
-    const defaultBusinessBranchId =
-      userRecord["default_business_branch_id"]?.toString();
-    const branchSystemId = await this.findBranchSystemId(
-      defaultBusinessBranchId,
-    );
+    let accessibleBranchIds = branchAccess.accessibleBranchIds;
+    let defaultBusinessBranchId = branchAccess.defaultBusinessBranchId;
+    let defaultWarehouseBranchId =
+      branchAccess.defaultWarehouseBranchId ??
+      userRecord["default_warehouse_branch_id"]?.toString() ??
+      null;
+
+    // Fallback for branch-scoped users missing explicit access/default rows:
+    // derive branch ref_id from users.entity_id (organisation_branch_master).
+    if (accessibleBranchIds.length === 0 || !defaultBusinessBranchId) {
+      const derivedBranchId = await this.findBranchRefIdByEntityId(
+        userRecord["entity_id"]?.toString(),
+      );
+      if (derivedBranchId) {
+        if (accessibleBranchIds.length === 0) {
+          accessibleBranchIds = [derivedBranchId];
+        }
+        if (!defaultBusinessBranchId) {
+          defaultBusinessBranchId = derivedBranchId;
+        }
+      }
+    }
+    if (!defaultBusinessBranchId && accessibleBranchIds.length > 0) {
+      defaultBusinessBranchId = accessibleBranchIds[0];
+    }
+
+    if (accessibleBranchIds.length === 0) {
+      const fromAccess = await this.findAccessibleBranchIdsFromAccess(
+        userId,
+        orgId,
+      );
+      if (fromAccess.length > 0) {
+        accessibleBranchIds = fromAccess;
+        if (!defaultBusinessBranchId) {
+          defaultBusinessBranchId = fromAccess[0];
+        }
+      }
+    }
+
+    const primaryBranchId =
+      defaultBusinessBranchId ?? accessibleBranchIds[0] ?? null;
+    const [branchSystemId, defaultBusinessBranchEntityId] = await Promise.all([
+      this.findBranchSystemId(primaryBranchId),
+      this.findBranchEntityIdByRefId(primaryBranchId),
+    ]);
     const orgSystemId = organization?.["system_id"]?.toString() ?? "";
     const routeSystemId = branchSystemId ?? orgSystemId;
 
@@ -267,13 +582,13 @@ export class AuthService {
       isActive: userRecord["is_active"] == true,
       createdAt: userRecord["created_at"]?.toString(),
       updatedAt: userRecord["updated_at"]?.toString(),
-      roleLabel: userRecord["role_label"]?.toString() ?? normalizedRole,
-      roleIsDefault: userRecord["role_is_default"] == true,
+      roleLabel: roleContext.label,
+      roleIsDefault: roleContext.isDefault,
       accessibleBranchIds,
       defaultBusinessBranchId,
-      defaultWarehouseBranchId:
-        userRecord["default_warehouse_branch_id"]?.toString(),
-      permissions,
+      defaultBusinessBranchEntityId,
+      defaultWarehouseBranchId,
+      permissions: roleContext.permissions,
     };
   }
 
@@ -288,15 +603,17 @@ export class AuthService {
     }
 
     const publicUser = await this.findPublicUser(data.user.id);
-    const orgId =
-      data.user.app_metadata?.["org_id"]?.toString() ??
-      data.user.user_metadata?.["org_id"]?.toString();
+    const orgId = await this.resolveOrgIdFromAuthOrUser(data.user, publicUser);
 
     if (!orgId) {
       throw new UnauthorizedException("User is not mapped to an organization");
     }
 
-    const user = await this.buildAuthenticatedUser(data.user.id, orgId);
+    const user = await this.buildAuthenticatedUser(
+      data.user.id,
+      orgId,
+      publicUser,
+    );
 
     return {
       access_token: data.session.access_token,
@@ -318,15 +635,17 @@ export class AuthService {
     }
 
     const publicUser = await this.findPublicUser(data.user.id);
-    const orgId =
-      data.user.app_metadata?.["org_id"]?.toString() ??
-      data.user.user_metadata?.["org_id"]?.toString();
+    const orgId = await this.resolveOrgIdFromAuthOrUser(data.user, publicUser);
 
     if (!orgId) {
       throw new UnauthorizedException("User is not mapped to an organization");
     }
 
-    const user = await this.buildAuthenticatedUser(data.user.id, orgId);
+    const user = await this.buildAuthenticatedUser(
+      data.user.id,
+      orgId,
+      publicUser,
+    );
 
     return {
       access_token: data.session.access_token,
@@ -352,8 +671,11 @@ export class AuthService {
   async requestPasswordReset(email: string, redirectTo?: string) {
     const normalizedRedirect =
       redirectTo?.trim() || process.env.AUTH_RESET_REDIRECT_URL?.trim();
+    const provider =
+      process.env.AUTH_PASSWORD_RESET_PROVIDER?.trim().toLowerCase() ||
+      "supabase";
 
-    try {
+    if (provider === "resend") {
       const { data, error } = await this.supabaseService
         .getClient()
         .auth.admin.generateLink({
@@ -385,20 +707,24 @@ export class AuthService {
           <p>If you did not request this, you can ignore this email.</p>
         `,
       });
-    } catch (error) {
-      // Fallback to native Supabase delivery if custom mail flow is not available.
-      const { error: resetError } =
-        await this.getAnonClient().auth.resetPasswordForEmail(
-          email,
-          normalizedRedirect ? { redirectTo: normalizedRedirect } : undefined,
-        );
 
-      if (resetError) {
-        throw new UnauthorizedException(resetError.message);
-      }
+      return { success: true, provider: "resend" };
     }
 
-    return { success: true };
+    const { error: resetError } = await this.getAnonClient().auth
+      .resetPasswordForEmail(
+        email,
+        normalizedRedirect ? { redirectTo: normalizedRedirect } : undefined,
+      );
+
+    if (resetError) {
+      this.logger.error(
+        `Password reset email failed via supabase for ${email}: ${resetError.message}`,
+      );
+      throw new UnauthorizedException(resetError.message);
+    }
+
+    return { success: true, provider: "supabase" };
   }
 
   async changePassword(
@@ -434,15 +760,17 @@ export class AuthService {
     }
 
     const publicUser = await this.findPublicUser(data.user.id);
-    const orgId =
-      data.user.app_metadata?.["org_id"]?.toString() ??
-      data.user.user_metadata?.["org_id"]?.toString();
+    const orgId = await this.resolveOrgIdFromAuthOrUser(data.user, publicUser);
 
     if (!orgId) {
       throw new UnauthorizedException("User organization not found");
     }
 
-    const user = await this.buildAuthenticatedUser(data.user.id, orgId);
+    const user = await this.buildAuthenticatedUser(
+      data.user.id,
+      orgId,
+      publicUser,
+    );
     if (user.isActive != true) {
       throw new ForbiddenException("User is inactive");
     }
@@ -451,7 +779,7 @@ export class AuthService {
       sub: user.id,
       email: user.email,
       orgId: user.orgId,
-      branchId: user.defaultBusinessBranchId ?? null,
+      branchId: user.defaultBusinessBranchId ?? user.accessibleBranchIds[0] ?? null,
       role: user.role,
       accessibleBranchIds: user.accessibleBranchIds,
       defaultBusinessBranchId: user.defaultBusinessBranchId ?? null,

@@ -8,6 +8,7 @@ class Warehouse {
   final bool isActive;
   final String? address;
   final bool isDefaultForBranch;
+  final String? entityId;
 
   Warehouse({
     required this.id,
@@ -17,6 +18,7 @@ class Warehouse {
     this.isActive = true,
     this.address,
     this.isDefaultForBranch = true,
+    this.entityId,
   });
 
   factory Warehouse.fromJson(Map<String, dynamic> json) {
@@ -28,6 +30,7 @@ class Warehouse {
       isActive: json['is_active'] ?? json['isActive'] ?? true,
       address: json['address']?.toString(),
       isDefaultForBranch: json['is_default_for_branch'] as bool? ?? true,
+      entityId: (json['entity_id'] ?? json['entityId'])?.toString(),
     );
   }
 
@@ -40,6 +43,7 @@ class Warehouse {
       'is_active': isActive,
       'address': address,
       'is_default_for_branch': isDefaultForBranch,
+      'entity_id': entityId,
     };
   }
 

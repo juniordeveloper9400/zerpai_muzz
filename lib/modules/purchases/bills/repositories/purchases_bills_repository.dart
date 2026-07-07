@@ -9,14 +9,24 @@ abstract class PurchasesBillsRepository {
     String? search,
     String? status,
   });
+  Future<PurchasesBill> getBill(String id);
   Future<PurchasesBill> createBill(PurchasesBill bill);
   Future<PurchasesBill> updateBill(String id, PurchasesBill bill);
+  Future<PurchasesBill> updateBillStatus(String id, String status, String reason);
   Future<void> deleteBill(String id);
 }
 
 class PurchasesBillsRepositoryImpl implements PurchasesBillsRepository {
   final ApiClient _apiClient;
   PurchasesBillsRepositoryImpl(this._apiClient);
+
+  @override
+  Future<PurchasesBill> getBill(String id) async {
+    final response = await _apiClient.get('${ApiEndpoints.bills}/$id');
+    final data = response.data;
+    final json = data is Map && data.containsKey('data') ? data['data'] : data;
+    return PurchasesBill.fromJson(json);
+  }
 
   @override
   Future<List<PurchasesBill>> getBills({
@@ -59,6 +69,17 @@ class PurchasesBillsRepositoryImpl implements PurchasesBillsRepository {
       data: bill.toJson(),
     );
     return PurchasesBill.fromJson(response.data);
+  }
+
+  @override
+  Future<PurchasesBill> updateBillStatus(String id, String status, String reason) async {
+    final response = await _apiClient.post(
+      '${ApiEndpoints.bills}/$id/status',
+      data: {'status': status, 'reason': reason},
+    );
+    final data = response.data;
+    final json = data is Map && data.containsKey('data') ? data['data'] : data;
+    return PurchasesBill.fromJson(json);
   }
 
   @override

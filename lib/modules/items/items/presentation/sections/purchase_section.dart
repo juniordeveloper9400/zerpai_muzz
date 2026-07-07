@@ -21,6 +21,8 @@ class PurchaseSection extends StatelessWidget {
 
   final String? preferredVendor;
   final ValueChanged<String?> onVendorChanged;
+  final String? repValue;
+  final ValueChanged<String?> onRepChanged;
 
   final bool purchasable;
   final ValueChanged<bool?> onPurchasableChanged;
@@ -30,12 +32,15 @@ class PurchaseSection extends StatelessWidget {
   final ZerpaiTextFieldBuilder zerpaiTextField;
   final ZerpaiDropdownBuilder zerpaiDropdown;
   final List<dynamic> accountOptions;
+  final List<dynamic> repOptions;
   final List<dynamic> vendorOptions;
 
   final String? costPriceError;
   final String? accountError;
   final Future<List<String>> Function(String query)? onAccountSearch;
+  final Future<List<String>> Function(String query)? onRepSearch;
   final Future<List<String>> Function(String query)? onVendorSearch;
+  final VoidCallback? onManageRepsTap;
 
   const PurchaseSection({
     super.key,
@@ -46,6 +51,8 @@ class PurchaseSection extends StatelessWidget {
     required this.onAccountChanged,
     required this.preferredVendor,
     required this.onVendorChanged,
+    required this.repValue,
+    required this.onRepChanged,
     required this.purchasable,
     required this.onPurchasableChanged,
     required this.descriptionCtrl,
@@ -53,11 +60,14 @@ class PurchaseSection extends StatelessWidget {
     required this.zerpaiTextField,
     required this.zerpaiDropdown,
     required this.accountOptions,
+    required this.repOptions,
     required this.vendorOptions,
     this.costPriceError,
     this.accountError,
     this.onAccountSearch,
+    this.onRepSearch,
     this.onVendorSearch,
+    this.onManageRepsTap,
   });
 
   static const Set<String> _purchaseAccountWhitelist = {
@@ -299,6 +309,102 @@ class PurchaseSection extends StatelessWidget {
                   onChanged: onAccountChanged,
                   errorText: accountError,
                   height: 44,
+                ),
+              ),
+            ),
+
+            const SizedBox(height: 10),
+
+            SharedFieldLayout(
+              label: "Rep",
+              tooltip: "Assign default rep for purchase follow-up.",
+              labelColor: dimLabel,
+              child: _wrapDisabled(
+                enabled: purchasable,
+                cursor: SystemMouseCursors.click,
+                child: zerpaiDropdown<String>(
+                  value: repValue,
+                  items: repOptions
+                      .map((r) => r['id']?.toString() ?? '')
+                      .where((id) => id.isNotEmpty)
+                      .toList(),
+                  hint: "Select rep",
+                  onChanged: onRepChanged,
+                  enabled: purchasable,
+                  onSearch: onRepSearch,
+                  showSettings: true,
+                  settingsLabel: 'Manage Rep',
+                  onSettingsTap: onManageRepsTap,
+                  displayStringForValue: (id) {
+                    final rep = repOptions.firstWhere(
+                      (r) => r['id']?.toString() == id,
+                      orElse: () => {'name': id},
+                    );
+                    final name = (rep['name'] ?? rep['rep_name'] ?? id)
+                        .toString();
+                    final brandOrDivision = ((rep['brand_name'] ??
+                                rep['brand'] ??
+                                rep['division'] ??
+                                '')
+                            .toString())
+                        .trim();
+                    return brandOrDivision.isEmpty
+                        ? name
+                        : '$name ($brandOrDivision)';
+                  },
+                  itemBuilder: (id, isSelected, isHovered) {
+                    final rep = repOptions.firstWhere(
+                      (r) => r['id']?.toString() == id,
+                      orElse: () => {'name': id},
+                    );
+                    final name = (rep['name'] ?? rep['rep_name'] ?? id)
+                        .toString();
+                    final brandOrDivision = ((rep['brand_name'] ??
+                                rep['brand'] ??
+                                rep['division'] ??
+                                '')
+                            .toString())
+                        .trim();
+                    return Container(
+                      height: 36,
+                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                      alignment: Alignment.centerLeft,
+                      decoration: BoxDecoration(
+                        color: isHovered
+                            ? AppTheme.primaryBlueDark
+                            : isSelected
+                            ? AppTheme.infoBg
+                            : Colors.transparent,
+                      ),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              brandOrDivision.isEmpty
+                                  ? name
+                                  : '$name ($brandOrDivision)',
+                              style: TextStyle(
+                                fontSize: 13,
+                                color: isHovered
+                                    ? Colors.white
+                                    : isSelected
+                                    ? AppTheme.primaryBlueDark
+                                    : AppTheme.textPrimary,
+                              ),
+                            ),
+                          ),
+                          if (isSelected)
+                            Icon(
+                              Icons.check,
+                              size: 16,
+                              color: isHovered
+                                  ? Colors.white
+                                  : AppTheme.primaryBlueDark,
+                            ),
+                        ],
+                      ),
+                    );
+                  },
                 ),
               ),
             ),

@@ -8,9 +8,14 @@ import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import 'package:zerpai_erp/core/providers/app_branding_provider.dart';
+import 'package:zerpai_erp/core/providers/entity_provider.dart';
 import 'package:zerpai_erp/core/theme/app_theme.dart';
+import 'package:zerpai_erp/core/logging/app_logger.dart';
+import 'package:zerpai_erp/core/workflow/transaction_status_normalizer.dart';
+import 'package:zerpai_erp/core/workflow/transaction_status_transition_guard.dart';
 import 'package:zerpai_erp/modules/accounts/chart_of_accounts/models/accountant_chart_of_accounts_account_model.dart'
     as accountant;
+import 'package:zerpai_erp/modules/auth/controller/auth_controller.dart';
 import 'package:zerpai_erp/modules/accountant/repositories/accountant_repository.dart';
 import 'package:zerpai_erp/modules/inventory/adjustments/providers/inventory_adjustments_provider.dart';
 import 'package:zerpai_erp/modules/inventory/models/inventory_adjustment_model.dart';
@@ -114,6 +119,7 @@ class _InventoryAdjustmentsCreateScreenState
   bool _showAllAdditionalInformation = true;
   bool _bulkSelectionMode = false;
   String? _editingSourceId;
+  String _currentStatus = 'draft';
 
   List<shared.AccountNode> _accountNodes = const <shared.AccountNode>[];
   List<_ProductOption>? _productOptions = const <_ProductOption>[];
@@ -200,6 +206,7 @@ class _InventoryAdjustmentsCreateScreenState
     _mode = initial.adjustmentType.toLowerCase().contains('value')
         ? 'value'
         : 'quantity';
+    _currentStatus = normalizeTransactionStatus(initial.status);
     _selectedAccountId = initial.accountId;
 
     if ((initial.warehouseId ?? '').trim().isNotEmpty ||
@@ -1200,11 +1207,29 @@ class _InventoryAdjustmentsCreateScreenState
       return;
     }
     final orgId =
-        GoRouterState.of(context).pathParameters['orgSystemId'] ?? '0000000000';
+        GoRouterState.of(context).pathParameters['orgSystemId'] ?? '';
     context.go('/$orgId/inventory/adjustments');
   }
 
   Future<void> _submit(String status) async {
+    final user = ref.read(authUserProvider);
+    final entity = ref.read(entityProvider);
+    final normalizedTargetStatus = normalizeTransactionStatus(status);
+    final decision = TransactionStatusTransitionGuard.canTransition(
+      user: user,
+      transactionType: 'inventory.adjustment',
+      fromStatus: _currentStatus,
+      toStatus: normalizedTargetStatus,
+      branchId: entity.branchId,
+      warehouseId: _selectedWarehouse?.id,
+      requiredPermission: 'inventory.adjustment.edit',
+      reason: _selectedReason,
+    );
+    if (!decision.allowed) {
+      _toast(decision.reason);
+      return;
+    }
+
     if (!_syncDateFromInput(showToastOnError: true, normalizeText: true)) {
       return;
     }
@@ -1381,7 +1406,7 @@ class _InventoryAdjustmentsCreateScreenState
             ? null
             : _descriptionController.text.trim(),
         adjustedBy: null,
-        status: status,
+        status: normalizedTargetStatus,
         createdAt: now,
         updatedAt: now,
         items: lineItems,
@@ -1394,6 +1419,33 @@ class _InventoryAdjustmentsCreateScreenState
       } else {
         await ref.read(inventoryAdjustmentsActionsProvider).create(adjustment);
       }
+      if (user != null) {
+        final auditEvent = TransactionStatusTransitionGuard.buildAuditEvent(
+          transactionType: 'inventory.adjustment',
+          transactionId: _editingSourceId ?? adjustment.id,
+          beforeStatus: _currentStatus,
+          afterStatus: normalizedTargetStatus,
+          actor: user,
+          reason: _selectedReason ?? 'Status transition',
+          permissionUsed: decision.requiredPermission,
+          branchId: entity.branchId,
+          warehouseId: _selectedWarehouse?.id,
+          metadata: <String, dynamic>{
+            'entity_context': entity.entityId,
+            'branch_context': entity.branchId,
+            'warehouse_context': _selectedWarehouse?.id,
+            'mode': _mode,
+          },
+        );
+        AppLogger.info(
+          'Inventory adjustment status transition',
+          module: 'inventory_adjustments',
+          userId: user.id,
+          orgId: user.orgId,
+          data: auditEvent.toJson(),
+        );
+      }
+      _currentStatus = normalizedTargetStatus;
       if (!mounted) return;
       final successMsg = status == 'draft'
           ? 'Draft saved.'
@@ -5104,14 +5156,55 @@ class _ProductOption {
         parseNum(json['recentPrice']) ??
         costPrice;
 
+    String? pickCategoryId() {
+      final direct =
+          json['category_id'] ??
+          json['categoryId'] ??
+          json['item_category_id'] ??
+          json['itemCategoryId'];
+      if (direct != null && direct.toString().trim().isNotEmpty) {
+        return direct.toString().trim();
+      }
+      final category = json['category'];
+      if (category is Map) {
+        final nested = category['id'] ?? category['category_id'];
+        if (nested != null && nested.toString().trim().isNotEmpty) {
+          return nested.toString().trim();
+        }
+      }
+      return null;
+    }
+
+    String? pickCategoryName() {
+      final direct =
+          json['category_name'] ??
+          json['categoryName'] ??
+          json['item_category_name'] ??
+          json['itemCategoryName'];
+      if (direct != null && direct.toString().trim().isNotEmpty) {
+        return direct.toString().trim();
+      }
+      final category = json['category'];
+      if (category is Map) {
+        final nested =
+            category['name'] ??
+            category['category_name'] ??
+            category['label'] ??
+            category['title'];
+        if (nested != null && nested.toString().trim().isNotEmpty) {
+          return nested.toString().trim();
+        }
+      }
+      return null;
+    }
+
     return _ProductOption(
       id: (json['id'] ?? '').toString(),
       name: (json['product_name'] ?? json['name'] ?? '').toString(),
       code: (json['item_code'] ?? json['sku'] ?? '').toString(),
       description: description,
-      categoryId: json['category_id']?.toString(),
-      categoryName:
-          json['category_name']?.toString() ?? json['categoryName']?.toString(),
+      categoryId: pickCategoryId(),
+      categoryName: pickCategoryName(),
       imageUrl:
           json['image_url']?.toString() ??
           json['primary_image_url']?.toString(),

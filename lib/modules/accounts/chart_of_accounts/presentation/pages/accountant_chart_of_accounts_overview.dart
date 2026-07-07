@@ -11,7 +11,7 @@ import 'package:zerpai_erp/modules/accounts/chart_of_accounts/presentation/widge
 import 'package:zerpai_erp/modules/accounts/chart_of_accounts/presentation/widgets/accountant_chart_of_accounts_row.dart';
 import 'package:zerpai_erp/modules/accounts/chart_of_accounts/providers/accountant_chart_of_accounts_provider.dart';
 import 'package:zerpai_erp/modules/auth/controller/auth_controller.dart';
-import 'package:zerpai_erp/modules/auth/services/permission_service.dart';
+import 'package:zerpai_erp/core/auth/capability_service.dart';
 import 'package:zerpai_erp/shared/utils/zerpai_toast.dart';
 import 'package:zerpai_erp/shared/widgets/dialogs/zerpai_confirmation_dialog.dart';
 import 'package:zerpai_erp/shared/widgets/inputs/dropdown_input.dart';
@@ -117,28 +117,28 @@ class _ChartOfAccountsPageState extends ConsumerState<ChartOfAccountsPage> {
     final user = ref.watch(authUserProvider);
     final canView =
         user != null &&
-        PermissionService.hasModuleAction(
+        CapabilityService.canUserAction(
           user,
           'chart_of_accounts',
           action: 'view',
         );
     final canCreate =
         user != null &&
-        PermissionService.hasModuleAction(
+        CapabilityService.canUserAction(
           user,
           'chart_of_accounts',
           action: 'create',
         );
     final canEdit =
         user != null &&
-        PermissionService.hasModuleAction(
+        CapabilityService.canUserAction(
           user,
           'chart_of_accounts',
           action: 'edit',
         );
     final canDelete =
         user != null &&
-        PermissionService.hasModuleAction(
+        CapabilityService.canUserAction(
           user,
           'chart_of_accounts',
           action: 'delete',

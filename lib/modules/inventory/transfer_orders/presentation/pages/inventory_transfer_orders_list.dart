@@ -13,7 +13,10 @@ import 'package:web/web.dart' as import_web;
 import 'package:zerpai_erp/core/logging/app_logger.dart';
 import 'package:zerpai_erp/core/routing/app_routes.dart';
 import 'package:zerpai_erp/core/theme/app_theme.dart';
+import 'package:zerpai_erp/core/workflow/transaction_status_normalizer.dart';
+import 'package:zerpai_erp/core/workflow/transaction_status_transition_guard.dart';
 import 'package:zerpai_erp/modules/inventory/models/stock_transfer_model.dart';
+import 'package:zerpai_erp/modules/auth/models/user_model.dart';
 import 'package:zerpai_erp/modules/inventory/models/warehouse_model.dart';
 import 'package:zerpai_erp/modules/inventory/repositories/transfers_repository.dart';
 import 'package:zerpai_erp/modules/inventory/repositories/warehouse_repository.dart';
@@ -2348,6 +2351,40 @@ class _TransferOrderDetailPanelState extends State<_TransferOrderDetailPanel> {
     );
   }
 
+  User? _currentUserFromConfig() {
+    try {
+      final box = Hive.box('config');
+      final raw = (box.get('user_data') ?? '').toString().trim();
+      if (raw.isEmpty) return null;
+      final decoded = jsonDecode(raw);
+      if (decoded is Map<String, dynamic>) {
+        return User.fromJson(decoded);
+      }
+      if (decoded is Map) {
+        return User.fromJson(Map<String, dynamic>.from(decoded));
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  String? _currentBranchIdFromConfig() {
+    try {
+      final box = Hive.box('config');
+      return (box.get('selected_branch_id') as String?)?.trim();
+    } catch (_) {
+      return null;
+    }
+  }
+
+  String? _currentEntityIdFromConfig() {
+    try {
+      final box = Hive.box('config');
+      return (box.get('selected_entity_id') as String?)?.trim();
+    } catch (_) {
+      return null;
+    }
+  }
+
   void _handleMarkAsReceived(StockTransfer transfer) async {
     final confirmed = await showZerpaiConfirmationDialog(
       context,
@@ -2360,11 +2397,88 @@ class _TransferOrderDetailPanelState extends State<_TransferOrderDetailPanel> {
     if (!confirmed) return;
 
     try {
-      final currentStatus = transfer.status.trim().toUpperCase();
-      if (currentStatus == 'DRAFT') {
+      final user = _currentUserFromConfig();
+      final branchId = _currentBranchIdFromConfig();
+      final entityId = _currentEntityIdFromConfig();
+      final currentStatus = normalizeTransactionStatus(transfer.status);
+      if (currentStatus == 'draft') {
+        final initiateDecision = TransactionStatusTransitionGuard.canTransition(
+          user: user,
+          transactionType: 'inventory.transfer',
+          fromStatus: currentStatus,
+          toStatus: 'initiated',
+          branchId: branchId,
+          requiredPermission: 'inventory.transfer.edit',
+          enforcePermission: false,
+        );
+        if (!initiateDecision.allowed) {
+          if (mounted) ZerpaiToast.error(context, initiateDecision.reason);
+          return;
+        }
         await widget.repository.initiateTransfer(transfer.id);
+        if (user != null) {
+          final event = TransactionStatusTransitionGuard.buildAuditEvent(
+            transactionType: 'inventory.transfer',
+            transactionId: transfer.id,
+            beforeStatus: currentStatus,
+            afterStatus: 'initiated',
+            actor: user,
+            reason: 'Transfer initiated before receive',
+            permissionUsed: initiateDecision.requiredPermission,
+            branchId: branchId,
+            metadata: <String, dynamic>{
+              'entity_context': entityId,
+              'branch_context': branchId,
+              'warehouse_context': transfer.fromWarehouseId,
+            },
+          );
+          AppLogger.info(
+            'Inventory transfer status transition',
+            module: 'inventory_transfer_orders',
+            userId: user.id,
+            orgId: user.orgId,
+            data: event.toJson(),
+          );
+        }
+      }
+      final approveDecision = TransactionStatusTransitionGuard.canTransition(
+        user: user,
+        transactionType: 'inventory.transfer',
+        fromStatus: currentStatus == 'draft' ? 'initiated' : currentStatus,
+        toStatus: 'received',
+        branchId: branchId,
+        requiredPermission: 'inventory.transfer.edit',
+        enforcePermission: false,
+      );
+      if (!approveDecision.allowed) {
+        if (mounted) ZerpaiToast.error(context, approveDecision.reason);
+        return;
       }
       await widget.repository.approveTransfer(transfer.id);
+      if (user != null) {
+        final event = TransactionStatusTransitionGuard.buildAuditEvent(
+          transactionType: 'inventory.transfer',
+          transactionId: transfer.id,
+          beforeStatus: currentStatus == 'draft' ? 'initiated' : currentStatus,
+          afterStatus: 'received',
+          actor: user,
+          reason: 'Transfer marked as received',
+          permissionUsed: approveDecision.requiredPermission,
+          branchId: branchId,
+          metadata: <String, dynamic>{
+            'entity_context': entityId,
+            'branch_context': branchId,
+            'warehouse_context': transfer.toWarehouseId,
+          },
+        );
+        AppLogger.info(
+          'Inventory transfer status transition',
+          module: 'inventory_transfer_orders',
+          userId: user.id,
+          orgId: user.orgId,
+          data: event.toJson(),
+        );
+      }
       ZerpaiToast.success(context, 'Transfer marked as received');
       widget.onRefreshList();
       _load();

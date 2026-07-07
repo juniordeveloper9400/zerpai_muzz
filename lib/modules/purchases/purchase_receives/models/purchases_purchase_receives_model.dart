@@ -82,8 +82,8 @@ class BatchInfo {
       mrp: (json['mrp'] as num?)?.toDouble() ?? 0,
       ptr: (json['ptr'] as num?)?.toDouble() ?? 0,
       quantity: (json['quantity'] as num?)?.toDouble() ?? 0,
-      foc: (json['foc'] as num?)?.toDouble() ?? 0,
-      manufactureBatch: json['manufacture_batch'] as String? ?? '',
+      foc: (json['foc'] as num?)?.toDouble() ?? (json['foc_qty'] as num?)?.toDouble() ?? 0,
+      manufactureBatch: (json['manufacture_batch'] ?? json['manufacture_batch_number']) as String? ?? '',
       manufactureDate: json['manufacture_date'] != null
           ? DateTime.parse(json['manufacture_date'] as String)
           : null,
@@ -98,12 +98,14 @@ class BatchInfo {
 }
 
 class PurchaseReceiveItem {
+  final String? id;
   final String? itemId;
   final String itemName;
   final String? description;
   final double ordered;
   final double received;
   final double inTransit;
+  final double cancelled;
   double quantityToReceive;
   List<BatchInfo> batches;
   final String? purchaseOrderId;
@@ -113,12 +115,14 @@ class PurchaseReceiveItem {
   final bool billed;
 
   PurchaseReceiveItem({
+    this.id,
     this.itemId,
     this.itemName = '',
     this.description,
     this.ordered = 0,
     this.received = 0,
     this.inTransit = 0,
+    this.cancelled = 0,
     this.quantityToReceive = 0,
     List<BatchInfo>? batches,
     this.purchaseOrderId,
@@ -129,12 +133,14 @@ class PurchaseReceiveItem {
   }) : batches = batches ?? [];
 
   PurchaseReceiveItem copyWith({
+    String? id,
     String? itemId,
     String? itemName,
     String? description,
     double? ordered,
     double? received,
     double? inTransit,
+    double? cancelled,
     double? quantityToReceive,
     List<BatchInfo>? batches,
     String? purchaseOrderId,
@@ -144,12 +150,14 @@ class PurchaseReceiveItem {
     bool? billed,
   }) {
     return PurchaseReceiveItem(
+      id: id ?? this.id,
       itemId: itemId ?? this.itemId,
       itemName: itemName ?? this.itemName,
       description: description ?? this.description,
       ordered: ordered ?? this.ordered,
       received: received ?? this.received,
       inTransit: inTransit ?? this.inTransit,
+      cancelled: cancelled ?? this.cancelled,
       quantityToReceive: quantityToReceive ?? this.quantityToReceive,
       batches: batches ?? this.batches,
       purchaseOrderId: purchaseOrderId ?? this.purchaseOrderId,
@@ -161,12 +169,14 @@ class PurchaseReceiveItem {
   }
 
   Map<String, dynamic> toJson() => {
+    if (id != null) 'id': id,
     'item_id': itemId,
     'item_name': itemName,
     'description': description,
     'ordered': ordered,
     'received': received,
     'in_transit': inTransit,
+    'cancelled': cancelled,
     'quantity_to_receive': quantityToReceive,
     'batches': batches.map((b) => b.toJson()).toList(),
     if (binId != null) 'bin_id': binId,
@@ -176,12 +186,14 @@ class PurchaseReceiveItem {
 
   factory PurchaseReceiveItem.fromJson(Map<String, dynamic> json) {
     return PurchaseReceiveItem(
+      id: json['id'] as String?,
       itemId: json['item_id'] as String?,
       itemName: json['item_name'] as String? ?? '',
       description: json['description'] as String?,
       ordered: (json['ordered'] as num?)?.toDouble() ?? 0,
       received: (json['received'] as num?)?.toDouble() ?? 0,
       inTransit: (json['in_transit'] as num?)?.toDouble() ?? 0,
+      cancelled: (json['cancelled'] as num?)?.toDouble() ?? 0,
       quantityToReceive: (json['quantity_to_receive'] as num?)?.toDouble() ?? 0,
       batches:
           (json['batches'] as List<dynamic>?)
@@ -218,6 +230,7 @@ class PurchaseReceive {
   final String? billNo;
   final DateTime? billDate;
   final double invoiceTotal;
+  final String billStatus;
 
   double get totalQuantity =>
       items.fold(0, (sum, item) => sum + item.quantityToReceive);
@@ -243,6 +256,7 @@ class PurchaseReceive {
     this.billNo,
     this.billDate,
     this.invoiceTotal = 0,
+    this.billStatus = 'none',
   }) : items = items ?? [];
 
   PurchaseReceive copyWith({
@@ -266,6 +280,7 @@ class PurchaseReceive {
     String? billNo,
     DateTime? billDate,
     double? invoiceTotal,
+    String? billStatus,
   }) {
     return PurchaseReceive(
       id: id ?? this.id,
@@ -289,6 +304,7 @@ class PurchaseReceive {
       billNo: billNo ?? this.billNo,
       billDate: billDate ?? this.billDate,
       invoiceTotal: invoiceTotal ?? this.invoiceTotal,
+      billStatus: billStatus ?? this.billStatus,
     );
   }
 
@@ -357,6 +373,7 @@ class PurchaseReceive {
           ? DateTime.tryParse(json['bill_date'] as String)
           : null,
       invoiceTotal: (json['invoice_total'] as num?)?.toDouble() ?? 0,
+      billStatus: json['bill_status'] as String? ?? 'none',
     );
   }
 }

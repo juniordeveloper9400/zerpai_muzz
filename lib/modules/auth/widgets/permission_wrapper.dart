@@ -2,6 +2,7 @@
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:zerpai_erp/core/auth/capability_service.dart';
 import '../controller/auth_controller.dart';
 import '../models/user_model.dart';
 import '../services/permission_service.dart';
@@ -31,10 +32,10 @@ class ModulePermissionWrapper extends ConsumerWidget {
       return fallback ?? const SizedBox.shrink();
     }
 
-    final hasPermission = PermissionService.hasModuleAction(
+    final hasPermission = CapabilityService.canUserAction(
       user,
       moduleKey,
-      action: action,
+      action: action ?? 'view',
     );
 
     if (hideInsteadOfDisable) {
@@ -70,7 +71,13 @@ class ModulePermissionAllWrapper extends ConsumerWidget {
       return fallback ?? const SizedBox.shrink();
     }
 
-    final hasPermission = PermissionService.hasAllModuleActions(user, checks);
+    final hasPermission = checks.every(
+      (check) => CapabilityService.canUserAction(
+        user,
+        check.moduleKey,
+        action: check.action ?? 'view',
+      ),
+    );
 
     if (hideInsteadOfDisable) {
       return hasPermission ? child : (fallback ?? SizedBox.shrink());
@@ -105,7 +112,13 @@ class ModulePermissionAnyWrapper extends ConsumerWidget {
       return fallback ?? const SizedBox.shrink();
     }
 
-    final hasPermission = PermissionService.hasAnyModuleAction(user, checks);
+    final hasPermission = checks.any(
+      (check) => CapabilityService.canUserAction(
+        user,
+        check.moduleKey,
+        action: check.action ?? 'view',
+      ),
+    );
 
     if (hideInsteadOfDisable) {
       return hasPermission ? child : (fallback ?? SizedBox.shrink());

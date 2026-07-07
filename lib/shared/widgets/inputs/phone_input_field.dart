@@ -115,10 +115,7 @@ class PhoneInputField extends StatelessWidget {
             validator: validator ?? (effectivePrefix == '+91'
                 ? (val) {
                     if (val != null && val.isNotEmpty) {
-                      if (val.length < 10) return 'Must be 10 digits';
-                      if (!RegExp(r'^[6-9]').hasMatch(val)) {
-                        return 'Must start with 6, 7, 8, or 9';
-                      }
+                      if (val.length != 10) return 'Must be exactly 10 digits';
                     }
                     return null;
                   }

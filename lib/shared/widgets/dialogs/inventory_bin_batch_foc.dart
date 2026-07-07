@@ -33,6 +33,8 @@ class PicklistBatchRowController {
   final GlobalKey mfgKey = GlobalKey();
   DateTime? expDate;
   DateTime? mfgDate;
+  String? batchId;
+  String? layerId;
 
   void dispose() {
     binLocationCtrl.dispose();
@@ -98,6 +100,7 @@ class _PicklistSelectBatchesDialogState
   final Set<int> _hoveredFocRows = <int>{};
   final Set<int> _hoveredBatchRows = <int>{};
   List<String> _binLocations = [];
+  List<Map<String, dynamic>> _allBinObjects = [];
   bool _overwriteLineItem = false;
   bool _showMfgDetails = false;
   bool _showFocColumn = false;
@@ -114,6 +117,8 @@ class _PicklistSelectBatchesDialogState
         row.binLocationCtrl.text = batchData['binLocation'] ?? '';
         row.batchRefCtrl.text = batchData['batchRef'] ?? '';
         row.batchNoCtrl.text = batchData['batchNo'] ?? '';
+        row.batchId = batchData['batchId'];
+        row.layerId = batchData['layerId'];
         row.unitPackCtrl.text = batchData['unitPack'] ?? '';
         row.mrpCtrl.text = batchData['mrp'] ?? '';
         row.ptrCtrl.text = batchData['prate'] ?? '';
@@ -171,6 +176,7 @@ class _PicklistSelectBatchesDialogState
       
       if (mounted) {
         setState(() {
+          _allBinObjects = bins.map((b) => Map<String, dynamic>.from(b)).toList();
           _binLocations = bins
               .map((b) => (b['binCode'] ?? b['bin_code'] ?? '').toString())
               .where((c) => c.isNotEmpty)
@@ -907,6 +913,7 @@ class _PicklistSelectBatchesDialogState
                                           onChanged: (v) {
                                             setState(() {
                                               if (v != null) {
+                                                row.batchId = v['id']?.toString();
                                                 final batchNo = v['batch_no']
                                                     ?.toString()
                                                     .trim();
@@ -929,6 +936,8 @@ class _PicklistSelectBatchesDialogState
                                                 if (prices != null &&
                                                     prices.isNotEmpty) {
                                                   final p = prices[0];
+                                                  row.layerId =
+                                                      p['layer_id']?.toString();
                                                   row.mrpCtrl.text =
                                                       (p['mrp'] as num?)
                                                           ?.toDouble()
@@ -1157,18 +1166,36 @@ class _PicklistSelectBatchesDialogState
 
                       final batchDataList = _rows
                           .map(
-                            (row) => {
-                              'binLocation': row.binLocationCtrl.text,
-                              'batchRef': row.batchRefCtrl.text,
-                              'batchNo': row.batchNoCtrl.text,
-                              'unitPack': row.unitPackCtrl.text,
-                              'mrp': row.mrpCtrl.text,
-                              'prate': row.ptrCtrl.text,
-                              'expDate': row.expDateCtrl.text,
-                              'mfgDate': row.mfgDateCtrl.text,
-                              'mfgBatch': row.mfgBatchCtrl.text,
-                              'qtyOut': row.qtyOutCtrl.text,
-                              'foc': row.focCtrl.text,
+                            (row) {
+                              final matchedBin = _allBinObjects.firstWhere(
+                                (b) =>
+                                    (b['binCode'] ?? b['bin_code'] ?? '')
+                                        .toString()
+                                        .trim()
+                                        .toLowerCase() ==
+                                    row.binLocationCtrl.text
+                                        .trim()
+                                        .toLowerCase(),
+                                orElse: () => <String, dynamic>{},
+                              );
+                              final binId =
+                                  matchedBin.isEmpty ? '' : (matchedBin['id']?.toString() ?? '');
+                              return {
+                                'binLocation': row.binLocationCtrl.text,
+                                'binId': binId,
+                                'batchId': row.batchId ?? '',
+                                'layerId': row.layerId ?? '',
+                                'batchRef': row.batchRefCtrl.text,
+                                'batchNo': row.batchNoCtrl.text,
+                                'unitPack': row.unitPackCtrl.text,
+                                'mrp': row.mrpCtrl.text,
+                                'prate': row.ptrCtrl.text,
+                                'expDate': row.expDateCtrl.text,
+                                'mfgDate': row.mfgDateCtrl.text,
+                                'mfgBatch': row.mfgBatchCtrl.text,
+                                'qtyOut': row.qtyOutCtrl.text,
+                                'foc': row.focCtrl.text,
+                              };
                             },
                           )
                           .toList();

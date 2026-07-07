@@ -1,5 +1,6 @@
 // ignore_for_file: unused_element, unused_field
 
+import 'package:zerpai_erp/shared/utils/org_scope_resolver.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -111,7 +112,7 @@ class _SettingsZoneBinsPageState extends ConsumerState<SettingsZoneBinsPage> {
     final user = ref.read(authUserProvider);
     return (user?.orgId.isNotEmpty == true)
         ? user!.orgId
-        : '00000000-0000-0000-0000-000000000002';
+        : '';
   }
 
   String get _currentZoneName => _zone?.zoneName.trim().isNotEmpty == true
@@ -531,8 +532,7 @@ class _SettingsZoneBinsPageState extends ConsumerState<SettingsZoneBinsPage> {
                     'orgSystemId':
                         GoRouterState.of(
                           context,
-                        ).pathParameters['orgSystemId'] ??
-                        '0000000000',
+                        ).pathParameters['orgSystemId'] ?? resolveOrgSystemId(context),
                   },
                   queryParameters: _scopeQueryParameters(),
                 ),
@@ -1163,7 +1163,7 @@ class _SettingsZoneBinsPageState extends ConsumerState<SettingsZoneBinsPage> {
   }
 
   Future<void> _confirmDeleteBin(BinRecord bin) async {
-    final bool cancelled = await showZerpaiConfirmationDialog(
+    final bool confirmed = await showZerpaiConfirmationDialog(
       context,
       title: 'Delete bin',
       message: 'Are you sure about deleting this bin?',
@@ -1171,7 +1171,7 @@ class _SettingsZoneBinsPageState extends ConsumerState<SettingsZoneBinsPage> {
       cancelLabel: 'Cancel',
       variant: ZerpaiConfirmationVariant.danger,
     );
-    if (cancelled) return;
+    if (!confirmed) return;
     try {
       await BinLocationsService.instance.deleteBin(
         binId: bin.id,
@@ -1194,7 +1194,7 @@ class _SettingsZoneBinsPageState extends ConsumerState<SettingsZoneBinsPage> {
   Future<void> _runBulkAction(String action) async {
     if (_selectedBinIds.isEmpty) return;
     if (action == 'delete') {
-      final bool cancelled = await showZerpaiConfirmationDialog(
+      final bool confirmed = await showZerpaiConfirmationDialog(
         context,
         title: 'Delete bins',
         message: 'Are you sure about deleting the selected bins?',
@@ -1202,7 +1202,7 @@ class _SettingsZoneBinsPageState extends ConsumerState<SettingsZoneBinsPage> {
         cancelLabel: 'Cancel',
         variant: ZerpaiConfirmationVariant.danger,
       );
-      if (cancelled) return;
+      if (!confirmed) return;
     }
     try {
       await BinLocationsService.instance.bulkAction(

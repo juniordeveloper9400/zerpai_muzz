@@ -2,6 +2,7 @@ import { Controller, Get, Post, Body, Param, Query } from "@nestjs/common";
 import { SupabaseService } from "../supabase/supabase.service";
 import { Tenant } from "../../common/decorators/tenant.decorator";
 import { TenantContext } from "../../common/middleware/tenant.middleware";
+import { listVisibleAccounts } from "../../common/account-visibility.util";
 
 @Controller("products/lookups")
 export class LookupsController {
@@ -10,9 +11,49 @@ export class LookupsController {
   // Tables that are entity-scoped (have entity_id column)
   private static readonly entityScopedTables = new Set([
     "reorder_terms",
+    "price_lists",
     "vendors",
     "accounts",
+    "users",
   ]);
+
+  @Get("payment-terms/default")
+  async getDefaultPaymentTerm(@Tenant() tenant: TenantContext) {
+    const { data, error } = await this.supabaseService
+      .getClient()
+      .from("default_payment_terms")
+      .select("payment_terms_id")
+      .eq("entity_id", tenant.entityId)
+      .maybeSingle();
+
+    if (error) {
+      console.error("❌ Error fetching default payment term:", error);
+      throw error;
+    }
+    return data;
+  }
+
+  @Post("payment-terms/default")
+  async setDefaultPaymentTerm(
+    @Body() body: { payment_terms_id: string },
+    @Tenant() tenant: TenantContext,
+  ) {
+    const { data, error } = await this.supabaseService
+      .getClient()
+      .from("default_payment_terms")
+      .upsert({
+        entity_id: tenant.entityId,
+        payment_terms_id: body.payment_terms_id,
+      }, { onConflict: "entity_id" })
+      .select()
+      .single();
+
+    if (error) {
+      console.error("❌ Error setting default payment term:", error);
+      throw error;
+    }
+    return data;
+  }
 
   @Get(":type")
   async getLookups(
@@ -38,12 +79,21 @@ export class LookupsController {
       "drug-schedules": { table: "drug_schedules", field: "shedule_name" },
       "tax-rates": { table: "tax_rates", field: "tax_name" },
       "tds-rates": { table: "tds_rates", field: "tax_name" },
+      "tds-sections": { table: "tds_sections", field: "section_name" },
+      "tcs-rates": { table: "tcs_rates", field: "tax_name" },
+      "tcs-natures": { table: "tcs_natures", field: "nature_name" },
       "payment-terms": { table: "payment_terms", field: "term_name" },
+      "shipment-preferences": { table: "shipment_preferences", field: "name" },
       "price-lists": { table: "price_lists", field: "name" },
+      salespersons: { table: "users", field: "full_name" },
     };
 
     const config = tableMap[type];
     if (!config) return [];
+
+    if (type === "accountant") {
+      return listVisibleAccounts(this.supabaseService.getClient(), tenant);
+    }
 
     let query = this.supabaseService.getClient().from(config.table).select("*");
 
@@ -101,11 +151,24 @@ export class LookupsController {
       products: { table: "products", field: "product_name" },
       "tax-rates": { table: "tax_rates", field: "tax_name" },
       "tds-rates": { table: "tds_rates", field: "tax_name" },
+      "tds-sections": { table: "tds_sections", field: "section_name" },
+      "tcs-rates": { table: "tcs_rates", field: "tax_name" },
+      "tcs-natures": { table: "tcs_natures", field: "nature_name" },
       "payment-terms": { table: "payment_terms", field: "term_name" },
+      "shipment-preferences": { table: "shipment_preferences", field: "name" },
       "price-lists": { table: "price_lists", field: "name" },
+      salespersons: { table: "users", field: "full_name" },
     };
     const config = tableMap[type];
     if (!config) return [];
+
+    if (type === "accountant") {
+      return listVisibleAccounts(this.supabaseService.getClient(), tenant, {
+        accountType: "Stock",
+        search: query,
+        limit: 50,
+      });
+    }
 
     const escapedQuery = query.replace(/[%_]/g, "\\$&");
     const pattern = escapedQuery.trim().replace(/\s+/g, "%");
@@ -123,8 +186,7 @@ export class LookupsController {
 
     if (type === "products") {
       queryBuilder = queryBuilder.or(
-        `product_name.ilike.${searchPattern},item_code.ilike.${searchPattern},sku.ilike.${searchPattern},hsn_code.ilike.${searchPattern}`,
-      );
+        `product_name.ilike.${searchPattern},item_code.ilike.${searchPattern},sku.ilike.${searchPattern},hsn_sac_code.ilike.${searchPattern}`,      );
     } else if (type === "storage-locations") {
       queryBuilder = queryBuilder.or(
         `display_text.ilike.${searchPattern},storage_type.ilike.${searchPattern},location_name.ilike.${searchPattern}`,
@@ -183,7 +245,11 @@ export class LookupsController {
       categories: "categories",
       "tax-rates": "tax_rates",
       "tds-rates": "tds_rates",
+      "tds-sections": "tds_sections",
+      "tcs-rates": "tcs_rates",
+      "tcs-natures": "tcs_natures",
       "payment-terms": "payment_terms",
+      "shipment-preferences": "shipment_preferences",
       "price-lists": "price_lists",
       manufacturers: "manufacturers",
       brands: "brands",
@@ -197,6 +263,7 @@ export class LookupsController {
       "buying-rules": "buying_rules",
       "drug-schedules": "drug_schedules",
       "content-units": "units",
+      salespersons: "users",
     };
 
     const tableName = tableMap[type];

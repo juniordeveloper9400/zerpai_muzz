@@ -6,7 +6,6 @@ import 'package:zerpai_erp/modules/settings/organization/presentation/pages/sett
 import 'package:zerpai_erp/modules/settings/organization/presentation/pages/settings_organization_branding_page.dart';
 import 'package:zerpai_erp/modules/settings/organization/presentation/pages/settings_organization_profile_page.dart';
 import 'package:zerpai_erp/modules/settings/presentation/pages/settings_page.dart';
-import 'package:zerpai_erp/modules/settings/users_roles/presentation/pages/settings_roles_page.dart';
 import 'package:zerpai_erp/modules/settings/organization/presentation/pages/settings_warehouses_create_page.dart';
 import 'package:zerpai_erp/modules/settings/organization/presentation/pages/settings_warehouses_list_page.dart';
 import 'package:zerpai_erp/modules/settings/organization/presentation/pages/settings_zone_bins_page.dart';
@@ -18,18 +17,21 @@ import 'package:zerpai_erp/modules/settings/customization/config/routes.dart';
 import 'package:zerpai_erp/modules/settings/automation/config/routes.dart';
 import 'package:zerpai_erp/modules/settings/integrations/config/routes.dart';
 import 'package:zerpai_erp/modules/settings/developer/config/routes.dart';
-import 'package:zerpai_erp/modules/settings/users/presentation/pages/settings_users_user_creation.dart';
-import 'package:zerpai_erp/modules/settings/users/presentation/pages/settings_users_user_overview.dart';
-import 'package:zerpai_erp/modules/settings/users_roles/presentation/pages/settings_users_roles_role_creation.dart';
+import 'package:zerpai_erp/modules/settings/users/config/routes.dart';
+import 'package:zerpai_erp/modules/settings/users_roles/config/routes.dart';
 
 typedef ActiveTenantTypeReader = String? Function();
 typedef ActiveTenantIdReader = String? Function();
 
 List<GoRoute> buildSettingsRoutes({
-  required String fallbackRouteSystemId,
   required ActiveTenantTypeReader storedActiveTenantType,
   required ActiveTenantIdReader storedActiveTenantId,
 }) {
+  String _resolveOrgSystemIdOrLogin(GoRouterState state) {
+    final orgSystemId = (state.pathParameters['orgSystemId'] ?? '').trim();
+    return orgSystemId.isEmpty ? AppRoutes.authLogin : '/$orgSystemId';
+  }
+
   return [
     GoRoute(
       path: 'settings',
@@ -40,18 +42,20 @@ List<GoRoute> buildSettingsRoutes({
       path: 'settings/orgprofile',
       name: AppRoutes.settingsOrgProfile,
       redirect: (context, state) {
-        final orgSystemId =
-            state.pathParameters['orgSystemId'] ?? fallbackRouteSystemId;
+        final orgRootPath = _resolveOrgSystemIdOrLogin(state);
+        if (orgRootPath == AppRoutes.authLogin) return AppRoutes.authLogin;
         final activeTenantType = storedActiveTenantType();
         final activeTenantId = storedActiveTenantId();
         if (activeTenantType == 'BRANCH' &&
             activeTenantId != null &&
             activeTenantId.isNotEmpty) {
-          return '/$orgSystemId/settings/branches/$activeTenantId/profile';
+          return '$orgRootPath/settings/branches/$activeTenantId/profile';
         }
         return null;
       },
-      builder: (context, state) => const SettingsOrganizationProfilePage(),
+      pageBuilder: (context, state) => const NoTransitionPage(
+        child: SettingsOrganizationProfilePage(),
+      ),
     ),
     GoRoute(
       path: 'settings/orgbranding',
@@ -62,9 +66,9 @@ List<GoRoute> buildSettingsRoutes({
       path: 'settings/locations',
       name: AppRoutes.settingsLocations,
       redirect: (context, state) {
-        final orgSystemId =
-            state.pathParameters['orgSystemId'] ?? fallbackRouteSystemId;
-        return '/$orgSystemId/settings/branches';
+        final orgRootPath = _resolveOrgSystemIdOrLogin(state);
+        if (orgRootPath == AppRoutes.authLogin) return AppRoutes.authLogin;
+        return '$orgRootPath/settings/branches';
       },
     ),
     GoRoute(
@@ -127,19 +131,19 @@ List<GoRoute> buildSettingsRoutes({
       path: 'settings/locations/create',
       name: AppRoutes.settingsLocationsCreate,
       redirect: (context, state) {
-        final orgSystemId =
-            state.pathParameters['orgSystemId'] ?? fallbackRouteSystemId;
-        return '/$orgSystemId/settings/branches/create';
+        final orgRootPath = _resolveOrgSystemIdOrLogin(state);
+        if (orgRootPath == AppRoutes.authLogin) return AppRoutes.authLogin;
+        return '$orgRootPath/settings/branches/create';
       },
     ),
     GoRoute(
       path: 'settings/locations/:id/edit',
       name: AppRoutes.settingsLocationsEdit,
       redirect: (context, state) {
-        final orgSystemId =
-            state.pathParameters['orgSystemId'] ?? fallbackRouteSystemId;
+        final orgRootPath = _resolveOrgSystemIdOrLogin(state);
+        if (orgRootPath == AppRoutes.authLogin) return AppRoutes.authLogin;
         final id = state.pathParameters['id'] ?? '';
-        return '/$orgSystemId/settings/branches/$id/edit';
+        return '$orgRootPath/settings/branches/$id/edit';
       },
     ),
     GoRoute(
@@ -180,57 +184,8 @@ List<GoRoute> buildSettingsRoutes({
       builder: (context, state) =>
           SettingsWarehouseCreatePage(warehouseId: state.pathParameters['id']),
     ),
-    GoRoute(
-      path: 'settings/users',
-      name: AppRoutes.settingsUsers,
-      builder: (context, state) => const SettingsUsersUserOverview(),
-      routes: [
-        GoRoute(
-          path: 'new',
-          name: AppRoutes.settingsUserInvite,
-          builder: (context, state) => const SettingsUsersUserCreation(),
-        ),
-        GoRoute(
-          path: ':id',
-          name: AppRoutes.settingsUserDetail,
-          builder: (context, state) => SettingsUsersUserOverview(
-            selectedUserId: state.pathParameters['id'],
-          ),
-        ),
-        GoRoute(
-          path: ':id/edit',
-          name: AppRoutes.settingsUserEdit,
-          builder: (context, state) =>
-              SettingsUsersUserCreation(userId: state.pathParameters['id']),
-        ),
-      ],
-    ),
-    GoRoute(
-      path: 'settings/roles',
-      name: AppRoutes.settingsRoles,
-      builder: (context, state) => const SettingsRolesPage(),
-      routes: [
-        GoRoute(
-          path: 'new',
-          name: AppRoutes.settingsRoleCreate,
-          builder: (context, state) => const SettingsUsersRolesRoleCreation(),
-        ),
-        GoRoute(
-          path: ':id',
-          name: AppRoutes.settingsRoleDetail,
-          builder: (context, state) => SettingsUsersRolesRoleCreation(
-            roleId: state.pathParameters['id'],
-          ),
-        ),
-        GoRoute(
-          path: ':id/edit',
-          name: AppRoutes.settingsRoleEdit,
-          builder: (context, state) => SettingsUsersRolesRoleCreation(
-            roleId: state.pathParameters['id'],
-          ),
-        ),
-      ],
-    ),
+    ...buildSettingsUsersRoutes(),
+    ...buildSettingsUsersRolesRoutes(),
     ...buildSettingsTaxesRoutes(),
     ...buildSettingsSetupRoutes(),
     ...buildSettingsCustomizationRoutes(),

@@ -6,7 +6,6 @@ import 'package:flutter/services.dart'
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:lucide_icons/lucide_icons.dart';
-import 'package:skeletonizer/skeletonizer.dart';
 import 'package:zerpai_erp/core/providers/app_branding_provider.dart';
 import 'package:zerpai_erp/core/routing/app_routes.dart';
 import 'package:zerpai_erp/core/services/api_client.dart';
@@ -230,10 +229,17 @@ class _SettingsWarehouseCreatePageState
   final Set<String> _expandedBlocks = <String>{'Organization'};
 
   bool _isDefaultWarehouse = false;
+  bool _didApplyPrefilledBranch = false;
 
   bool get _isEditing => widget.warehouseId != null;
   bool get _showMainAddressLsgdFields =>
       (_selectedState ?? '').trim().toLowerCase() == 'kerala';
+  String? get _prefilledBranchId {
+    final branchId = GoRouterState.of(context).uri.queryParameters['branchId'];
+    if (branchId == null) return null;
+    final trimmed = branchId.trim();
+    return trimmed.isEmpty ? null : trimmed;
+  }
 
   List<String> get _availableLocalBodyTypeOptions {
     final seen = <String>{};
@@ -666,16 +672,24 @@ class _SettingsWarehouseCreatePageState
       );
       if (!mounted) return;
       if (res.success && res.data is List) {
+        final branches = (res.data as List)
+            .whereType<Map<String, dynamic>>()
+            .map(
+              (o) => _BranchOption(
+                id: o['id'].toString(),
+                name: o['name'].toString(),
+              ),
+            )
+            .toList();
         setState(() {
-          _branches = (res.data as List)
-              .whereType<Map<String, dynamic>>()
-              .map(
-                (o) => _BranchOption(
-                  id: o['id'].toString(),
-                  name: o['name'].toString(),
-                ),
-              )
-              .toList();
+          _branches = branches;
+          if (!_isEditing &&
+              !_didApplyPrefilledBranch &&
+              _prefilledBranchId != null &&
+              branches.any((branch) => branch.id == _prefilledBranchId)) {
+            _parentBranchId = _prefilledBranchId;
+            _didApplyPrefilledBranch = true;
+          }
         });
       }
     } catch (_) {}
@@ -1316,12 +1330,9 @@ class _SettingsWarehouseCreatePageState
 
   Widget _buildBody() {
     if (_isLoading) {
-      return Skeletonizer(
-        ignoreContainers: true,
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.all(AppTheme.space32),
-          child: ZFormSkeleton(rows: 20),
-        ),
+      return const SingleChildScrollView(
+        padding: EdgeInsets.all(AppTheme.space32),
+        child: ZFormSkeleton(rows: 20),
       );
     }
     return Form(
@@ -1350,20 +1361,24 @@ class _SettingsWarehouseCreatePageState
                   vertical: AppTheme.space12,
                 ),
                 decoration: BoxDecoration(
-                  color: const Color(0xFFFFF7ED),
+                  color: AppTheme.warningBg,
                   borderRadius: BorderRadius.circular(8),
-                  border: Border.all(color: const Color(0xFFFED7AA)),
+                  border: Border.all(color: AppTheme.errorBgBorder),
                 ),
                 child: Row(
                   children: const [
-                    Icon(LucideIcons.lock, size: 15, color: Color(0xFFEA580C)),
+                    Icon(
+                      LucideIcons.lock,
+                      size: 15,
+                      color: AppTheme.warningOrange,
+                    ),
                     SizedBox(width: 8),
                     Expanded(
                       child: Text(
                         'This is a system-managed default warehouse created automatically for its branch. It cannot be edited or deleted.',
                         style: TextStyle(
                           fontSize: 13,
-                          color: Color(0xFFEA580C),
+                          color: AppTheme.warningTextDark,
                           height: 1.4,
                         ),
                       ),

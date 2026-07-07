@@ -12,7 +12,7 @@ import 'package:zerpai_erp/modules/accounts/chart_of_accounts/models/accountant_
 import 'package:zerpai_erp/modules/accounts/chart_of_accounts/providers/accountant_chart_of_accounts_provider.dart';
 import 'package:zerpai_erp/modules/accountant/models/account_transaction_model.dart';
 import 'package:zerpai_erp/modules/auth/controller/auth_controller.dart';
-import 'package:zerpai_erp/modules/auth/services/permission_service.dart';
+import 'package:zerpai_erp/core/auth/capability_service.dart';
 import 'package:zerpai_erp/shared/utils/zerpai_toast.dart';
 import 'package:zerpai_erp/shared/widgets/dialogs/zerpai_confirmation_dialog.dart';
 
@@ -66,14 +66,14 @@ class _AccountOverviewPanelState extends ConsumerState<AccountOverviewPanel> {
     final user = ref.watch(authUserProvider);
     final canEdit =
         user != null &&
-        PermissionService.hasModuleAction(
+        CapabilityService.canUserAction(
           user,
           'chart_of_accounts',
           action: 'edit',
         );
     final canDelete =
         user != null &&
-        PermissionService.hasModuleAction(
+        CapabilityService.canUserAction(
           user,
           'chart_of_accounts',
           action: 'delete',

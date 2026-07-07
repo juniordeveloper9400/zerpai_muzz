@@ -2,10 +2,10 @@
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:skeletonizer/skeletonizer.dart';
 import 'package:zerpai_erp/shared/services/api_client.dart';
 import 'package:zerpai_erp/core/theme/app_theme.dart';
 import 'package:zerpai_erp/shared/utils/zerpai_toast.dart';
+import 'package:zerpai_erp/shared/widgets/z_skeletons.dart';
 import '../../data/models/print_template.dart';
 import '../../data/repositories/print_template_repository.dart';
 import '../widgets/template_editor.dart';
@@ -232,35 +232,9 @@ class _PrintTemplatesPageState extends ConsumerState<PrintTemplatesPage> {
           // Templates List
           Expanded(
             child: _isLoading
-                ? Skeletonizer(
-                    enabled: true,
-                    ignoreContainers: true,
-                    child: ListView.builder(
-                      padding: const EdgeInsets.symmetric(horizontal: 16),
-                      itemCount: 5,
-                      itemBuilder: (_, __) => Card(
-                        margin: const EdgeInsets.only(bottom: 16),
-                        child: Padding(
-                          padding: const EdgeInsets.all(16),
-                          child: Row(
-                            children: [
-                              const SizedBox(width: 32, height: 32),
-                              const SizedBox(width: 12),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: const [
-                                    Text('Template name placeholder'),
-                                    SizedBox(height: 4),
-                                    Text('Type: invoice'),
-                                  ],
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
+                ? const Padding(
+                    padding: EdgeInsets.symmetric(horizontal: 16),
+                    child: ZListSkeleton(itemCount: 5),
                   )
                 : _filteredTemplates.isEmpty
                 ? Center(
@@ -345,7 +319,9 @@ class _PrintTemplatesPageState extends ConsumerState<PrintTemplatesPage> {
                                 vertical: 4,
                               ),
                               decoration: BoxDecoration(
-                                color: Colors.green.withValues(alpha: 0.1),
+                                color: AppTheme.successGreen.withValues(
+                                  alpha: 0.1,
+                                ),
                                 borderRadius: BorderRadius.circular(12),
                               ),
                               child: Text(
@@ -353,7 +329,7 @@ class _PrintTemplatesPageState extends ConsumerState<PrintTemplatesPage> {
                                 style: TextStyle(
                                   fontSize: 10,
                                   fontWeight: FontWeight.bold,
-                                  color: Colors.green,
+                                  color: AppTheme.successGreen,
                                 ),
                               ),
                             ),

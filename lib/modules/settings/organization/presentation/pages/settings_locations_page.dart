@@ -1,5 +1,6 @@
 // ignore_for_file: unused_element, unused_field
 
+import 'package:zerpai_erp/shared/utils/org_scope_resolver.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -13,6 +14,7 @@ import 'package:zerpai_erp/modules/auth/controller/auth_controller.dart';
 import 'package:zerpai_erp/shared/widgets/settings_fixed_header_layout.dart';
 import 'package:zerpai_erp/shared/widgets/settings_navigation_sidebar.dart';
 import 'package:zerpai_erp/shared/utils/zerpai_toast.dart';
+import 'package:zerpai_erp/shared/utils/validation_utils.dart';
 import 'package:zerpai_erp/shared/widgets/inputs/dropdown_input.dart';
 import 'package:zerpai_erp/shared/services/bin_locations_service.dart';
 import 'package:zerpai_erp/shared/widgets/zerpai_layout.dart';
@@ -747,8 +749,7 @@ class _SettingsLocationsPageState extends ConsumerState<SettingsLocationsPage> {
             AppRoutes.settingsLocationsCreate,
             pathParameters: {
               'orgSystemId':
-                  GoRouterState.of(context).pathParameters['orgSystemId'] ??
-                  '0000000000',
+                  resolveOrgSystemId(context),
             },
           ),
           style: ElevatedButton.styleFrom(
@@ -1116,8 +1117,7 @@ class _SettingsLocationsPageState extends ConsumerState<SettingsLocationsPage> {
           AppRoutes.settingsLocationsEdit,
           pathParameters: {
             'orgSystemId':
-                GoRouterState.of(context).pathParameters['orgSystemId'] ??
-                '0000000000',
+                resolveOrgSystemId(context),
             'id': branch.id,
           },
         );
@@ -1140,8 +1140,7 @@ class _SettingsLocationsPageState extends ConsumerState<SettingsLocationsPage> {
           AppRoutes.settingsZones,
           pathParameters: {
             'orgSystemId':
-                GoRouterState.of(context).pathParameters['orgSystemId'] ??
-                '0000000000',
+                resolveOrgSystemId(context),
           },
           queryParameters: {
             'locationId': branch.id,
@@ -1656,10 +1655,10 @@ class _SettingsLocationsPageState extends ConsumerState<SettingsLocationsPage> {
                                             final gstin = gstinCtrl.text
                                                 .trim()
                                                 .toUpperCase();
-                                            if (gstin.length != 15) {
+                                            final validationError = validateGstin(gstin);
+                                            if (validationError != null) {
                                               setDS(
-                                                () => gstinError =
-                                                    'GSTIN must be exactly 15 characters',
+                                                () => gstinError = validationError,
                                               );
                                               return;
                                             }
@@ -1924,13 +1923,10 @@ class _SettingsLocationsPageState extends ConsumerState<SettingsLocationsPage> {
                             String gstin;
                             if (addNew) {
                               gstin = gstinCtrl.text.trim().toUpperCase();
-                              final rx = RegExp(
-                                r'^\d{2}[A-Z]{5}\d{4}[A-Z]{1}[A-Z\d]{1}Z[A-Z\d]{1}$',
-                              );
-                              if (gstin.isEmpty || !rx.hasMatch(gstin)) {
+                              final validationError = validateGstin(gstin);
+                              if (validationError != null) {
                                 setDS(
-                                  () => gstinError =
-                                      'Enter a valid 15-character GSTIN',
+                                  () => gstinError = validationError,
                                 );
                                 return;
                               }
@@ -2033,8 +2029,7 @@ class _SettingsLocationsPageState extends ConsumerState<SettingsLocationsPage> {
                 AppRoutes.settingsLocationsCreate,
                 pathParameters: {
                   'orgSystemId':
-                      GoRouterState.of(context).pathParameters['orgSystemId'] ??
-                      '0000000000',
+                      resolveOrgSystemId(context),
                 },
               ),
               icon: const Icon(LucideIcons.plus, size: 16),

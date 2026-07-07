@@ -255,6 +255,7 @@ class ItemsController extends StateNotifier<ItemsState> {
           incoming.intraStateTaxName ?? existing.intraStateTaxName,
       interStateTaxName:
           incoming.interStateTaxName ?? existing.interStateTaxName,
+      repName: incoming.repName ?? existing.repName,
       preferredVendorName:
           incoming.preferredVendorName ?? existing.preferredVendorName,
       salesAccountName: incoming.salesAccountName ?? existing.salesAccountName,
@@ -453,6 +454,7 @@ class ItemsController extends StateNotifier<ItemsState> {
       List<TaxRate> taxGroups;
       List<Map<String, dynamic>> manufacturersRaw;
       List<Map<String, dynamic>> brandsRaw;
+      List<Map<String, dynamic>> repsRaw;
       List<Map<String, dynamic>> vendorsRaw;
       List<Map<String, dynamic>> storageLocationsRaw;
       List<Map<String, dynamic>> racksRaw;
@@ -462,6 +464,8 @@ class ItemsController extends StateNotifier<ItemsState> {
       List<Map<String, dynamic>> strengthsRaw;
       List<Map<String, dynamic>> buyingRulesRaw;
       List<Map<String, dynamic>> drugSchedulesRaw;
+      List<Map<String, dynamic>> productTypesRaw;
+      List<Map<String, dynamic>> packSizesRaw;
       List<Uqc> uqcList;
 
       if (bootstrap.isNotEmpty) {
@@ -491,6 +495,9 @@ class ItemsController extends StateNotifier<ItemsState> {
         brandsRaw = List<Map<String, dynamic>>.from(
           bootstrap['brands'] ?? const [],
         );
+        repsRaw = List<Map<String, dynamic>>.from(
+          bootstrap['reps'] ?? const [],
+        );
         vendorsRaw = List<Map<String, dynamic>>.from(
           bootstrap['vendors'] ?? const [],
         );
@@ -518,6 +525,12 @@ class ItemsController extends StateNotifier<ItemsState> {
         drugSchedulesRaw = List<Map<String, dynamic>>.from(
           bootstrap['drugSchedules'] ?? const [],
         );
+        productTypesRaw = List<Map<String, dynamic>>.from(
+          bootstrap['productTypes'] ?? const [],
+        );
+        packSizesRaw = List<Map<String, dynamic>>.from(
+          bootstrap['productPackSizes'] ?? const [],
+        );
         uqcList = List<dynamic>.from(bootstrap['uqc'] ?? const [])
             .map((json) => Uqc.fromJson(Map<String, dynamic>.from(json as Map)))
             .toList();
@@ -527,6 +540,12 @@ class ItemsController extends StateNotifier<ItemsState> {
         }
         if (strengthsRaw.isEmpty) {
           strengthsRaw = await _lookupsService.getStrengths();
+        }
+        if (buyingRulesRaw.isEmpty) {
+          buyingRulesRaw = await _lookupsService.getBuyingRules();
+        }
+        if (drugSchedulesRaw.isEmpty) {
+          drugSchedulesRaw = await _lookupsService.getDrugSchedules();
         }
       } else {
         // Fallback path keeps development resilient if the bootstrap endpoint
@@ -538,6 +557,7 @@ class ItemsController extends StateNotifier<ItemsState> {
           _lookupsService.getTaxGroups(),
           _lookupsService.getManufacturers(),
           _lookupsService.getBrands(),
+          _lookupsService.getReps(),
           _lookupsService.getVendors(),
           _lookupsService.getStorageLocations(),
           _lookupsService.getRacks(),
@@ -547,6 +567,8 @@ class ItemsController extends StateNotifier<ItemsState> {
           _lookupsService.getStrengths(),
           _lookupsService.getBuyingRules(),
           _lookupsService.getDrugSchedules(),
+          _lookupsService.getProductTypes(),
+          _lookupsService.getProductPackSizes(),
           _lookupsService.getUqc(),
         ]);
 
@@ -560,35 +582,44 @@ class ItemsController extends StateNotifier<ItemsState> {
         brandsRaw = List<Map<String, dynamic>>.from(
           futureResults[5] as List<Map<String, dynamic>>,
         );
-        vendorsRaw = List<Map<String, dynamic>>.from(
+        repsRaw = List<Map<String, dynamic>>.from(
           futureResults[6] as List<Map<String, dynamic>>,
         );
-        storageLocationsRaw = List<Map<String, dynamic>>.from(
+        vendorsRaw = List<Map<String, dynamic>>.from(
           futureResults[7] as List<Map<String, dynamic>>,
         );
-        racksRaw = List<Map<String, dynamic>>.from(
+        storageLocationsRaw = List<Map<String, dynamic>>.from(
           futureResults[8] as List<Map<String, dynamic>>,
         );
-        reorderTermsRaw = List<Map<String, dynamic>>.from(
+        racksRaw = List<Map<String, dynamic>>.from(
           futureResults[9] as List<Map<String, dynamic>>,
         );
-        accountsRaw = List<Map<String, dynamic>>.from(
+        reorderTermsRaw = List<Map<String, dynamic>>.from(
           futureResults[10] as List<Map<String, dynamic>>,
         );
-        contentsRaw = List<Map<String, dynamic>>.from(
+        accountsRaw = List<Map<String, dynamic>>.from(
           futureResults[11] as List<Map<String, dynamic>>,
         );
-        strengthsRaw = List<Map<String, dynamic>>.from(
+        contentsRaw = List<Map<String, dynamic>>.from(
           futureResults[12] as List<Map<String, dynamic>>,
         );
-        buyingRulesRaw = List<Map<String, dynamic>>.from(
+        strengthsRaw = List<Map<String, dynamic>>.from(
           futureResults[13] as List<Map<String, dynamic>>,
         );
-        drugSchedulesRaw = List<Map<String, dynamic>>.from(
+        buyingRulesRaw = List<Map<String, dynamic>>.from(
           futureResults[14] as List<Map<String, dynamic>>,
         );
-        uqcList = (futureResults.length > 15)
-            ? (futureResults[15] as List<Uqc>)
+        drugSchedulesRaw = List<Map<String, dynamic>>.from(
+          futureResults[15] as List<Map<String, dynamic>>,
+        );
+        productTypesRaw = List<Map<String, dynamic>>.from(
+          futureResults[16] as List<Map<String, dynamic>>,
+        );
+        packSizesRaw = List<Map<String, dynamic>>.from(
+          futureResults[17] as List<Map<String, dynamic>>,
+        );
+        uqcList = (futureResults.length > 18)
+            ? (futureResults[18] as List<Uqc>)
             : <Uqc>[];
       }
 
@@ -655,6 +686,15 @@ class ItemsController extends StateNotifier<ItemsState> {
           )
           .toList();
 
+      final reps = repsRaw
+          .map(
+            (r) => {
+              ...r,
+              'name': r['name'] ?? r['rep_name'] ?? 'Unknown',
+            },
+          )
+          .toList();
+
       final contents = contentsRaw
           .map(
             (c) => {
@@ -707,6 +747,32 @@ class ItemsController extends StateNotifier<ItemsState> {
           )
           .toList();
 
+      final productTypes = productTypesRaw
+          .map(
+            (pt) => {
+              ...pt,
+              'name':
+                  pt['name'] ??
+                  pt['product_type_name'] ??
+                  'Unknown',
+            },
+          )
+          .toList();
+
+      final packSizes = packSizesRaw
+          .map(
+            (pack) => {
+              ...pack,
+              'pack_name':
+                  (pack['pack_name'] ?? pack['name'] ?? '').toString().trim(),
+              'unit_pack': pack['unit_pack'],
+              'name':
+                  (pack['pack_name'] ?? pack['name'] ?? '').toString().trim(),
+            },
+          )
+          .where((pack) => (pack['pack_name'] ?? '').toString().isNotEmpty)
+          .toList();
+
       state = state.copyWith(
         units: units,
         categories: categories,
@@ -714,6 +780,7 @@ class ItemsController extends StateNotifier<ItemsState> {
         taxGroups: taxGroups,
         manufacturers: manufacturers,
         brands: brands,
+        reps: reps,
         vendors: vendors,
         storageLocations: storageLocations,
         racks: racks,
@@ -723,6 +790,8 @@ class ItemsController extends StateNotifier<ItemsState> {
         strengths: strengths,
         buyingRules: buyingRules,
         drugSchedules: drugSchedules,
+        productTypes: productTypes,
+        packSizes: packSizes,
         uqcList: uqcList,
         isLoadingLookups: false,
       );
@@ -738,11 +807,13 @@ class ItemsController extends StateNotifier<ItemsState> {
           'categories': state.categories.length,
           'manufacturers': state.manufacturers.length,
           'brands': state.brands.length,
+          'reps': state.reps.length,
           'vendors': state.vendors.length,
           'contents': state.contents.length,
           'strengths': state.strengths.length,
           'buyingRules': state.buyingRules.length,
           'drugSchedules': state.drugSchedules.length,
+          'packSizes': state.packSizes.length,
           'uqcList': state.uqcList.length,
         },
       );
@@ -767,9 +838,10 @@ class ItemsController extends StateNotifier<ItemsState> {
       errors['productName'] = 'Product name is required';
     }
 
-    // 3. Item Code (required in backend)
-    if (item.itemCode.trim().isEmpty) {
-      errors['itemCode'] = 'Item code/SKU is required';
+    // 3. SKU (required for goods only)
+    final sku = item.sku?.trim() ?? '';
+    if (item.type.trim().toLowerCase() != 'service' && sku.isEmpty) {
+      errors['sku'] = 'SKU is required';
     }
 
     // 4. Unit ID (required for goods only)
@@ -813,15 +885,18 @@ class ItemsController extends StateNotifier<ItemsState> {
         return false;
       }
 
-      // Check for duplicate item code locally first
-      final codeExists = state.items.any(
-        (i) => i.itemCode.toLowerCase() == item.itemCode.toLowerCase(),
-      );
-      if (codeExists) {
-        state = state.copyWith(
-          validationErrors: {'itemCode': 'This item code is already in use.'},
+      // Check for duplicate item code locally first when provided
+      final normalizedItemCode = item.itemCode.trim().toLowerCase();
+      if (normalizedItemCode.isNotEmpty) {
+        final codeExists = state.items.any(
+          (i) => i.itemCode.trim().toLowerCase() == normalizedItemCode,
         );
-        return false;
+        if (codeExists) {
+          state = state.copyWith(
+            validationErrors: {'itemCode': 'This item code is already in use.'},
+          );
+          return false;
+        }
       }
 
       // Check for duplicate SKU locally
@@ -935,18 +1010,21 @@ class ItemsController extends StateNotifier<ItemsState> {
       }
 
       // Check for duplicate item code locally (excluding current item)
-      final codeExists = state.items.any(
-        (i) =>
-            i.id != item.id &&
-            i.itemCode.toLowerCase() == item.itemCode.toLowerCase(),
-      );
-      if (codeExists) {
-        state = state.copyWith(
-          validationErrors: {
-            'itemCode': 'This item code is already in use by another item.',
-          },
+      final normalizedItemCode = item.itemCode.trim().toLowerCase();
+      if (normalizedItemCode.isNotEmpty) {
+        final codeExists = state.items.any(
+          (i) =>
+              i.id != item.id &&
+              i.itemCode.trim().toLowerCase() == normalizedItemCode,
         );
-        return false;
+        if (codeExists) {
+          state = state.copyWith(
+            validationErrors: {
+              'itemCode': 'This item code is already in use by another item.',
+            },
+          );
+          return false;
+        }
       }
 
       // Check for duplicate SKU locally
@@ -1254,6 +1332,17 @@ class ItemsController extends StateNotifier<ItemsState> {
       () => _lookupsService.syncCategories(items),
     );
     final categories = results
+        .map((c) => {...c, 'name': c['name'] ?? 'Unknown'})
+        .toList();
+    state = state.copyWith(categories: categories, error: null);
+    return categories;
+  }
+
+  Future<List<Map<String, dynamic>>> refreshCategories({
+    bool useCache = false,
+  }) async {
+    final fetched = await _lookupsService.getCategories(useCache: useCache);
+    final categories = fetched
         .map((c) => {...c, 'name': c['name'] ?? 'Unknown'})
         .toList();
     state = state.copyWith(categories: categories, error: null);
@@ -1672,6 +1761,48 @@ class ItemsController extends StateNotifier<ItemsState> {
     return normalized;
   }
 
+  Future<List<Map<String, dynamic>>> syncProductTypes(
+    List<Map<String, dynamic>> items,
+  ) async {
+    final results = await _syncGeneric(
+      'Product Types',
+      () => _lookupsService.syncProductTypes(items),
+    );
+    final productTypes = results
+        .map(
+          (pt) => {
+            ...pt,
+            'name': pt['name'] ?? pt['product_type_name'] ?? 'Unknown',
+          },
+        )
+        .toList();
+    state = state.copyWith(productTypes: productTypes, error: null);
+    return productTypes;
+  }
+
+  Future<Map<String, dynamic>> createProductType(String name) async {
+    final created = await _lookupsService.createProductType(name);
+    final normalized = {
+      ...created,
+      'name': created['name'] ?? created['product_type_name'] ?? name,
+    };
+
+    final currentMap = <String, Map<String, dynamic>>{
+      for (final pt in state.productTypes) pt['id']?.toString() ?? '': pt,
+    };
+    final id = normalized['id']?.toString() ?? '';
+    if (id.isNotEmpty) {
+      currentMap[id] = normalized;
+      state = state.copyWith(
+        productTypes: currentMap.values
+            .where((e) => (e['id'] ?? '').toString().isNotEmpty)
+            .toList(),
+        error: null,
+      );
+    }
+    return normalized;
+  }
+
   Future<List<Unit>> searchUnits(String query) async {
     final results = await _lookupsService.searchLookups('units', query);
     final mapped = results.map((u) => Unit.fromJson(u)).toList();
@@ -1796,6 +1927,62 @@ class ItemsController extends StateNotifier<ItemsState> {
     }
 
     return mapped;
+  }
+
+  Future<List<Map<String, dynamic>>> searchReps(String query) async {
+    final results = await _lookupsService.searchReps(query);
+    final mapped = results
+        .map((r) => {...r, 'name': r['name'] ?? r['rep_name'] ?? 'Unknown'})
+        .toList();
+
+    final Map<String, Map<String, dynamic>> currentMap = {
+      for (var r in state.reps) r['id']: r,
+    };
+    bool added = false;
+    for (var r in mapped) {
+      if (!currentMap.containsKey(r['id'])) {
+        currentMap[r['id']] = r;
+        added = true;
+      }
+    }
+    if (added) {
+      state = state.copyWith(reps: currentMap.values.toList());
+    }
+
+    return mapped;
+  }
+
+  Future<Map<String, dynamic>> createRep({
+    required String name,
+    String? number,
+    String? brandId,
+    String? division,
+    String? area,
+  }) async {
+    final created = await _lookupsService.createRep({
+      'name': name.trim(),
+      if (number != null && number.trim().isNotEmpty) 'number': number.trim(),
+      if (brandId != null && brandId.trim().isNotEmpty) 'brand_id': brandId,
+      if (division != null && division.trim().isNotEmpty)
+        'division': division.trim(),
+      if (area != null && area.trim().isNotEmpty) 'area': area.trim(),
+    });
+
+    final normalized = {
+      ...created,
+      'name': created['name'] ?? created['rep_name'] ?? name.trim(),
+    };
+
+    final currentMap = <String, Map<String, dynamic>>{
+      for (final rep in state.reps)
+        if (rep['id'] != null) rep['id'].toString(): rep,
+    };
+    final newId = normalized['id']?.toString();
+    if (newId != null && newId.isNotEmpty) {
+      currentMap[newId] = normalized;
+    }
+    state = state.copyWith(reps: currentMap.values.toList(), error: null);
+    return normalized;
   }
 
   Future<List<Map<String, dynamic>>> searchAccounts(String query) async {
@@ -2037,6 +2224,89 @@ class ItemsController extends StateNotifier<ItemsState> {
     state = state.copyWith(drugSchedules: currentMap.values.toList());
 
     return mapped;
+  }
+
+  Future<List<Map<String, dynamic>>> searchProductTypes(String query) async {
+    final results = await _lookupsService.searchLookups('product-types', query);
+    final mapped = results
+        .map(
+          (pt) => {
+            ...pt,
+            'name': pt['name'] ?? pt['product_type_name'] ?? 'Unknown',
+          },
+        )
+        .toList();
+
+    final Map<String, Map<String, dynamic>> currentMap = {
+      for (var pt in state.productTypes) pt['id']: pt,
+    };
+    for (var pt in mapped) {
+      currentMap[pt['id']] = pt;
+    }
+    state = state.copyWith(productTypes: currentMap.values.toList());
+
+    return mapped;
+  }
+
+  Future<List<Map<String, dynamic>>> searchProductPackSizes(String query) async {
+    final results = await _lookupsService.searchLookups(
+      'product-pack-sizes',
+      query,
+    );
+    final mapped = results
+        .map(
+          (pack) => {
+            ...pack,
+            'pack_name':
+                (pack['pack_name'] ?? pack['name'] ?? '').toString().trim(),
+            'unit_pack': pack['unit_pack'],
+            'name':
+                (pack['pack_name'] ?? pack['name'] ?? '').toString().trim(),
+          },
+        )
+        .where((pack) => (pack['pack_name'] ?? '').toString().isNotEmpty)
+        .toList();
+
+    final currentMap = <String, Map<String, dynamic>>{
+      for (final pack in state.packSizes)
+        '${pack['pack_name']}-${pack['unit_pack']}': pack,
+    };
+    for (final pack in mapped) {
+      currentMap['${pack['pack_name']}-${pack['unit_pack']}'] = pack;
+    }
+    state = state.copyWith(packSizes: currentMap.values.toList());
+    return mapped;
+  }
+
+  Future<Map<String, dynamic>> createProductPackSize(
+    String packName,
+    String unitPack,
+  ) async {
+    final created = await _lookupsService.createProductPackSize(
+      packName: packName,
+      unitPack: unitPack,
+    );
+    final normalized = {
+      ...created,
+      'pack_name':
+          (created['pack_name'] ?? created['name'] ?? packName)
+              .toString()
+              .trim(),
+      'unit_pack': created['unit_pack'] ?? unitPack,
+      'name':
+          (created['pack_name'] ?? created['name'] ?? packName)
+              .toString()
+              .trim(),
+    };
+
+    final currentMap = <String, Map<String, dynamic>>{
+      for (final pack in state.packSizes)
+        '${pack['pack_name']}-${pack['unit_pack']}': pack,
+    };
+    currentMap['${normalized['pack_name']}-${normalized['unit_pack']}'] =
+        normalized;
+    state = state.copyWith(packSizes: currentMap.values.toList(), error: null);
+    return normalized;
   }
 
   Future<List<Map<String, dynamic>>> _syncGeneric(
@@ -2461,11 +2731,13 @@ class ItemsController extends StateNotifier<ItemsState> {
     add(item.inventoryAccountId, item.inventoryAccountName);
     add(item.salesAccountId, item.salesAccountName);
     add(item.purchaseAccountId, item.purchaseAccountName);
+    add(item.repId, item.repName);
     add(item.preferredVendorId, item.preferredVendorName);
     add(item.intraStateTaxId, item.intraStateTaxName);
     add(item.interStateTaxId, item.interStateTaxName);
     add(item.buyingRuleId, item.buyingRuleName);
     add(item.scheduleOfDrugId, item.drugScheduleName);
+    add(item.productTypeId, item.productTypeName);
 
     if (item.compositions != null) {
       for (final comp in item.compositions!) {

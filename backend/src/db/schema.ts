@@ -334,9 +334,7 @@ export const branchUserAccess = pgTable("branch_user_access", {
 // Account Table
 export const account = pgTable("accounts", {
   id: uuid("id").primaryKey().defaultRandom(),
-  orgId: uuid("org_id")
-    .notNull()
-    .default("00000000-0000-0000-0000-000000000000"),
+  orgId: uuid("org_id").notNull(),
   branchId: uuid("branch_id"),
   entityId: uuid("entity_id").references(() => organisationBranchMaster.id),
   userAccountName: varchar("user_account_name", { length: 255 }),
@@ -390,7 +388,6 @@ export const storageLocation = pgTable("storage_location", {
   description: text("description"),
   isActive: boolean("is_active").default(true),
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow(),
-  updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow(),
 });
 
 // Rack Table
@@ -402,7 +399,6 @@ export const rack = pgTable("rack_master", {
   rackCode: varchar("rack_code", { length: 50 }),
   isActive: boolean("is_active").default(true),
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow(),
-  updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow(),
 });
 
 // Bin Table
@@ -414,7 +410,6 @@ export const bin = pgTable("bin_master", {
   binCode: varchar("bin_code", { length: 255 }).notNull(),
   isActive: boolean("is_active").default(true),
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow(),
-  updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow(),
 });
 
 // Batch Stock Layers Table
@@ -429,7 +424,6 @@ export const batchStockLayers = pgTable("batch_stock_layers", {
   purchaseRate: numeric("purchase_rate", { precision: 15, scale: 2 }).default("0"),
   mrp: numeric("mrp", { precision: 15, scale: 2 }).default("0"),
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow(),
-  updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow(),
 });
 
 // Reorder Term Table
@@ -454,12 +448,18 @@ export const paymentTerms = pgTable("payment_terms", {
   createdAt: timestamp("created_at").defaultNow(),
 });
 
+// Default Payment Terms Table
+export const defaultPaymentTerms = pgTable("default_payment_terms", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  paymentTermsId: uuid("payment_terms_id").notNull().references(() => paymentTerms.id),
+  entityId: uuid("entity_id").notNull().unique().references(() => organisationBranchMaster.id),
+  createdAt: timestamp("created_at").defaultNow(),
+});
+
 // Vendor Table
 export const vendor = pgTable("vendors", {
   id: uuid("id").primaryKey().defaultRandom(),
-  orgId: uuid("org_id")
-    .notNull()
-    .default("00000000-0000-0000-0000-000000000000"),
+  orgId: uuid("org_id").notNull(),
   branchId: uuid("branch_id").references(() => settingsBranches.id),
   entityId: uuid("entity_id").references(() => organisationBranchMaster.id),
   vendorNumber: varchar("vendor_number", { length: 255 }).unique(),
@@ -504,26 +504,40 @@ export const vendor = pgTable("vendors", {
   source: varchar("source", { length: 255 }).default("User"),
   isActive: boolean("is_active").default(true),
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow(),
+});
+
+// Vendor Address Table
+export const vendorAddress = pgTable("vendor_addresses", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  entityId: uuid("entity_id")
+    .notNull()
+    .references(() => organisationBranchMaster.id),
+  vendorId: uuid("vendor_id")
+    .notNull()
+    .references(() => vendor.id),
+  addressType: varchar("address_type", { length: 30 })
+    .default("additional")
+    .notNull(),
+  attention: text("attention"),
+  addressStreet: text("address_street"),
+  addressPlace: text("address_place"),
+  city: text("city"),
+  state: text("state"),
+  pincode: text("pincode"),
+  countryRegion: text("country_region").default("India"),
+  phone: text("phone"),
+  fax: text("fax"),
+  email: varchar("email", { length: 255 }),
+  mobile: varchar("mobile", { length: 50 }),
+  gstin: varchar("gstin", { length: 50 }),
+  gstTreatment: varchar("gst_treatment", { length: 100 }),
+  isDefaultBilling: boolean("is_default_billing").default(false).notNull(),
+  isDefaultShipping: boolean("is_default_shipping").default(false).notNull(),
+  isActive: boolean("is_active").default(true).notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow(),
-
-  // Addresses
-  billingAttention: text("billing_attention"),
-  billingAddressStreet: text("billing_address_street"),
-  billingAddressPlace: text("billing_address_place"),
-  billingCity: text("billing_city"),
-  billingState: text("billing_state"),
-  billingPincode: text("billing_pincode"),
-  billingCountryRegion: text("billing_country_region"),
-  billingPhone: text("billing_phone"),
-
-  shippingAttention: text("shipping_attention"),
-  shippingAddressStreet: text("shipping_address_street"),
-  shippingAddressPlace: text("shipping_address_place"),
-  shippingCity: text("shipping_city"),
-  shippingState: text("shipping_state"),
-  shippingPincode: text("shipping_pincode"),
-  shippingCountryRegion: text("shipping_country_region"),
-  shippingPhone: text("shipping_phone"),
+  createdBy: uuid("created_by"),
+  updatedBy: uuid("updated_by"),
 });
 
 // Vendor Bank Account Table
@@ -536,7 +550,6 @@ export const vendorBankAccount = pgTable("vendor_bank_accounts", {
   ifsc: text("ifsc"),
   isPrimary: boolean("is_primary").default(false),
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow(),
-  updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow(),
 });
 
 // Vendor Contact Person Table
@@ -553,7 +566,20 @@ export const vendorContactPerson = pgTable("vendor_contact_persons", {
   department: text("department"),
   isPrimary: boolean("is_primary").default(false),
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow(),
-  updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow(),
+});
+
+// Sales Rep Table
+export const salesRep = pgTable("sales_reps", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  orgId: uuid("org_id").notNull(),
+  entityId: uuid("entity_id").references(() => organisationBranchMaster.id),
+  name: varchar("name", { length: 255 }).notNull(),
+  number: varchar("number", { length: 100 }),
+  brandId: uuid("brand_id").references(() => brand.id),
+  division: varchar("division", { length: 255 }),
+  area: varchar("area", { length: 255 }),
+  isActive: boolean("is_active").default(true),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow(),
 });
 
 // Price List Table
@@ -673,7 +699,7 @@ export const product = pgTable("products", {
   pushToEcommerce: boolean("push_to_ecommerce").default(false),
 
   // Tax & Regulatory
-  hsnCode: varchar("hsn_code", { length: 50 }),
+  hsnCode: varchar("hsn_sac_code", { length: 50 }),
   taxPreference: taxPreferenceEnum("tax_preference"),
   intraStateTaxId: uuid("intra_state_tax_id").references(() => taxRate.id),
   interStateTaxId: uuid("inter_state_tax_id").references(() => taxRate.id),
@@ -699,6 +725,7 @@ export const product = pgTable("products", {
     "INR",
   ),
   purchaseAccountId: uuid("purchase_account_id").references(() => account.id),
+  repId: uuid("rep_id").references(() => salesRep.id),
   preferredVendorId: uuid("preferred_vendor_id").references(() => vendor.id),
   purchaseDescription: text("purchase_description"),
 
@@ -711,6 +738,7 @@ export const product = pgTable("products", {
   weightUnit: varchar("weight_unit", { length: 10 }).default("kg"),
   manufacturerId: uuid("manufacturer_id").references(() => manufacturer.id),
   brandId: uuid("brand_id").references(() => brand.id),
+  unitPackId: varchar("unit_pack_id", { length: 50 }),
   mpn: varchar("mpn", { length: 100 }),
   upc: varchar("upc", { length: 20 }),
   isbn: varchar("isbn", { length: 20 }),
@@ -720,6 +748,7 @@ export const product = pgTable("products", {
   trackAssocIngredients: boolean("track_assoc_ingredients").default(false),
   buyingRuleId: uuid("buying_rule_id").references(() => buyingRules.id),
   scheduleOfDrugId: uuid("schedule_of_drug_id").references(() => schedule.id),
+  productTypeId: uuid("product_type_id"),
   trackSerialNumber: boolean("track_serial_number").default(false),
 
   // Inventory Settings
@@ -744,6 +773,48 @@ export const product = pgTable("products", {
   dosageDescription: text("dosage_description"),
   missedDoseDescription: text("missed_dose_description"),
   safetyAdvice: text("safety_advice"),
+  howItWorks: text("how_it_works"),
+  drugInteractions: text("drug_interactions"),
+  contraindications: text("contraindications"),
+  sideEffectsManagement: text("side_effects_management"),
+  goodToKnow: text("good_to_know"),
+  quickTips: text("quick_tips"),
+  allergyInformation: text("allergy_information"),
+  productHighlights: text("product_highlights"),
+  ingredientsList: text("ingredients_list"),
+  safetyMeasuresWarningsPregnancy: text(
+    "safety_measures_warnings_pregnancy",
+  ),
+  safetyMeasuresWarningsBreastfeeding: text(
+    "safety_measures_warnings_breastfeeding",
+  ),
+  safetyMeasuresWarningsAlcohol: text("safety_measures_warnings_alcohol"),
+  safetyMeasuresWarningsLiver: text("safety_measures_warnings_liver"),
+  safetyMeasuresWarningsKidney: text("safety_measures_warnings_kidney"),
+  safetyMeasuresWarningsUseInDrivingAndOperatingMachinery: text(
+    "safety_measures_warnings_use_in_driving_and_operating_machinery",
+  ),
+  safetyMeasuresWarningsAllergy: text("safety_measures_warnings_allergy"),
+  safetyMeasuresWarningsChildren: text("safety_measures_warnings_children"),
+  safetyMeasuresWarningsOlderPatients: text(
+    "safety_measures_warnings_older_patients",
+  ),
+  interactionsDrugDrugInteractions: text(
+    "interactions_drug_drug_interactions",
+  ),
+  interactionsDrugDiseaseInteractions: text(
+    "interactions_drug_disease_interactions",
+  ),
+  dosageDailyDose: text("dosage_daily_dose"),
+  dosageOverDose: text("dosage_over_dose"),
+  dosageMissedDose: text("dosage_missed_dose"),
+  referencesText: text("references_text"),
+  productDescription: text("product_description"),
+  additionalInfoAllergy: text("additional_info_allergy"),
+  additionalInfoConcerns: text("additional_info_concerns"),
+  additionalInfoGoodToKnow: text("additional_info_good_to_know"),
+  additionalInfoQuickTips: text("additional_info_quick_tips"),
+  directionsForUse: text("directions_for_use"),
   sideEffects: jsonb("side_effects"), // Array of strings
   faqText: jsonb("faq_text"), // Array of strings
 
@@ -1081,14 +1152,13 @@ export const purchaseOrders = pgTable("purchase_orders", {
   warehouseId: uuid("warehouse_id").references(() => warehouses.id),
   warehouseName: varchar("warehouse_name"),
   priceListId: uuid("price_list_id").references(() => priceList.id),
-  placeOfSupply: varchar("place_of_supply"),
   documentType: varchar("document_type", { length: 50 }).notNull(),
   status: varchar("status", { length: 50 }).default("Draft"),
   subTotal: numeric("sub_total").notNull().default("0.00"),
   taxTotal: numeric("tax_total").notNull().default("0.00"),
   discountTotal: numeric("discount_total").notNull().default("0.00"),
-  tdsTcsType: varchar("tds_tcs_type").default("TDS"),
-  tdsTcsTaxId: uuid("tds_tcs_tax_id").references(() => tdsRate.id),
+  tdsTcsType: varchar("tds_tcs_type").default("none"),
+  tdsTcsId: uuid("tds_tcs_id").references(() => tdsRate.id),
   tdsTcsAmount: numeric("tds_tcs_amount").notNull().default("0.00"),
   adjustment: numeric("adjustment").notNull().default("0.00"),
   roundOff: numeric("round_off").notNull().default("0.00"),
@@ -1098,6 +1168,10 @@ export const purchaseOrders = pgTable("purchase_orders", {
   vendorNotes: text("vendor_notes"),
   termsAndConditions: text("terms_and_conditions"),
   isDelete: boolean("is_delete").notNull().default(false),
+  sourceOfSupply: varchar("source_of_supply"),
+  destinationToSupply: varchar("destination_to_supply"),
+  shippingAddress: uuid("shipping_address").references(() => vendorAddress.id),
+  billingAddress: uuid("billing_address").references(() => vendorAddress.id),
   createdAt: timestamp("created_at").defaultNow(),
   updatedAt: timestamp("updated_at").defaultNow(),
   entityId: uuid("entity_id")
@@ -1118,6 +1192,7 @@ export const purchaseOrderItems = pgTable("purchase_order_items", {
   accountId: uuid("account_id").references(() => account.id),
   accounts: uuid("accounts").references(() => account.id),
   quantity: numeric("quantity").default("0.00"),
+  cancelledQuantity: numeric("cancelled_quantity").default("0.00"),
   rate: numeric("rate").default("0.00"),
   taxId: uuid("tax_id").references(() => taxRate.id),
   itemTaxRate: numeric("item_tax_rate").default("0.00"),
@@ -1149,6 +1224,18 @@ export const purchaseOrderAttachments = pgTable("purchase_order_attachments", {
     .references(() => organisationBranchMaster.id),
 });
 
+export const purchaseReceiveAttachments = pgTable("purchase_receive_attachments", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  purchaseReceiveId: uuid("purchase_receive_id")
+    .notNull()
+    .references(() => purchaseReceives.id, { onDelete: "cascade" }),
+  fileName: varchar("file_name", { length: 255 }).notNull(),
+  filePath: text("file_path").notNull(),
+  fileSize: varchar("file_size"),
+  fileType: varchar("file_type", { length: 50 }),
+  uploadedAt: timestamp("uploaded_at", { withTimezone: true }).defaultNow(),
+});
+
 export const purchaseReceives = pgTable("purchase_receives", {
   id: uuid("id").primaryKey().defaultRandom(),
   purchaseReceiveNumber: varchar("purchase_receive_number").notNull(),
@@ -1157,8 +1244,6 @@ export const purchaseReceives = pgTable("purchase_receives", {
   purchaseOrderId: uuid("purchase_order_id").references(() => purchaseOrders.id),
   purchaseOrderNumber: varchar("purchase_order_number"),
   warehouseId: uuid("warehouse_id").references(() => warehouses.id),
-  transactionBinId: uuid("transaction_bin_id"),
-  transactionBinLabel: varchar("transaction_bin_label"),
   status: varchar("status", { length: 50 }).notNull().default("draft"),
   notes: text("notes"),
   entityId: uuid("entity_id")
@@ -1166,6 +1251,10 @@ export const purchaseReceives = pgTable("purchase_receives", {
     .references(() => organisationBranchMaster.id),
   createdAt: timestamp("created_at").defaultNow(),
   updatedAt: timestamp("updated_at").defaultNow(),
+  isDelete: boolean("is_delete").notNull().default(false),
+  billNo: varchar("bill_no"),
+  billDate: date("bill_date"),
+  billInvoiceTotal: numeric("bill_invoice_total"),
 });
 
 export const purchaseReceiveItems = pgTable("purchase_receive_items", {
@@ -1708,9 +1797,7 @@ export const transactionLocks = pgTable(
   "transaction_locks",
   {
     id: uuid("id").primaryKey().defaultRandom(),
-    orgId: uuid("org_id")
-      .notNull()
-      .default("00000000-0000-0000-0000-000000000000"),
+    orgId: uuid("org_id").notNull(),
     entityId: uuid("entity_id").references(() => organisationBranchMaster.id),
     branchId: uuid("branch_id"),
     moduleName: varchar("module_name", { length: 100 }).notNull(),
@@ -1980,6 +2067,9 @@ export const inventoryPackageItems = pgTable("inventory_package_items", {
   quantity: numeric("quantity", { precision: 15, scale: 3 }).default("0").notNull(),
   salesOrderId: uuid("sales_order_id").references(() => salesOrder.id),
   picklistId: uuid("picklist_id").references(() => inventoryPicklists.id),
+  batchNo: varchar("batch_no"),
+  binLocation: varchar("bin_location"),
+  foc: smallint("foc"),
 });
 
 export const inventoryPackageSalesOrders = pgTable("inventory_package_sales_orders", {
@@ -2007,9 +2097,9 @@ export const auditLogs = pgTable("audit_logs", {
   action: varchar("action", { length: 50 }).notNull(),
   oldValues: jsonb("old_values"),
   newValues: jsonb("new_values"),
-  userId: uuid("user_id").notNull().default("00000000-0000-0000-0000-000000000000"),
+  userId: uuid("user_id").notNull(),
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow(),
-  orgId: uuid("org_id").notNull().default("00000000-0000-0000-0000-000000000000"),
+  orgId: uuid("org_id").notNull(),
   entityId: uuid("entity_id").references(() => organisationBranchMaster.id),
   actorName: text("actor_name").notNull().default("system"),
 
@@ -2029,9 +2119,9 @@ export const auditLogsArchive = pgTable("audit_logs_archive", {
   action: varchar("action", { length: 50 }).notNull(),
   oldValues: jsonb("old_values"),
   newValues: jsonb("new_values"),
-  userId: uuid("user_id").notNull().default("00000000-0000-0000-0000-000000000000"),
+  userId: uuid("user_id").notNull(),
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow(),
-  orgId: uuid("org_id").notNull().default("00000000-0000-0000-0000-000000000000"),
+  orgId: uuid("org_id").notNull(),
   entityId: uuid("entity_id").references(() => organisationBranchMaster.id),
   actorName: text("actor_name").notNull().default("system"),
 
@@ -2045,27 +2135,119 @@ export const auditLogsArchive = pgTable("audit_logs_archive", {
   archivedAt: timestamp("archived_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
-// Item Trade Setup Table
-export const itemTradeSetup = pgTable("item_trade_setup", {
+export const shipmentPreferences = pgTable("shipment_preferences", {
   id: uuid("id").primaryKey().defaultRandom(),
-  entityId: uuid("entity_id").references(() => organisationBranchMaster.id),
-  productId: uuid("product_id")
-    .notNull()
-    .references(() => product.id, { onDelete: "cascade" }),
-  tradeName: varchar("trade_name", { length: 255 }).notNull(),
-  packSize: decimal("pack_size", { precision: 10, scale: 3 }).notNull().default("1"),
-  packType: varchar("pack_type", { length: 50 }).notNull().default("pcs"),
-  mrp: decimal("mrp", { precision: 15, scale: 2 }).notNull().default("0"),
-  purchaseRate: decimal("purchase_rate", { precision: 15, scale: 2 }).default("0"),
-  sellingRate: decimal("selling_rate", { precision: 15, scale: 2 }).default("0"),
-  tradeDiscount: decimal("trade_discount", { precision: 15, scale: 2 }).default("0"),
-  tradeDiscountType: varchar("trade_discount_type", { length: 10 }).notNull().default("PERCENT"),
-  effectiveFrom: date("effective_from").notNull(),
-  effectiveTo: date("effective_to"),
-  notes: text("notes"),
-  status: varchar("status", { length: 20 }).notNull().default("ACTIVE"),
-  createdAt: timestamp("created_at").defaultNow(),
-  updatedAt: timestamp("updated_at").defaultNow(),
+  name: varchar("name").notNull().unique(),
+  isActive: boolean("is_active").default(true),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow(),
 });
 
 
+// =====================================
+// PURCHASES MODULE - BILLS
+// =====================================
+
+export const bills = pgTable("bills", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  entityId: uuid("entity_id").notNull().references(() => organisationBranchMaster.id),
+  vendorId: uuid("vendor_id").notNull().references(() => vendor.id),
+  billNumber: varchar("bill_number", { length: 50 }).notNull(),
+  orderNumber: varchar("order_number", { length: 100 }),
+  billDate: date("bill_date").notNull(),
+  dueDate: date("due_date"),
+  paymentTermId: uuid("payment_term_id"),
+  reverseChargeApplicable: boolean("reverse_charge_applicable").default(false),
+  warehouseId: uuid("warehouse_id").references(() => warehouses.id),
+  priceListId: uuid("price_list_id"),
+
+  landedCostAllocationType: varchar("landed_cost_allocation_type", { length: 30 }),
+  subject: text("subject"),
+  notes: text("notes"),
+  
+  subtotal: numeric("subtotal", { precision: 15, scale: 2 }).default("0"),
+  discountTotal: numeric("discount_total", { precision: 15, scale: 2 }).default("0"),
+  taxTotal: numeric("tax_total", { precision: 15, scale: 2 }).default("0"),
+  shippingCharges: numeric("shipping_charges", { precision: 15, scale: 2 }).default("0"),
+  tdsTotal: numeric("tds_total", { precision: 15, scale: 2 }).default("0"),
+  tcsTotal: numeric("tcs_total", { precision: 15, scale: 2 }).default("0"),
+  adjustmentAmount: numeric("adjustment_amount", { precision: 15, scale: 2 }).default("0"),
+  roundOff: numeric("round_off", { precision: 15, scale: 2 }).default("0"),
+  grandTotal: numeric("grand_total", { precision: 15, scale: 2 }).default("0"),
+  invoiceTotal: numeric("invoice_total", { precision: 15, scale: 2 }).default("0"),
+  
+  sourceType: varchar("source_type", { length: 30 }), // PURCHASE_RECEIVE / DIRECT
+  sourceId: uuid("source_id"),
+  status: varchar("status", { length: 30 }).default("draft"),
+  reasonToVoid: text("reason_to_void"),
+  reasonToDraft: text("reason_to_draft"),
+  sourceOfSupply: varchar("source_of_supply"),
+  destinationToSupply: varchar("destination_to_supply"),
+  billingAddress: uuid("billing_address").references(() => vendorAddress.id),
+  isDelete: boolean("is_delete").notNull().default(false),
+  
+  createdBy: uuid("created_by"),
+  approvedBy: uuid("approved_by"),
+  approvedAt: timestamp("approved_at", { withTimezone: true }),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow(),
+});
+
+export const billItems = pgTable("bill_items", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  billId: uuid("bill_id").notNull().references(() => bills.id, { onDelete: "cascade" }),
+  productId: uuid("product_id").notNull().references(() => product.id),
+  purchaseReceiveItemId: uuid("purchase_receive_item_id"),
+  accountId: uuid("account_id").references(() => account.id),
+  customerId: uuid("customer_id").references(() => customer.id),
+  hsnCode: varchar("hsn_code", { length: 50 }),
+  description: text("description"),
+  quantity: numeric("quantity", { precision: 15, scale: 3 }).notNull().default("0"),
+  rate: numeric("rate", { precision: 15, scale: 2 }).notNull().default("0"),
+  discountType: varchar("discount_type", { length: 20 }),
+  discountValue: numeric("discount_value", { precision: 15, scale: 2 }).default("0"),
+  discountAmount: numeric("discount_amount", { precision: 15, scale: 2 }).default("0"),
+  taxId: uuid("tax_id"),
+  taxPercentage: numeric("tax_percentage", { precision: 8, scale: 2 }).default("0"),
+  taxAmount: numeric("tax_amount", { precision: 15, scale: 2 }).default("0"),
+  lineTotal: numeric("line_total", { precision: 15, scale: 2 }).default("0"),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow(),
+});
+
+export const billItemBatches = pgTable("bill_item_batches", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  billItemId: uuid("bill_item_id").notNull().references(() => billItems.id, { onDelete: "cascade" }),
+  batchId: uuid("batch_id").notNull(),
+  layerId: uuid("layer_id").references(() => batchStockLayers.id),
+  warehouseId: uuid("warehouse_id").references(() => warehouses.id),
+  binId: uuid("bin_id").references(() => bin.id),
+  quantity: numeric("quantity", { precision: 15, scale: 3 }).notNull().default("0"),
+  focQuantity: numeric("foc_quantity", { precision: 15, scale: 3 }).default("0"),
+  damageQuantity: numeric("damage_quantity", { precision: 15, scale: 3 }).default("0"),
+  purchaseRate: numeric("purchase_rate", { precision: 15, scale: 2 }),
+  mrp: numeric("mrp", { precision: 15, scale: 2 }),
+  expiryDate: date("expiry_date"),
+  manufactureDate: date("manufacture_date"),
+  manufactureBatchNo: varchar("manufacture_batch_no", { length: 100 }),
+  isDirectBill: boolean("is_direct_bill").default(false),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow(),
+});
+
+export const billLandedCosts = pgTable("bill_landed_costs", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  billId: uuid("bill_id").notNull().references(() => bills.id, { onDelete: "cascade" }),
+  expenseAccountId: uuid("expense_account_id").notNull().references(() => account.id),
+  amount: numeric("amount", { precision: 15, scale: 2 }).notNull(),
+  allocationMethod: varchar("allocation_method", { length: 30 }),
+  description: text("description"),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow(),
+});
+
+
+
+export const favorites = pgTable("favorites", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  entityId: uuid("entity_id").notNull().references(() => organisationBranchMaster.id),
+  usersId: uuid("users_id").notNull().references(() => users.id),
+  columnName: varchar("column_name", { length: 255 }).notNull(),
+  moduleName: varchar("module_name").notNull(),
+  createdAt: timestamp("created_at", { withTimezone: false }).notNull().defaultNow(),
+});

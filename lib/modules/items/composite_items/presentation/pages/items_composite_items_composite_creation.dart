@@ -23,6 +23,7 @@ import 'package:zerpai_erp/shared/widgets/inputs/category_dropdown.dart';
 import 'package:zerpai_erp/shared/widgets/inputs/manage_categories_dialog.dart';
 import 'package:zerpai_erp/core/theme/app_theme.dart';
 import 'package:zerpai_erp/shared/utils/zerpai_toast.dart';
+import 'package:zerpai_erp/shared/utils/org_scope_resolver.dart';
 
 enum CompositeItemType { assembly, kit }
 
@@ -2654,8 +2655,12 @@ class _CompositeCreateScreenState extends ConsumerState<CompositeCreateScreen> {
                                       final item = items.firstWhere(
                                         (i) => _itemKey(i) == row.itemId,
                                       );
-                                      context.pushNamed(
+                                      context.goNamed(
                                         AppRoutes.itemsCreate,
+                                        pathParameters: {
+                                          'orgSystemId':
+                                              resolveOrgSystemId(context),
+                                        },
                                         extra: item,
                                       );
                                     } catch (e) {

@@ -11,7 +11,7 @@ import 'package:zerpai_erp/modules/accountant/models/accountant_lookup_models.da
 import 'package:zerpai_erp/modules/accountant/models/accountant_metadata_model.dart';
 import 'package:zerpai_erp/modules/accounts/chart_of_accounts/providers/accountant_chart_of_accounts_provider.dart';
 import 'package:zerpai_erp/modules/auth/controller/auth_controller.dart';
-import 'package:zerpai_erp/modules/auth/services/permission_service.dart';
+import 'package:zerpai_erp/core/auth/capability_service.dart';
 import 'package:zerpai_erp/shared/utils/zerpai_toast.dart';
 import 'package:zerpai_erp/shared/widgets/inputs/dropdown_input.dart';
 import 'package:zerpai_erp/shared/widgets/inputs/text_input.dart';
@@ -277,7 +277,7 @@ class _ChartOfAccountsCreationPageState
     final requiredAction = _editingAccount == null ? 'create' : 'edit';
     final canSave =
         user != null &&
-        PermissionService.hasModuleAction(
+        CapabilityService.canUserAction(
           user,
           'chart_of_accounts',
           action: requiredAction,
@@ -583,7 +583,7 @@ class _ChartOfAccountsCreationPageState
     final user = ref.watch(authUserProvider);
     final canSave =
         user != null &&
-        PermissionService.hasModuleAction(
+        CapabilityService.canUserAction(
           user,
           'chart_of_accounts',
           action: isEditMode ? 'edit' : 'create',

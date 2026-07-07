@@ -133,7 +133,7 @@ interface NormalizedBatchAllocationRow {
   rate: number | null;
 }
 
-interface InventoryAdjustmentReasonRow {
+export interface InventoryAdjustmentReasonRow {
   id: string;
   entity_id: string | null;
   name: string;
@@ -1233,10 +1233,12 @@ export class InventoryAdjustmentsService {
     });
   }
 
-  async getBinMaster(warehouseId: string) {
+  async getBinMaster(warehouseId: string, tenant: TenantContext) {
+    const entityId = this.ensureEntity(tenant);
     const { data, error } = await this.client
       .from("bin_master")
       .select("id, bin_code")
+      .eq("entity_id", entityId)
       .eq("warehouse_id", warehouseId)
       .eq("is_active", true)
       .order("bin_code", { ascending: true });

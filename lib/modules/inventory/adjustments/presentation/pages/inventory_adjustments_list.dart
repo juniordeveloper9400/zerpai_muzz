@@ -4,7 +4,11 @@ import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import 'package:skeletonizer/skeletonizer.dart';
+import 'package:zerpai_erp/core/logging/app_logger.dart';
+import 'package:zerpai_erp/core/providers/entity_provider.dart';
 import 'package:zerpai_erp/core/theme/app_theme.dart';
+import 'package:zerpai_erp/core/workflow/transaction_status_transition_guard.dart';
+import 'package:zerpai_erp/modules/auth/controller/auth_controller.dart';
 import 'package:zerpai_erp/modules/inventory/adjustments/providers/inventory_adjustments_provider.dart';
 import 'package:zerpai_erp/modules/inventory/models/inventory_adjustment_model.dart';
 import 'package:zerpai_erp/shared/utils/zerpai_toast.dart';
@@ -55,13 +59,53 @@ class _InventoryAdjustmentsListPanelState
   }
 
   String get _orgId =>
-      GoRouterState.of(context).pathParameters['orgSystemId'] ?? '0000000000';
+      GoRouterState.of(context).pathParameters['orgSystemId'] ?? '';
 
   void _goToCreate() => context.go('/$_orgId/inventory/adjustments/create');
 
-  Future<void> _approve(String id) async {
+  Future<void> _approve(InventoryAdjustment row) async {
+    final user = ref.read(authUserProvider);
+    final entity = ref.read(entityProvider);
+    final decision = TransactionStatusTransitionGuard.canTransition(
+      user: user,
+      transactionType: 'inventory.adjustment',
+      fromStatus: row.status,
+      toStatus: 'approved',
+      branchId: entity.branchId,
+      warehouseId: row.warehouseId,
+      requiredPermission: 'inventory.adjustment.edit',
+    );
+    if (!decision.allowed) {
+      if (mounted) ZerpaiToast.error(context, decision.reason);
+      return;
+    }
     try {
-      await ref.read(inventoryAdjustmentsActionsProvider).approve(id);
+      await ref.read(inventoryAdjustmentsActionsProvider).approve(row.id);
+      if (user != null) {
+        final auditEvent = TransactionStatusTransitionGuard.buildAuditEvent(
+          transactionType: 'inventory.adjustment',
+          transactionId: row.id,
+          beforeStatus: row.status,
+          afterStatus: 'approved',
+          actor: user,
+          reason: 'Approved from adjustments list',
+          permissionUsed: decision.requiredPermission,
+          branchId: entity.branchId,
+          warehouseId: row.warehouseId,
+          metadata: <String, dynamic>{
+            'entity_context': entity.entityId,
+            'branch_context': entity.branchId,
+            'warehouse_context': row.warehouseId,
+          },
+        );
+        AppLogger.info(
+          'Inventory adjustment status transition',
+          module: 'inventory_adjustments',
+          userId: user.id,
+          orgId: user.orgId,
+          data: auditEvent.toJson(),
+        );
+      }
       if (mounted) ZerpaiToast.success(context, 'Adjustment approved');
     } catch (e) {
       if (mounted)
@@ -1324,7 +1368,7 @@ class _InventoryAdjustmentsListPanelState
               SizedBox(
                 width: 28,
                 child: _RowMenu(
-                  onApprove: isDraft ? () => _approve(row.id) : null,
+                  onApprove: isDraft ? () => _approve(row) : null,
                   onReject: isDraft ? () => _reject(row.id) : null,
                   onDelete: isDraft ? () => _delete(row.id) : null,
                 ),

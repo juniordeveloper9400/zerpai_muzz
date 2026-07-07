@@ -2,15 +2,18 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:lucide_icons/lucide_icons.dart';
+import 'package:zerpai_erp/modules/auth/controller/auth_controller.dart';
 import 'package:zerpai_erp/modules/auth/widgets/permission_wrapper.dart';
-import 'package:skeletonizer/skeletonizer.dart';
 import 'package:zerpai_erp/modules/settings/shared/settings_users_roles_support.dart';
 import 'package:zerpai_erp/core/routing/app_routes.dart';
+import 'package:zerpai_erp/core/auth/permission_resolver.dart';
 import 'package:zerpai_erp/core/services/api_client.dart';
 import 'package:zerpai_erp/core/theme/app_theme.dart';
 import 'package:zerpai_erp/shared/widgets/z_button.dart';
+import 'package:zerpai_erp/shared/widgets/inputs/dropdown_input.dart';
 import 'package:zerpai_erp/shared/widgets/z_skeletons.dart';
 import 'package:zerpai_erp/shared/widgets/z_table_helpers.dart';
+import 'package:zerpai_erp/shared/utils/zerpai_toast.dart';
 
 class SettingsUsersUserOverview extends ConsumerStatefulWidget {
   const SettingsUsersUserOverview({super.key, this.selectedUserId});
@@ -25,11 +28,26 @@ class _SettingsUsersUserOverviewState extends ConsumerState<SettingsUsersUserOve
   final ApiClient _apiClient = ApiClient();
   bool _loading = true;
   List<SettingsUserRecord> _users = [];
+  List<SettingsRoleRecord> _roles = [];
   SettingsUserRecord? _selectedUser;
   String _activeTab = 'details';
+  String _activeUserView = 'users';
+  final Map<String, String?> _pendingRoleByUserId = <String, String?>{};
+  final Set<String> _savingUserIds = <String>{};
 
   String get _orgSystemId =>
-      GoRouterState.of(context).pathParameters['orgSystemId'] ?? '0000000000';
+      GoRouterState.of(context).pathParameters['orgSystemId'] ?? '';
+
+  bool get _isBranchScopedUser {
+    final user = ref.read(authUserProvider);
+    if (user == null) return false;
+    final role = user.role.trim().toLowerCase();
+    final activeTenantType = (user.activeTenantType ?? '').trim().toUpperCase();
+    return role == 'branch_admin' ||
+        role == 'data_entry' ||
+        activeTenantType == 'BRANCH' ||
+        user.accessibleBranchIds.isNotEmpty;
+  }
 
   @override
   void initState() {
@@ -48,15 +66,82 @@ class _SettingsUsersUserOverviewState extends ConsumerState<SettingsUsersUserOve
   Future<void> _loadData() async {
     setState(() => _loading = true);
     try {
-      final res = await _apiClient.get('users', queryParameters: {'org_id': currentSettingsOrgId(ref)});
-      final users = (res.data as List).map((e) => SettingsUserRecord.fromJson(e)).toList();
+      final responses = await Future.wait([
+        _apiClient.get(
+          'users',
+          queryParameters: {'org_id': currentSettingsOrgId(ref)},
+        ),
+        if (!_isBranchScopedUser)
+          _apiClient.get(
+            'users/roles/catalog',
+            queryParameters: {'org_id': currentSettingsOrgId(ref)},
+          ),
+      ]);
+      final users =
+          (responses[0].data as List)
+              .map((e) => SettingsUserRecord.fromJson(e))
+              .toList();
+      final roles = _isBranchScopedUser
+          ? const <SettingsRoleRecord>[]
+          : (responses[1].data as List<dynamic>? ?? const [])
+                .whereType<Map>()
+                .map(
+                  (e) => SettingsRoleRecord.fromJson(
+                    Map<String, dynamic>.from(e),
+                  ),
+                )
+                .toList();
+      final pending = <String, String?>{
+        for (final user in users) user.id: user.role,
+      };
       setState(() {
         _users = users;
+        _roles = roles;
+        _pendingRoleByUserId
+          ..clear()
+          ..addAll(pending);
         _loading = false;
       });
       _updateSelectedUser();
     } catch (e) {
       setState(() => _loading = false);
+    }
+  }
+
+  String _resolveRoleLabel(String? roleId) {
+    final normalized = (roleId ?? '').trim().toLowerCase();
+    if (normalized.isEmpty) return 'Unassigned';
+    for (final role in _roles) {
+      if (role.id.trim().toLowerCase() == normalized) {
+        return role.label;
+      }
+    }
+    return roleId ?? 'Unassigned';
+  }
+
+  Future<void> _saveUserRole(SettingsUserRecord user) async {
+    final selectedRole = (_pendingRoleByUserId[user.id] ?? '').trim();
+    if (selectedRole.isEmpty) {
+      ZerpaiToast.error(context, 'Please select a role.');
+      return;
+    }
+    setState(() => _savingUserIds.add(user.id));
+    try {
+      await _apiClient.put(
+        '/users/${user.id}',
+        data: {'org_id': currentSettingsOrgId(ref), 'role': selectedRole},
+      );
+      PermissionResolver.invalidateCache();
+      if (!mounted) return;
+      ZerpaiToast.success(context, 'Role updated for ${user.name}.');
+      await _loadData();
+    } catch (e) {
+      if (!mounted) return;
+      ZerpaiToast.error(context, 'Failed to update role: $e');
+    } finally {
+      if (mounted) {
+        setState(() => _savingUserIds.remove(user.id));
+      }
     }
   }
 
@@ -83,52 +168,49 @@ class _SettingsUsersUserOverviewState extends ConsumerState<SettingsUsersUserOve
   }
 
   Widget _buildLoadingState() {
-    return Skeletonizer(
-      ignoreContainers: true,
-      child: widget.selectedUserId == null
-          ? Container(
-              color: Colors.white,
-              padding: const EdgeInsets.all(24),
-              child: Column(
-                children: [
-                  Row(
-                    children: const [
-                      ZBone(width: 100, height: 28),
-                      Spacer(),
-                      ZBone(width: 120, height: 36),
-                    ],
-                  ),
-                  const SizedBox(height: 24),
-                  const Expanded(child: ZTableSkeleton(rows: 8, columns: 3)),
-                ],
-              ),
-            )
-          : Row(
+    return widget.selectedUserId == null
+        ? Container(
+            color: Colors.white,
+            padding: const EdgeInsets.all(24),
+            child: Column(
               children: [
-                Container(
-                  width: 350,
-                  decoration: const BoxDecoration(
-                    border: Border(
-                      right: BorderSide(color: AppTheme.borderLight),
-                    ),
-                  ),
-                  child: Column(
-                    children: const [
-                      Padding(
-                        padding: EdgeInsets.all(16),
-                        child: Align(
-                          alignment: Alignment.centerLeft,
-                          child: ZBone(width: 120, height: 36),
-                        ),
-                      ),
-                      Expanded(child: ZListSkeleton(itemCount: 8)),
-                    ],
-                  ),
+                const Row(
+                  children: [
+                    ZBone(width: 100, height: 28),
+                    Spacer(),
+                    ZBone(width: 120, height: 36),
+                  ],
                 ),
-                const Expanded(child: ZDetailContentSkeleton()),
+                const SizedBox(height: 24),
+                const Expanded(child: ZTableSkeleton(rows: 8, columns: 3)),
               ],
             ),
-    );
+          )
+        : Row(
+            children: [
+              Container(
+                width: 350,
+                decoration: const BoxDecoration(
+                  border: Border(
+                    right: BorderSide(color: AppTheme.borderLight),
+                  ),
+                ),
+                child: const Column(
+                  children: [
+                    Padding(
+                      padding: EdgeInsets.all(16),
+                      child: Align(
+                        alignment: Alignment.centerLeft,
+                        child: ZBone(width: 120, height: 36),
+                      ),
+                    ),
+                    Expanded(child: ZListSkeleton(itemCount: 8)),
+                  ],
+                ),
+              ),
+              const Expanded(child: ZDetailContentSkeleton()),
+            ],
+          );
   }
 
   Widget _buildListOnly() {
@@ -140,24 +222,77 @@ class _SettingsUsersUserOverviewState extends ConsumerState<SettingsUsersUserOve
           Row(
             children: [
               Text('Users', style: AppTheme.pageTitle),
+              if (!_isBranchScopedUser) ...[
+                const SizedBox(width: 16),
+                _buildViewToggle(),
+              ],
               const Spacer(),
-              ZButton.primary(
-                label: 'Invite User',
-                icon: LucideIcons.plus,
-                onPressed: () => context.goNamed(
-                  AppRoutes.settingsUserInvite,
-                  pathParameters: {'orgSystemId': _orgSystemId},
+              if (!_isBranchScopedUser)
+                ZButton.primary(
+                  label: 'Invite User',
+                  icon: LucideIcons.plus,
+                  onPressed: () => context.goNamed(
+                    AppRoutes.settingsUserInvite,
+                    pathParameters: {'orgSystemId': _orgSystemId},
+                  ),
+                ).withModulePermission(
+                  'settings.users.create',
+                  action: 'create',
+                  hideInsteadOfDisable: true,
                 ),
-              ).withModulePermission(
-                'users_roles',
-                action: 'view',
-                hideInsteadOfDisable: true,
-              ),
             ],
           ),
           const SizedBox(height: 24),
-          Expanded(child: _buildUsersTable()),
+          Expanded(
+            child: _isBranchScopedUser || _activeUserView == 'users'
+                ? _buildUsersTable()
+                : _buildRbacTable(),
+          ),
         ],
+      ),
+    );
+  }
+
+  Widget _buildViewToggle() {
+    return Container(
+      height: 36,
+      padding: const EdgeInsets.all(3),
+      decoration: BoxDecoration(
+        color: AppTheme.bgLight,
+        border: Border.all(color: AppTheme.borderLight),
+        borderRadius: BorderRadius.circular(6),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          _buildViewToggleButton('users', 'Users View'),
+          _buildViewToggleButton('rbac', 'RBAC View'),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildViewToggleButton(String key, String label) {
+    final active = _activeUserView == key;
+    return InkWell(
+      onTap: () => setState(() => _activeUserView = key),
+      borderRadius: BorderRadius.circular(4),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        decoration: BoxDecoration(
+          color: active ? Colors.white : Colors.transparent,
+          borderRadius: BorderRadius.circular(4),
+          border: active
+              ? Border.all(color: AppTheme.borderLight)
+              : Border.all(color: Colors.transparent),
+        ),
+        child: Text(
+          label,
+          style: AppTheme.bodyText.copyWith(
+            fontSize: 12,
+            fontWeight: active ? FontWeight.w600 : FontWeight.w500,
+          ),
+        ),
       ),
     );
   }
@@ -174,18 +309,20 @@ class _SettingsUsersUserOverviewState extends ConsumerState<SettingsUsersUserOve
             children: [
               Padding(
                 padding: const EdgeInsets.all(16),
-                child: ZButton.primary(
-                  label: 'Invite User',
-                  icon: LucideIcons.plus,
-                  onPressed: () => context.goNamed(
-                    AppRoutes.settingsUserInvite,
-                    pathParameters: {'orgSystemId': _orgSystemId},
-                  ),
-                ).withModulePermission(
-                  'users_roles',
-                  action: 'view',
-                  hideInsteadOfDisable: true,
-                ),
+                child: _isBranchScopedUser
+                    ? const SizedBox.shrink()
+                    : ZButton.primary(
+                        label: 'Invite User',
+                        icon: LucideIcons.plus,
+                        onPressed: () => context.goNamed(
+                          AppRoutes.settingsUserInvite,
+                          pathParameters: {'orgSystemId': _orgSystemId},
+                        ),
+                      ).withModulePermission(
+                        'settings.users.create',
+                        action: 'create',
+                        hideInsteadOfDisable: true,
+                      ),
               ),
               Expanded(child: _buildDenseUserList()),
             ],
@@ -217,6 +354,88 @@ class _SettingsUsersUserOverviewState extends ConsumerState<SettingsUsersUserOve
           ),
           for (int i = 0; i < _users.length; i++)
             _buildTableRow(_users[i], isLast: i == _users.length - 1),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildRbacTable() {
+    if (_roles.isEmpty) {
+      return const Center(child: Text('No roles available. Create roles first.'));
+    }
+    return Container(
+      decoration: BoxDecoration(
+        border: Border.all(color: AppTheme.borderLight),
+        borderRadius: BorderRadius.circular(4),
+      ),
+      child: Column(
+        children: [
+          ZTableHelpers.buildHeaderRow(
+            children: const [
+              Expanded(flex: 3, child: Text('USER', style: ZTableHelpers.headerTextStyle)),
+              Expanded(flex: 3, child: Text('EMAIL', style: ZTableHelpers.headerTextStyle)),
+              Expanded(flex: 3, child: Text('ROLE', style: ZTableHelpers.headerTextStyle)),
+              Expanded(flex: 1, child: Text('STATUS', style: ZTableHelpers.headerTextStyle)),
+              Expanded(flex: 2, child: Text('ACTION', style: ZTableHelpers.headerTextStyle)),
+            ],
+          ),
+          Expanded(
+            child: ListView.builder(
+              itemCount: _users.length,
+              itemBuilder: (context, index) {
+                final user = _users[index];
+                final selectedRole = _pendingRoleByUserId[user.id] ?? user.role;
+                final saving = _savingUserIds.contains(user.id);
+                final changed =
+                    selectedRole.trim().toLowerCase() !=
+                    user.role.trim().toLowerCase();
+                return ZTableHelpers.buildDataRow(
+                  onTap: () {},
+                  isLast: index == _users.length - 1,
+                  child: Row(
+                    children: [
+                      Expanded(flex: 3, child: Text(user.name, style: const TextStyle(fontWeight: FontWeight.w600))),
+                      Expanded(flex: 3, child: Text(user.email)),
+                      Expanded(
+                        flex: 3,
+                        child: FormDropdown<String>(
+                          value: selectedRole,
+                          items: _roles.map((role) => role.id).toList(),
+                          hint: 'Select Role',
+                          showSearch: true,
+                          displayStringForValue: _resolveRoleLabel,
+                          onChanged: saving
+                              ? (_) {}
+                              : (value) {
+                                  setState(() => _pendingRoleByUserId[user.id] = value);
+                                },
+                        ),
+                      ),
+                      Expanded(
+                        flex: 1,
+                        child: Align(
+                          alignment: Alignment.centerLeft,
+                          child: ZTableHelpers.buildStatusBadge(user.isActive),
+                        ),
+                      ),
+                      Expanded(
+                        flex: 2,
+                        child: Align(
+                          alignment: Alignment.centerLeft,
+                          child: ZButton.primary(
+                            label: saving ? 'Saving...' : 'Save',
+                            onPressed: (!changed || saving)
+                                ? null
+                                : () => _saveUserRole(user),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                );
+              },
+            ),
+          ),
         ],
       ),
     );
@@ -329,8 +548,8 @@ class _SettingsUsersUserOverviewState extends ConsumerState<SettingsUsersUserOve
                   pathParameters: {'orgSystemId': _orgSystemId, 'id': user.id},
                 ),
               ).withModulePermission(
-                'users_roles',
-                action: 'view',
+                'settings.users.edit',
+                action: 'edit',
                 hideInsteadOfDisable: true,
               ),
             ],
@@ -378,6 +597,11 @@ class _SettingsUsersUserOverviewState extends ConsumerState<SettingsUsersUserOve
   }
 
   Widget _buildMoreDetails(SettingsUserRecord user) {
+    final bool hasAssignedLocations = user.accessibleLocations.isNotEmpty;
+    final List<SettingsLocationRecord> locationsToDisplay = hasAssignedLocations
+        ? user.accessibleLocations
+        : user.availableLocations;
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -394,10 +618,28 @@ class _SettingsUsersUserOverviewState extends ConsumerState<SettingsUsersUserOve
                   Text('TYPE', style: ZTableHelpers.headerTextStyle),
                 ],
               ),
-              if (user.accessibleLocations.isEmpty)
-                const Padding(padding: EdgeInsets.all(16), child: Text('All Locations Access'))
+              if (locationsToDisplay.isEmpty)
+                const Padding(
+                  padding: EdgeInsets.all(16),
+                  child: Text('No locations available for this user'),
+                )
+              else if (!hasAssignedLocations)
+                const Padding(
+                  padding: EdgeInsets.fromLTRB(16, 12, 16, 8),
+                  child: Align(
+                    alignment: Alignment.centerLeft,
+                    child: Text(
+                      'No explicit location access saved yet. Showing available locations.',
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: AppTheme.textSecondary,
+                      ),
+                    ),
+                  ),
+                )
               else
-                for (final loc in user.accessibleLocations)
+                const SizedBox.shrink(),
+              for (final loc in locationsToDisplay)
                   Container(
                     height: 40,
                     padding: const EdgeInsets.symmetric(horizontal: 16),

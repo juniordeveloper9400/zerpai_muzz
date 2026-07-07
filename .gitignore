@@ -415,3 +415,8 @@ jules env.md
 DEPLOY_ENV.md
 .lean-ctx/graph.db
 .lean-ctx/graph.meta.json
+
+# Local env secrets & backups
+backend/.env.vercel
+backups/
+.lean-ctx/

@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:zerpai_erp/shared/widgets/inputs/zerpai_builders.dart';
 import 'package:zerpai_erp/core/theme/app_theme.dart';
+import 'package:uuid/uuid.dart';
+import 'package:zerpai_erp/modules/items/items/services/lookups_api_service.dart';
 
 class ManagePaymentTermsDialog extends StatefulWidget {
   final List<dynamic> items;
@@ -161,6 +163,8 @@ class _ManagePaymentTermsDialogState extends State<ManagePaymentTermsDialog> {
 
           if (row['id'] != null && !row['id'].toString().startsWith('new_')) {
             cleaned['id'] = row['id'];
+          } else {
+            cleaned['id'] = const Uuid().v4();
           }
           cleaned['term_name'] = row['term_name'];
           cleaned['number_of_days'] = row['number_of_days'];
@@ -521,8 +525,9 @@ class _ManagePaymentTermsDialogState extends State<ManagePaymentTermsDialog> {
                     )
                   else if (isHovered && rowId != null)
                     TextButton(
-                      onPressed: () {
+                      onPressed: () async {
                         setState(() => _currentDefaultId = rowId);
+                        await LookupsApiService().setDefaultPaymentTermId(rowId);
                         widget.onSelect(row);
                       },
                       style: TextButton.styleFrom(

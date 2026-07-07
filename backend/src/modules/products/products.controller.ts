@@ -23,8 +23,8 @@ export class ProductsController {
   constructor(private readonly productsService: ProductsService) {}
 
   @Get("lookups/units")
-  getUnits() {
-    return this.productsService.getUnits();
+  getUnits(@Tenant() tenant: TenantContext) {
+    return this.productsService.getUnits(tenant);
   }
 
   @Get("lookups/uqc")
@@ -40,8 +40,8 @@ export class ProductsController {
       forbidNonWhitelisted: false,
     }),
   )
-  syncUnits(@Body() items: any[]) {
-    return this.productsService.syncUnits(items);
+  syncUnits(@Body() items: any[], @Tenant() tenant: TenantContext) {
+    return this.productsService.syncUnits(items, tenant);
   }
 
   @Post("lookups/units/check-usage")
@@ -57,8 +57,8 @@ export class ProductsController {
   }
 
   @Get("lookups/content-units")
-  getContentUnits() {
-    return this.productsService.getContentUnits();
+  getContentUnits(@Tenant() tenant: TenantContext) {
+    return this.productsService.getContentUnits(tenant);
   }
 
   @Post("lookups/content-units/sync")
@@ -69,13 +69,13 @@ export class ProductsController {
       forbidNonWhitelisted: false,
     }),
   )
-  syncContentUnits(@Body() items: any[]) {
-    return this.productsService.syncContentUnits(items);
+  syncContentUnits(@Body() items: any[], @Tenant() tenant: TenantContext) {
+    return this.productsService.syncContentUnits(items, tenant);
   }
 
   @Get("lookups/categories")
-  getCategories() {
-    return this.productsService.getCategories();
+  getCategories(@Tenant() tenant: TenantContext) {
+    return this.productsService.getCategories(tenant);
   }
 
   @Post("lookups/categories/sync")
@@ -86,14 +86,14 @@ export class ProductsController {
       forbidNonWhitelisted: false,
     }),
   )
-  async syncCategories(@Body() items: any[]) {
+  async syncCategories(@Body() items: any[], @Tenant() tenant: TenantContext) {
     try {
       console.log(
         "📥 Received categories sync request with",
         items.length,
         "items",
       );
-      const result = await this.productsService.syncCategories(items);
+      const result = await this.productsService.syncCategories(items, tenant);
       console.log("✅ Categories sync completed successfully");
       return result;
     } catch (error) {
@@ -106,8 +106,8 @@ export class ProductsController {
   }
 
   @Get("lookups/tax-rates")
-  getTaxRates() {
-    return this.productsService.getTaxRates();
+  getTaxRates(@Tenant() tenant: TenantContext) {
+    return this.productsService.getTaxRates(tenant);
   }
 
   @Post("lookups/tax-rates/sync")
@@ -118,13 +118,13 @@ export class ProductsController {
       forbidNonWhitelisted: false,
     }),
   )
-  syncTaxRates(@Body() items: any[]) {
-    return this.productsService.syncTaxRates(items);
+  syncTaxRates(@Body() items: any[], @Tenant() tenant: TenantContext) {
+    return this.productsService.syncTaxRates(items, tenant);
   }
 
   @Get("lookups/tax-groups")
-  getTaxGroups() {
-    return this.productsService.getTaxGroups();
+  getTaxGroups(@Tenant() tenant: TenantContext) {
+    return this.productsService.getTaxGroups(tenant);
   }
 
   @Post("lookups/tax-groups/sync")
@@ -135,13 +135,13 @@ export class ProductsController {
       forbidNonWhitelisted: false,
     }),
   )
-  syncTaxGroups(@Body() items: any[]) {
-    return this.productsService.syncTaxGroups(items);
+  syncTaxGroups(@Body() items: any[], @Tenant() tenant: TenantContext) {
+    return this.productsService.syncTaxGroups(items, tenant);
   }
 
   @Get("lookups/manufacturers")
-  getManufacturers() {
-    return this.productsService.getManufacturers();
+  getManufacturers(@Tenant() tenant: TenantContext) {
+    return this.productsService.getManufacturers(tenant);
   }
 
   @Post("lookups/manufacturers/sync")
@@ -152,14 +152,17 @@ export class ProductsController {
       forbidNonWhitelisted: false,
     }),
   )
-  async syncManufacturers(@Body() items: any[]) {
+  async syncManufacturers(
+    @Body() items: any[],
+    @Tenant() tenant: TenantContext,
+  ) {
     try {
       console.log(
         "📥 Received manufacturers sync request with",
         items.length,
         "items",
       );
-      const result = await this.productsService.syncManufacturers(items);
+      const result = await this.productsService.syncManufacturers(items, tenant);
       console.log("✅ Manufacturers sync completed successfully");
       return result;
     } catch (error) {
@@ -172,8 +175,8 @@ export class ProductsController {
   }
 
   @Get("lookups/brands")
-  getBrands() {
-    return this.productsService.getBrands();
+  getBrands(@Tenant() tenant: TenantContext) {
+    return this.productsService.getBrands(tenant);
   }
 
   @Get("lookups/bootstrap")
@@ -182,13 +185,13 @@ export class ProductsController {
   }
 
   @Get("lookups/manufacturers/search")
-  searchManufacturers(@Query("q") query: string) {
-    return this.productsService.searchManufacturers(query);
+  searchManufacturers(@Query("q") query: string, @Tenant() tenant: TenantContext) {
+    return this.productsService.searchManufacturers(query, tenant);
   }
 
   @Get("lookups/brands/search")
-  searchBrands(@Query("q") query: string) {
-    return this.productsService.searchBrands(query);
+  searchBrands(@Query("q") query: string, @Tenant() tenant: TenantContext) {
+    return this.productsService.searchBrands(query, tenant);
   }
 
   @Post("lookups/brands/sync")
@@ -199,13 +202,35 @@ export class ProductsController {
       forbidNonWhitelisted: false,
     }),
   )
-  syncBrands(@Body() items: any[]) {
-    return this.productsService.syncBrands(items);
+  syncBrands(@Body() items: any[], @Tenant() tenant: TenantContext) {
+    return this.productsService.syncBrands(items, tenant);
   }
 
   @Get("lookups/vendors")
-  getVendors() {
-    return this.productsService.getVendors();
+  getVendors(@Tenant() tenant: TenantContext) {
+    return this.productsService.getVendors(tenant);
+  }
+
+  @Get("lookups/reps")
+  getReps(@Tenant() tenant: TenantContext) {
+    return this.productsService.getReps(tenant);
+  }
+
+  @Get("lookups/reps/search")
+  searchReps(@Query("q") query: string, @Tenant() tenant: TenantContext) {
+    return this.productsService.searchReps(query, tenant);
+  }
+
+  @Post("lookups/reps")
+  @UsePipes(
+    new ValidationPipe({
+      transform: true,
+      whitelist: false,
+      forbidNonWhitelisted: false,
+    }),
+  )
+  createRep(@Body() repData: any, @Tenant() tenant: TenantContext) {
+    return this.productsService.createRep(repData, tenant);
   }
 
   @Post("lookups/vendors/sync")
@@ -216,18 +241,18 @@ export class ProductsController {
       forbidNonWhitelisted: false,
     }),
   )
-  syncVendors(@Body() items: any[]) {
-    return this.productsService.syncVendors(items);
+  syncVendors(@Body() items: any[], @Tenant() tenant: TenantContext) {
+    return this.productsService.syncVendors(items, tenant);
   }
 
   @Get("lookups/storage-locations")
-  getStorageLocations() {
-    return this.productsService.getStorageLocations();
+  getStorageLocations(@Tenant() tenant: TenantContext) {
+    return this.productsService.getStorageLocations(tenant);
   }
 
   @Get("lookups/warehouses")
-  getWarehouses() {
-    return this.productsService.getWarehouses();
+  getWarehouses(@Tenant() tenant: TenantContext) {
+    return this.productsService.getWarehouses(tenant);
   }
 
   @Post("lookups/storage-locations/sync")
@@ -238,13 +263,13 @@ export class ProductsController {
       forbidNonWhitelisted: false,
     }),
   )
-  syncStorageLocations(@Body() items: any[]) {
-    return this.productsService.syncStorageLocations(items);
+  syncStorageLocations(@Body() items: any[], @Tenant() tenant: TenantContext) {
+    return this.productsService.syncStorageLocations(items, tenant);
   }
 
   @Get("lookups/racks")
-  getRacks() {
-    return this.productsService.getRacks();
+  getRacks(@Tenant() tenant: TenantContext) {
+    return this.productsService.getRacks(tenant);
   }
 
   @Post("lookups/racks/sync")
@@ -255,8 +280,8 @@ export class ProductsController {
       forbidNonWhitelisted: false,
     }),
   )
-  syncRacks(@Body() items: any[]) {
-    return this.productsService.syncRacks(items);
+  syncRacks(@Body() items: any[], @Tenant() tenant: TenantContext) {
+    return this.productsService.syncRacks(items, tenant);
   }
 
   @Get("lookups/reorder-terms")
@@ -332,8 +357,8 @@ export class ProductsController {
   }
 
   @Get("lookups/accountant")
-  getAccounts() {
-    return this.productsService.getAccounts();
+  getAccounts(@Tenant() tenant: TenantContext) {
+    return this.productsService.getAccounts(tenant);
   }
 
   @Post("lookups/accountant/sync")
@@ -344,13 +369,13 @@ export class ProductsController {
       forbidNonWhitelisted: false,
     }),
   )
-  syncAccounts(@Body() items: any[]) {
-    return this.productsService.syncAccounts(items);
+  syncAccounts(@Body() items: any[], @Tenant() tenant: TenantContext) {
+    return this.productsService.syncAccounts(items, tenant);
   }
 
   @Get("lookups/contents")
-  getContents() {
-    return this.productsService.getContents();
+  getContents(@Tenant() tenant: TenantContext) {
+    return this.productsService.getContents(tenant);
   }
 
   @Post("lookups/contents/sync")
@@ -361,13 +386,13 @@ export class ProductsController {
       forbidNonWhitelisted: false,
     }),
   )
-  syncContents(@Body() items: any[]) {
-    return this.productsService.syncContents(items);
+  syncContents(@Body() items: any[], @Tenant() tenant: TenantContext) {
+    return this.productsService.syncContents(items, tenant);
   }
 
   @Get("lookups/strengths")
-  getStrengths() {
-    return this.productsService.getStrengths();
+  getStrengths(@Tenant() tenant: TenantContext) {
+    return this.productsService.getStrengths(tenant);
   }
 
   @Post("lookups/strengths/sync")
@@ -378,13 +403,13 @@ export class ProductsController {
       forbidNonWhitelisted: false,
     }),
   )
-  syncStrengths(@Body() items: any[]) {
-    return this.productsService.syncStrengths(items);
+  syncStrengths(@Body() items: any[], @Tenant() tenant: TenantContext) {
+    return this.productsService.syncStrengths(items, tenant);
   }
 
   @Get("lookups/buying-rules")
-  getBuyingRules() {
-    return this.productsService.getBuyingRules();
+  getBuyingRules(@Tenant() tenant: TenantContext) {
+    return this.productsService.getBuyingRules(tenant);
   }
 
   @Post("lookups/buying-rules/sync")
@@ -395,13 +420,75 @@ export class ProductsController {
       forbidNonWhitelisted: false,
     }),
   )
-  syncBuyingRules(@Body() items: any[]) {
-    return this.productsService.syncBuyingRules(items);
+  syncBuyingRules(@Body() items: any[], @Tenant() tenant: TenantContext) {
+    return this.productsService.syncBuyingRules(items, tenant);
   }
 
   @Get("lookups/drug-schedules")
-  getDrugSchedules() {
-    return this.productsService.getDrugSchedules();
+  getDrugSchedules(@Tenant() tenant: TenantContext) {
+    return this.productsService.getDrugSchedules(tenant);
+  }
+
+  @Get("lookups/product-types")
+  getProductTypes(@Tenant() tenant: TenantContext) {
+    return this.productsService.getProductTypes(tenant);
+  }
+
+  @Get("lookups/product-pack-sizes")
+  getProductPackSizes(@Tenant() tenant: TenantContext) {
+    return this.productsService.getProductPackSizes(tenant);
+  }
+
+  @Get("lookups/product-pack-sizes/search")
+  searchProductPackSizes(
+    @Query("q") query: string,
+    @Tenant() tenant: TenantContext,
+  ) {
+    return this.productsService.searchProductPackSizes(query, tenant);
+  }
+
+  @Post("lookups/product-pack-sizes")
+  @UsePipes(
+    new ValidationPipe({
+      transform: true,
+      whitelist: false,
+      forbidNonWhitelisted: false,
+    }),
+  )
+  createProductPackSize(@Body() packSizeData: any, @Tenant() tenant: TenantContext) {
+    return this.productsService.createProductPackSize(packSizeData, tenant);
+  }
+
+  @Get("lookups/product-types/search")
+  searchProductTypes(
+    @Query("q") query: string,
+    @Tenant() tenant: TenantContext,
+  ) {
+    return this.productsService.searchProductTypes(query, tenant);
+  }
+
+  @Post("lookups/product-types")
+  @UsePipes(
+    new ValidationPipe({
+      transform: true,
+      whitelist: false,
+      forbidNonWhitelisted: false,
+    }),
+  )
+  createProductType(@Body() typeData: any, @Tenant() tenant: TenantContext) {
+    return this.productsService.createProductType(typeData, tenant);
+  }
+
+  @Post("lookups/product-types/sync")
+  @UsePipes(
+    new ValidationPipe({
+      transform: true,
+      whitelist: false,
+      forbidNonWhitelisted: false,
+    }),
+  )
+  syncProductTypes(@Body() items: any[], @Tenant() tenant: TenantContext) {
+    return this.productsService.syncProductTypes(items, tenant);
   }
 
   @Post("lookups/drug-schedules/sync")
@@ -412,8 +499,8 @@ export class ProductsController {
       forbidNonWhitelisted: false,
     }),
   )
-  syncDrugSchedules(@Body() items: any[]) {
-    return this.productsService.syncDrugSchedules(items);
+  syncDrugSchedules(@Body() items: any[], @Tenant() tenant: TenantContext) {
+    return this.productsService.syncDrugSchedules(items, tenant);
   }
 
   @Get("search")
@@ -458,8 +545,11 @@ export class ProductsController {
   }
 
   @Get(":id/warehouse-stocks")
-  async getWarehouseStocks(@Param("id") id: string) {
-    return this.productsService.getProductWarehouseStocks(id);
+  async getWarehouseStocks(
+    @Param("id") id: string,
+    @Tenant() tenant: TenantContext,
+  ) {
+    return this.productsService.getProductWarehouseStocks(id, tenant);
   }
 
   @Get(":id/history")
@@ -471,8 +561,9 @@ export class ProductsController {
   async updateWarehouseStocks(
     @Param("id") id: string,
     @Body() body: { rows?: any[] },
+    @Tenant() tenant: TenantContext,
   ) {
-    return this.productsService.updateProductWarehouseStocks(id, body);
+    return this.productsService.updateProductWarehouseStocks(id, body, tenant);
   }
 
   @Post(":id/warehouse-stocks/physical-adjustments")
@@ -485,8 +576,9 @@ export class ProductsController {
       reason?: string;
       notes?: string;
     },
+    @Tenant() tenant: TenantContext,
   ) {
-    return this.productsService.adjustProductWarehousePhysicalStock(id, body);
+    return this.productsService.adjustProductWarehousePhysicalStock(id, body, tenant);
   }
 
   @Get(":id/batches")

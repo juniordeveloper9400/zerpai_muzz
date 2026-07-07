@@ -62,7 +62,14 @@ class ApiClient {
   final Map<String, CachedResponse> _responseCache = {};
   Future<String?>? _refreshFuture;
   bool _lastRefreshRequiresLogout = false;
+  bool _forcedLogoutTriggered = false;
   static const int _expirySkewSeconds = 60;
+
+  void resetAuthFailureState() {
+    _forcedLogoutTriggered = false;
+    _lastRefreshRequiresLogout = false;
+    _refreshFuture = null;
+  }
 
   /// ------------------------------
   /// CACHE HELPERS
@@ -106,6 +113,7 @@ class ApiClient {
         final newRefreshToken = (data['refresh_token'] as String?) ?? refreshToken;
         final newExpiresAt = (data['expires_at'] as num?)?.toInt();
         if (newToken != null && newToken.isNotEmpty) {
+          _forcedLogoutTriggered = false;
           await box.put('auth_token', newToken);
           await box.put('refresh_token', newRefreshToken);
           if (newExpiresAt != null) {
@@ -119,6 +127,9 @@ class ApiClient {
       // Hard auth failures mean refresh token is invalid/revoked.
       if (status == 400 || status == 401) {
         _lastRefreshRequiresLogout = true;
+        // First refresh 401/400: force-clear session immediately so UI
+        // redirects to login instead of repeating refresh loops.
+        await _clearAuthSession(box);
       }
     } catch (_) {}
     return null;
@@ -174,6 +185,8 @@ class ApiClient {
 
   Future<void> _clearAuthSession(dynamic box) async {
     try {
+      if (_forcedLogoutTriggered) return;
+      _forcedLogoutTriggered = true;
       await box.delete('auth_token');
       await box.delete('refresh_token');
       await box.delete('auth_expires_at');
@@ -184,6 +197,33 @@ class ApiClient {
       await box.delete('selected_tenant_route_system_id');
       authSessionExpiryNotifier.markForceLogin();
     } catch (_) {}
+  }
+
+  bool _isHardAuthFailure({
+    int? statusCode,
+    String? message,
+    String? code,
+  }) {
+    if (statusCode == 401) {
+      return true;
+    }
+
+    final combined = '${message ?? ''} ${code ?? ''}'.toLowerCase();
+    if (statusCode == 403) {
+      return combined.contains('invalid or expired token') ||
+          combined.contains('unauthorized') ||
+          combined.contains('please login again') ||
+          combined.contains('token expired') ||
+          combined.contains('jwt expired') ||
+          (combined.contains('refresh token') && combined.contains('invalid'));
+    }
+
+    return combined.contains('invalid or expired token') ||
+        combined.contains('unauthorized') ||
+        combined.contains('please login again') ||
+        combined.contains('token expired') ||
+        combined.contains('jwt expired') ||
+        (combined.contains('refresh token') && combined.contains('invalid'));
   }
 
   String _generateCacheKey(
@@ -204,13 +244,16 @@ class ApiClient {
   /// ------------------------------
   ApiClient._internal() {
     String rawBaseUrl;
+    final envDefinedBaseUrl = const String.fromEnvironment('API_BASE_URL');
 
     if (kReleaseMode) {
       rawBaseUrl = 'https://zerpai-production.up.railway.app';
     } else if (kDebugMode && kIsWeb) {
-      rawBaseUrl = 'http://localhost:3001';
+      rawBaseUrl = envDefinedBaseUrl.isNotEmpty
+          ? envDefinedBaseUrl
+          : 'http://localhost:3001';
     } else {
-      rawBaseUrl = const String.fromEnvironment('API_BASE_URL');
+      rawBaseUrl = envDefinedBaseUrl;
       if (rawBaseUrl.isEmpty) {
         rawBaseUrl =
             dotenv.maybeGet('API_BASE_URL') ??
@@ -282,6 +325,10 @@ class ApiClient {
                 (box.get('selected_tenant_type') as String?)?.trim() ?? '';
             final selectedEntityId =
                 (box.get('selected_entity_id') as String?)?.trim() ?? '';
+            final selectedOrgId =
+                (box.get('selected_org_id') as String?)?.trim() ?? '';
+            final selectedBranchId =
+                (box.get('selected_branch_id') as String?)?.trim() ?? '';
 
             if (selectedTenantId.isNotEmpty) {
               options.headers['x-tenant-id'] = selectedTenantId;
@@ -291,6 +338,12 @@ class ApiClient {
             }
             if (selectedEntityId.isNotEmpty) {
               options.headers['x-entity-id'] = selectedEntityId;
+            }
+            if (selectedOrgId.isNotEmpty) {
+              options.headers['x-org-id'] = selectedOrgId;
+            }
+            if (selectedBranchId.isNotEmpty) {
+              options.headers['x-branch-id'] = selectedBranchId;
             }
           } catch (e, st) {
             ConsoleErrorReporter.log(
@@ -380,6 +433,9 @@ class ApiClient {
           // Handle 401 Unauthorized for token refresh
           final response = error.response;
           if (response?.statusCode == 401) {
+            if (_forcedLogoutTriggered) {
+              return handler.next(error);
+            }
             final normalizedPath = response!.requestOptions.path.startsWith('/')
                 ? response.requestOptions.path.substring(1)
                 : response.requestOptions.path;
@@ -518,6 +574,27 @@ class ApiClient {
           );
 
           final status = enhanced.response?.statusCode;
+          final normalizedPath = error.requestOptions.path.startsWith('/')
+              ? error.requestOptions.path.substring(1)
+              : error.requestOptions.path;
+          final isAuthRequest = normalizedPath.startsWith('auth/login') ||
+              normalizedPath.startsWith('auth/refresh') ||
+              normalizedPath.startsWith('auth/forgot-password') ||
+              normalizedPath.startsWith('auth/change-password');
+
+          if (!isAuthRequest &&
+              !_forcedLogoutTriggered &&
+              _isHardAuthFailure(
+                statusCode: status,
+                message: message,
+                code: code,
+              )) {
+            try {
+              final box = Hive.box('config');
+              await _clearAuthSession(box);
+            } catch (_) {}
+          }
+
           final isExpectedBusinessError =
               enhanced.type == DioExceptionType.badResponse &&
               (status == null || status < 500);

@@ -1,5 +1,3 @@
-import 'dart:convert';
-
 /// Lightweight model for organization profile settings fetched from
 /// GET /lookups/org/:orgId. This is the single source of truth for
 /// currency, date format, fiscal year, timezone, and company identity.
@@ -24,6 +22,14 @@ class OrgSettings {
   final bool hasSeparatePaymentStubAddress;
   final String accentColor;
   final String themeMode;
+  final String? attention;
+  final String? street;
+  final String? place;
+  final String? city;
+  final String? pincode;
+  final String? phone;
+  final String? country;
+  final String? email;
 
   const OrgSettings({
     required this.id,
@@ -46,6 +52,14 @@ class OrgSettings {
     this.hasSeparatePaymentStubAddress = false,
     this.accentColor = '#22A95E',
     this.themeMode = 'dark',
+    this.attention,
+    this.street,
+    this.place,
+    this.city,
+    this.pincode,
+    this.phone,
+    this.country,
+    this.email,
   });
 
   factory OrgSettings.fromJson(Map<String, dynamic> json) => OrgSettings(
@@ -82,6 +96,17 @@ class OrgSettings {
         json['has_separate_payment_stub_address'] as bool? ?? false,
     accentColor: json['accent_color']?.toString() ?? '#22A95E',
     themeMode: json['theme_mode']?.toString() ?? 'dark',
+    attention: json['attention']?.toString(),
+    street: json['street']?.toString(),
+    place: json['place']?.toString(),
+    city: json['city']?.toString(),
+    pincode: json['pincode']?.toString(),
+    phone: json['phone']?.toString(),
+    country: json['country']?.toString(),
+    email:
+        json['email']?.toString() ??
+        json['company_email']?.toString() ??
+        json['companyEmail']?.toString(),
   );
 
   /// Returns a copy with updated fields.
@@ -144,40 +169,29 @@ class OrgSettings {
     return '$label: $value';
   }
 
+  /// Compatibility getter used by shared document widgets.
+  /// Preference:
+  /// 1) explicit payment stub address
+  /// 2) composed address from organization profile fields
   String? get resolvedPaymentStubAddress {
-    final value = paymentStubAddress?.trim();
-    if (value == null || value.isEmpty) return null;
-    if (!(value.startsWith('{') && value.endsWith('}'))) {
-      return value;
+    final explicit = paymentStubAddress?.trim();
+    if (explicit != null && explicit.isNotEmpty) {
+      return explicit;
     }
-    try {
-      final decoded = jsonDecode(value);
-      if (decoded is! Map) return value;
-      final map = Map<String, dynamic>.from(decoded);
-      String read(String key) => (map[key] ?? '').toString().trim();
 
-      final attention = read('attention');
-      final street1 = read('street1');
-      final street2 = read('street2');
-      final city = read('city');
-      final pincode = read('pincode');
-      final phone = read('phone');
+    final parts = <String>[
+      attention?.trim() ?? '',
+      street?.trim() ?? '',
+      place?.trim() ?? '',
+      city?.trim() ?? '',
+      pincode?.trim() ?? '',
+      country?.trim() ?? '',
+      phone?.trim() ?? '',
+    ].where((p) => p.isNotEmpty).toList();
 
-      final lines = <String>[];
-      if (attention.isNotEmpty) lines.add(attention);
-      if (street1.isNotEmpty) lines.add(street1);
-      if (street2.isNotEmpty) lines.add(street2);
-
-      final cityPincode = [city, pincode]
-          .where((segment) => segment.trim().isNotEmpty)
-          .join(' - ');
-      if (cityPincode.isNotEmpty) lines.add(cityPincode);
-      if (phone.isNotEmpty) lines.add('Phone: $phone');
-
-      final rendered = lines.join('\n').trim();
-      return rendered.isEmpty ? null : rendered;
-    } catch (_) {
-      return value;
+    if (parts.isEmpty) {
+      return null;
     }
+    return parts.join(', ');
   }
 }

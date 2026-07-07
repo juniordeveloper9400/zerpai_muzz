@@ -16,7 +16,6 @@ import 'package:zerpai_erp/shared/widgets/settings_search_field.dart';
 import 'package:zerpai_erp/modules/auth/controller/auth_controller.dart';
 import 'package:zerpai_erp/shared/utils/zerpai_toast.dart';
 import 'package:zerpai_erp/shared/widgets/settings_navigation_sidebar.dart';
-import 'package:skeletonizer/skeletonizer.dart';
 import 'package:zerpai_erp/shared/widgets/z_skeletons.dart';
 import 'package:zerpai_erp/shared/widgets/zerpai_layout.dart';
 
@@ -134,10 +133,10 @@ class _SettingsBrandingPageState extends ConsumerState<SettingsBrandingPage> {
   ];
 
   static const List<Color> _presetAccentColors = <Color>[
-    Color(0xFF3B82F6), // Blue
-    Color(0xFF22A95E), // Green (default)
-    Color(0xFFEF4444), // Red
-    Color(0xFFF97316), // Orange
+    AppTheme.infoBlue, // Blue
+    AppTheme.successGreen, // Green (default)
+    AppTheme.errorRed, // Red
+    AppTheme.warningOrange, // Orange
   ];
 
   final ApiClient _apiClient = ApiClient();
@@ -159,7 +158,7 @@ class _SettingsBrandingPageState extends ConsumerState<SettingsBrandingPage> {
   _AppearanceMode _selectedAppearance = _AppearanceMode.dark;
 
   // Accent color — null means custom (not a preset)
-  Color _selectedAccentColor = const Color(0xFF22A95E);
+  Color _selectedAccentColor = AppTheme.successGreen;
 
   // Branding toggle
   bool _keepZerpaiBranding = false;
@@ -633,11 +632,10 @@ class _SettingsBrandingPageState extends ConsumerState<SettingsBrandingPage> {
   }
 
   Widget _buildBody() {
-    return Skeletonizer(
-      enabled: _isLoading,
-      ignoreContainers: true,
-      child: _isLoading ? const ZFormSkeleton(rows: 20) : _buildBodyContent(),
-    );
+    if (_isLoading) {
+      return const ZFormSkeleton(rows: 20);
+    }
+    return _buildBodyContent();
   }
 
   Widget _buildBodyContent() {

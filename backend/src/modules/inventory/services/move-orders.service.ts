@@ -753,7 +753,7 @@ export class MoveOrdersService {
                  AND entity_id = $3
                  AND warehouse_id = $4
                  AND bin_id = $5
-                 AND COALESCE(vendor_id, '00000000-0000-0000-0000-000000000000'::uuid) = COALESCE($6::uuid, '00000000-0000-0000-0000-000000000000'::uuid)
+                 AND vendor_id IS NOT DISTINCT FROM $6::uuid
                  AND purchase_rate = $7
                  AND mrp = $8
                FOR UPDATE`,

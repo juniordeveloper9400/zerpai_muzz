@@ -12,6 +12,7 @@ import 'package:sentry_flutter/sentry_flutter.dart';
 import 'package:zerpai_erp/app.dart';
 import 'package:zerpai_erp/core/utils/console_error_reporter.dart';
 import 'package:zerpai_erp/shared/services/hive_adapters.dart';
+import 'package:zerpai_erp/core/workflow/domain_event_handlers.dart';
 import 'package:zerpai_erp/modules/items/items/models/item_model.dart';
 import 'package:zerpai_erp/modules/sales/customers/data/models/sales_customer_model.dart';
 import 'package:zerpai_erp/modules/sales/sales_orders/data/models/sales_order_model.dart';
@@ -164,6 +165,7 @@ Future<void> _initApp() async {
   }());
 
   try {
+    DomainEventHandlers.registerDefaults();
     debugPrint('Starting application initialization...');
 
     // Initialize Hive for offline storage (PRD Section 12.2)

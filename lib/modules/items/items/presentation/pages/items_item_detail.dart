@@ -1,3 +1,4 @@
+import 'package:zerpai_erp/shared/utils/org_scope_resolver.dart';
 import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
@@ -17,7 +18,7 @@ import 'package:zerpai_erp/modules/items/items/models/item_model.dart';
 import 'package:zerpai_erp/modules/items/items/presentation/sections/report/items_filter_dropdown.dart';
 import 'package:zerpai_erp/modules/items/items/presentation/sections/report/items_filters.dart';
 import 'package:zerpai_erp/modules/auth/controller/auth_controller.dart';
-import 'package:zerpai_erp/modules/auth/services/permission_service.dart';
+import 'package:zerpai_erp/core/auth/capability_service.dart';
 import '../sections/report/dialogs/items_import_dialog.dart';
 import '../sections/report/dialogs/items_export_dialog.dart';
 import '../sections/report/dialogs/bulk_update_dialog.dart';
@@ -278,8 +279,7 @@ class _ItemDetailScreenState extends ConsumerState<ItemDetailScreen> {
     if (!mounted || widget.itemId == null) return;
     final queryParams = _buildDetailQueryParameters(tabs);
     final orgSystemId =
-        GoRouterState.of(context).pathParameters['orgSystemId'] ??
-        '0000000000';
+        resolveOrgSystemId(context);
     context.goNamed(
       AppRoutes.itemsDetail,
       pathParameters: {'orgSystemId': orgSystemId, 'id': widget.itemId!},
@@ -1654,8 +1654,7 @@ class _ItemDetailScreenState extends ConsumerState<ItemDetailScreen> {
     }
 
     final orgSystemId =
-        GoRouterState.of(context).pathParameters['orgSystemId'] ??
-        '0000000000';
+        resolveOrgSystemId(context);
     final targetPath =
         '/$orgSystemId/inventory/adjustments?adjustmentId=$adjustmentId';
 

@@ -81,6 +81,9 @@ export class SettingsZonesService {
     tenant: TenantContext,
     scopeId: string,
     fallbackName?: string,
+    options?: {
+      throwIfBranchHasNoWarehouse?: boolean;
+    },
   ): Promise<WarehouseScope[]> {
     const normalizedId = scopeId?.toString().trim();
     if (!normalizedId) return [];
@@ -144,6 +147,9 @@ export class SettingsZonesService {
       )
         .toString()
         .trim();
+      if (options?.throwIfBranchHasNoWarehouse === false) {
+        return [];
+      }
       throw new BadRequestException(
         `No warehouse linked to branch "${branchName}". Create/link a warehouse for this branch before managing zones.`,
       );
@@ -246,6 +252,8 @@ export class SettingsZonesService {
     const scopeWarehouses = await this.resolveScopeWarehouses(
       tenant,
       normalizedScopeId,
+      undefined,
+      { throwIfBranchHasNoWarehouse: false },
     );
     const warehouseIds = scopeWarehouses.map((warehouse) => warehouse.id);
     if (warehouseIds.length === 0) return [];
@@ -279,6 +287,8 @@ export class SettingsZonesService {
       const scopeWarehouses = await this.resolveScopeWarehouses(
         tenant,
         scopeId,
+        undefined,
+        { throwIfBranchHasNoWarehouse: false },
       );
       const warehouseIds = scopeWarehouses.map((warehouse) => warehouse.id);
       if (warehouseIds.length === 0) {

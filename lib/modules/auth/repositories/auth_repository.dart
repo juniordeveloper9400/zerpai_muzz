@@ -18,6 +18,10 @@ class AuthRepository {
   static const _selectedEntityIdKey = 'selected_entity_id';
   static const _selectedTenantRouteSystemIdKey =
       'selected_tenant_route_system_id';
+  static const _selectedEntityNameKey = 'selected_entity_name';
+  static const _selectedEntityTypeKey = 'selected_entity_type';
+  static const _selectedOrgIdKey = 'selected_org_id';
+  static const _selectedBranchIdKey = 'selected_branch_id';
   static const _boxName = 'config';
 
   AuthRepository({required ApiClient apiClient}) : _apiClient = apiClient;
@@ -344,6 +348,10 @@ class AuthRepository {
       await _box.delete(_selectedTenantTypeKey);
       await _box.delete(_selectedEntityIdKey);
       await _box.delete(_selectedTenantRouteSystemIdKey);
+      await _box.delete(_selectedEntityNameKey);
+      await _box.delete(_selectedEntityTypeKey);
+      await _box.delete(_selectedOrgIdKey);
+      await _box.delete(_selectedBranchIdKey);
     } catch (e) {
       AppLogger.error('Failed to clear stored data', error: e, module: 'auth');
     }
@@ -386,14 +394,43 @@ class AuthRepository {
     required String type,
     String? routeSystemId,
     String? entityId,
+    String? entityName,
+    String? orgId,
+    String? branchId,
   }) async {
-    await _box.put(_selectedTenantIdKey, id.trim());
-    await _box.put(_selectedTenantTypeKey, type.trim());
+    final normalizedId = id.trim();
+    final normalizedType = type.trim().toUpperCase();
+    await _box.put(_selectedTenantIdKey, normalizedId);
+    await _box.put(_selectedTenantTypeKey, normalizedType);
     if (entityId != null && entityId.trim().isNotEmpty) {
       await _box.put(_selectedEntityIdKey, entityId.trim());
+    } else {
+      await _box.delete(_selectedEntityIdKey);
+    }
+    if (entityName != null && entityName.trim().isNotEmpty) {
+      await _box.put(_selectedEntityNameKey, entityName.trim());
+    } else {
+      await _box.delete(_selectedEntityNameKey);
+    }
+    if (normalizedType.isNotEmpty) {
+      await _box.put(_selectedEntityTypeKey, normalizedType);
+    } else {
+      await _box.delete(_selectedEntityTypeKey);
     }
     if (routeSystemId != null && routeSystemId.trim().isNotEmpty) {
       await _box.put(_selectedTenantRouteSystemIdKey, routeSystemId.trim());
+    } else {
+      await _box.delete(_selectedTenantRouteSystemIdKey);
+    }
+    if (orgId != null && orgId.trim().isNotEmpty) {
+      await _box.put(_selectedOrgIdKey, orgId.trim());
+    } else {
+      await _box.delete(_selectedOrgIdKey);
+    }
+    if (branchId != null && branchId.trim().isNotEmpty) {
+      await _box.put(_selectedBranchIdKey, branchId.trim());
+    } else {
+      await _box.delete(_selectedBranchIdKey);
     }
   }
 

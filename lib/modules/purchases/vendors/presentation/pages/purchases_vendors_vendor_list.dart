@@ -21,6 +21,7 @@ class _PurchasesVendorsVendorListScreenState
     extends ConsumerState<PurchasesVendorsVendorListScreen> {
   final TextEditingController _searchController = TextEditingController();
   final FocusNode _searchFocusNode = FocusNode();
+  final ScrollController _verticalScrollController = ScrollController();
 
   @override
   void initState() {
@@ -35,6 +36,7 @@ class _PurchasesVendorsVendorListScreenState
   void dispose() {
     _searchController.dispose();
     _searchFocusNode.dispose();
+    _verticalScrollController.dispose();
     super.dispose();
   }
 
@@ -239,7 +241,9 @@ class _PurchasesVendorsVendorListScreenState
       child: LayoutBuilder(
         builder: (context, constraints) {
           return Scrollbar(
+            controller: _verticalScrollController,
             child: SingleChildScrollView(
+              controller: _verticalScrollController,
               scrollDirection: Axis.vertical,
               child: SingleChildScrollView(
                 scrollDirection: Axis.horizontal,

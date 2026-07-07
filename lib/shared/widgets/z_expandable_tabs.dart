@@ -7,6 +7,8 @@ class ZExpandableTabs extends StatefulWidget {
   final List<Widget> children;
   final int initialIndex;
   final bool initiallyExpanded;
+  final bool showBorder;
+  final EdgeInsets contentPadding;
 
   const ZExpandableTabs({
     Key? key,
@@ -14,6 +16,8 @@ class ZExpandableTabs extends StatefulWidget {
     required this.children,
     this.initialIndex = 0,
     this.initiallyExpanded = false,
+    this.showBorder = true,
+    this.contentPadding = const EdgeInsets.all(16),
   }) : super(key: key);
 
   @override
@@ -35,7 +39,9 @@ class _ZExpandableTabsState extends State<ZExpandableTabs> {
   Widget build(BuildContext context) {
     return Container(
       decoration: BoxDecoration(
-        border: Border.all(color: AppTheme.borderLight),
+        border: widget.showBorder
+            ? Border.all(color: AppTheme.borderLight)
+            : null,
         borderRadius: BorderRadius.circular(8),
       ),
       child: Column(
@@ -100,7 +106,7 @@ class _ZExpandableTabsState extends State<ZExpandableTabs> {
           if (_isExpanded) ...[
             const Divider(height: 1, color: AppTheme.borderLight),
             Padding(
-              padding: const EdgeInsets.all(16),
+              padding: widget.contentPadding,
               child: widget.children[_activeIndex],
             ),
           ],

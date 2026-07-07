@@ -502,6 +502,78 @@ class SalesOrderApiService {
     }
   }
 
+  Future<Map<String, dynamic>> getInvoiceById(String id) async {
+    try {
+      final response = await _apiClient.get('/sales/invoices/$id');
+      if (response.statusCode == 200) {
+        final responseData = response.data;
+        if (responseData is Map<String, dynamic>) {
+          final payload = responseData['data'];
+          if (payload is Map<String, dynamic>) {
+            return payload;
+          }
+          return responseData;
+        }
+        throw Exception('Invalid sales invoice response');
+      }
+      throw Exception('Sales invoice not found');
+    } catch (e) {
+      throw Exception('Error fetching sales invoice: $e');
+    }
+  }
+
+  Future<List<Map<String, dynamic>>> getInvoices() async {
+    try {
+      final response = await _apiClient.get('/sales/invoices');
+      if (response.statusCode == 200) {
+        final responseData = response.data;
+        final List<dynamic> data = responseData is List
+            ? responseData
+            : (responseData is Map<String, dynamic> &&
+                    responseData['data'] is List)
+                ? responseData['data'] as List
+                : <dynamic>[];
+        return data
+            .whereType<Map>()
+            .map((item) => Map<String, dynamic>.from(item))
+            .toList();
+      }
+      throw Exception('Failed to load invoices');
+    } catch (e) {
+      throw Exception('Error fetching invoices: $e');
+    }
+  }
+
+  Future<List<SalesOrder>> getSalesInvoices() async {
+    final invoices = await getInvoices();
+    return invoices
+        .map(_mapInvoiceToSalesOrderJson)
+        .map(SalesOrder.fromJson)
+        .toList();
+  }
+
+  Map<String, dynamic> _mapInvoiceToSalesOrderJson(
+    Map<String, dynamic> invoice,
+  ) {
+    final customer = invoice['customer'];
+    final customerMap = customer is Map
+        ? Map<String, dynamic>.from(customer)
+        : null;
+    return {
+      ...invoice,
+      'sale_number': invoice['invoice_number'] ?? invoice['sale_number'],
+      'sale_date': invoice['invoice_date'] ?? invoice['sale_date'],
+      'sub_total': invoice['subtotal'] ?? invoice['sub_total'] ?? 0,
+      'total': invoice['grand_total'] ?? invoice['total'] ?? 0,
+      'tax_total': invoice['tax_total'] ?? 0,
+      'discount_total': invoice['discount_total'] ?? 0,
+      'document_type': invoice['document_type'] ?? 'invoice',
+      'customer': customerMap,
+      'customer_name': customerMap?['display_name'],
+      'sales_order_id': invoice['sales_order_id'],
+    };
+  }
+
   Future<SalesOrder> createSalesOrder(SalesOrder sale) async {
     try {
       final payload = sale.toJson();
@@ -608,4 +680,45 @@ class SalesOrderApiService {
       throw Exception('Error creating payment link: $e');
     }
   }
+
+  Future<Map<String, dynamic>> createInvoice(Map<String, dynamic> payload) async {
+    try {
+      final response = await _apiClient.post('/sales/invoices', data: payload);
+      if (response.statusCode == 201 || response.statusCode == 200) {
+        final responseData = response.data;
+        if (responseData is Map<String, dynamic>) {
+          final data = responseData['data'];
+          if (data is Map<String, dynamic>) {
+            return data;
+          }
+          return responseData;
+        }
+        return <String, dynamic>{};
+      }
+      throw Exception('Failed to create invoice');
+    } catch (e) {
+      throw Exception('Error creating invoice: $e');
+    }
+  }
+
+  Future<Map<String, dynamic>> updateInvoice(String id, Map<String, dynamic> payload) async {
+    try {
+      final response = await _apiClient.put('/sales/invoices/$id', data: payload);
+      if (response.statusCode == 201 || response.statusCode == 200) {
+        final responseData = response.data;
+        if (responseData is Map<String, dynamic>) {
+          final data = responseData['data'];
+          if (data is Map<String, dynamic>) {
+            return data;
+          }
+          return responseData;
+        }
+        return <String, dynamic>{};
+      }
+      throw Exception('Failed to update invoice');
+    } catch (e) {
+      throw Exception('Error updating invoice: $e');
+    }
+  }
 }
+

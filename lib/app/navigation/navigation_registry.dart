@@ -35,12 +35,6 @@ class NavigationRegistry {
           createRoute: AppRoutes.itemMappingCreate,
           permissionKey: 'item_mapping',
         ),
-        AppNavItem(
-          label: 'Item Trade Setup',
-          listRoute: AppRoutes.itemTradeSetup,
-          createRoute: AppRoutes.itemTradeSetupCreate,
-          permissionKey: 'item_trade_setup',
-        ),
       ],
     ),
     AppModule(
@@ -191,6 +185,24 @@ class NavigationRegistry {
       ],
     ),
     AppModule(
+      id: 'procurement',
+      label: 'Procurement',
+      icon: LucideIcons.clipboardList,
+      items: [
+        AppNavItem(
+          label: 'Purchase Requests',
+          listRoute: AppRoutes.procurementPurchaseRequests,
+          createRoute: AppRoutes.procurementPurchaseRequestsCreate,
+        ),
+        AppNavItem(
+          label: 'Approvals',
+          listRoute: AppRoutes.procurementApprovals,
+          createRoute: AppRoutes.procurementApprovals,
+          showAdd: false,
+        ),
+      ],
+    ),
+    AppModule(
       id: 'purchases',
       label: 'Purchases',
       icon: LucideIcons.truck,
@@ -226,6 +238,12 @@ class NavigationRegistry {
           permissionKey: 'purchase_receives',
         ),
         AppNavItem(
+          label: 'Purchase Returns',
+          listRoute: AppRoutes.purchaseReturns,
+          createRoute: AppRoutes.purchaseReturnsCreate,
+          permissionKey: 'purchase_returns',
+        ),
+        AppNavItem(
           label: 'Bills',
           listRoute: AppRoutes.bills,
           createRoute: AppRoutes.billsCreate,
@@ -248,24 +266,6 @@ class NavigationRegistry {
           listRoute: AppRoutes.vendorCredits,
           createRoute: AppRoutes.vendorCreditsCreate,
           permissionKey: 'vendor_credits',
-        ),
-      ],
-    ),
-    AppModule(
-      id: 'procurement',
-      label: 'Procurement',
-      icon: LucideIcons.clipboardList,
-      items: [
-        AppNavItem(
-          label: 'Purchase Requests',
-          listRoute: AppRoutes.procurementPurchaseRequests,
-          createRoute: AppRoutes.procurementPurchaseRequestsCreate,
-        ),
-        AppNavItem(
-          label: 'Approvals',
-          listRoute: AppRoutes.procurementApprovals,
-          createRoute: AppRoutes.procurementApprovals,
-          showAdd: false,
         ),
       ],
     ),

@@ -23,6 +23,14 @@ class FormulationSection extends StatelessWidget {
     required this.onBrandChange,
     required this.brandOptions,
     this.onManageBrandsTap,
+    required this.packSizeValue,
+    required this.onPackSizeChanged,
+    required this.packSizeOptions,
+    required this.packSizeDisplayLabelForId,
+    this.onManagePackSizesTap,
+    required this.lockUnitPackValue,
+    required this.onLockUnitPackChanged,
+    required this.lockUnitPackCtrl,
     required this.upcCtrl,
     required this.eanCtrl,
     required this.mpnCtrl,
@@ -63,6 +71,15 @@ class FormulationSection extends StatelessWidget {
   final ValueChanged<String?> onBrandChange;
   final List<dynamic> brandOptions;
   final VoidCallback? onManageBrandsTap;
+
+  final String? packSizeValue;
+  final ValueChanged<String?> onPackSizeChanged;
+  final List<dynamic> packSizeOptions;
+  final String Function(String id) packSizeDisplayLabelForId;
+  final VoidCallback? onManagePackSizesTap;
+  final String? lockUnitPackValue;
+  final ValueChanged<String?> onLockUnitPackChanged;
+  final TextEditingController lockUnitPackCtrl;
 
   final TextEditingController upcCtrl;
   final TextEditingController eanCtrl;
@@ -135,6 +152,16 @@ class FormulationSection extends StatelessWidget {
             child: zerpaiTextField(controller: isbnCtrl, hint: 'Enter ISBN'),
           ),
         ),
+
+        _twoFieldRow(
+          _labeledField(label: 'Pack Size', child: _packSizeDropdown()),
+          _labeledField(
+            label: 'Lock Unit Pack',
+            tooltip:
+                'Sets a fixed unit pack for purchase and opening stock, making those fields read-only in transactions. Example: If set to 10, purchases will be fixed at 10 units per pack and cannot be edited.',
+            child: _lockUnitPackDropdown(),
+          ),
+        ),
       ],
     );
   }
@@ -146,6 +173,86 @@ class FormulationSection extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [left, const SizedBox(width: 64), right],
       ),
+    );
+  }
+
+  Widget _packSizeDropdown() {
+    return _packStyleDropdown(
+      value: packSizeValue,
+      hint: 'Select or add pack size',
+      onChanged: onPackSizeChanged,
+    );
+  }
+
+  Widget _lockUnitPackDropdown() {
+    return _packStyleDropdown(
+      value: lockUnitPackValue,
+      hint: 'Select or add lock unit pack',
+      onChanged: onLockUnitPackChanged,
+    );
+  }
+
+  Widget _packStyleDropdown({
+    required String? value,
+    required String hint,
+    required ValueChanged<String?> onChanged,
+  }) {
+    return FormDropdown<String>(
+      value: value,
+      items: packSizeOptions
+          .map((pack) => (pack['id'] ?? '').toString().trim())
+          .where((id) => id.isNotEmpty)
+          .toList(),
+      hint: hint,
+      onChanged: onChanged,
+      showSettings: true,
+      settingsLabel: 'Manage Pack Sizes',
+      onSettingsTap: onManagePackSizesTap,
+      displayStringForValue: packSizeDisplayLabelForId,
+      searchStringForValue: (value) =>
+          packSizeDisplayLabelForId(value).toLowerCase(),
+      itemBuilder: (id, isSelected, isHovered) {
+        final label = packSizeDisplayLabelForId(id);
+        return Container(
+          height: 36,
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          alignment: Alignment.centerLeft,
+          decoration: BoxDecoration(
+            color: isHovered
+                ? AppTheme.primaryBlueDark
+                : isSelected
+                ? AppTheme.infoBg
+                : Colors.transparent,
+          ),
+          child: Row(
+            children: [
+              Expanded(
+                child: Text(
+                  label,
+                  style: TextStyle(
+                    fontSize: 13,
+                    color: isHovered
+                        ? Colors.white
+                        : isSelected
+                        ? AppTheme.primaryBlueDark
+                        : AppTheme.textPrimary,
+                    fontWeight:
+                        isSelected ? FontWeight.w500 : FontWeight.normal,
+                  ),
+                ),
+              ),
+              if (isSelected)
+                Icon(
+                  Icons.check,
+                  size: 16,
+                  color: isHovered
+                      ? Colors.white
+                      : AppTheme.primaryBlueDark,
+                ),
+            ],
+          ),
+        );
+      },
     );
   }
 

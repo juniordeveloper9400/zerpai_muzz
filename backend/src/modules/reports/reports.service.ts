@@ -3,6 +3,7 @@ import { SupabaseService } from "../supabase/supabase.service";
 import { db } from "../../db/db";
 import { sql } from "drizzle-orm";
 import { TenantContext } from "../../common/middleware/tenant.middleware";
+import { canTenantReadAccount } from "../../common/account-visibility.util";
 
 type AuditLogsParams = {
   page?: number;
@@ -20,6 +21,102 @@ type AuditLogsParams = {
 @Injectable()
 export class ReportsService {
   constructor(private readonly supabaseService: SupabaseService) {}
+
+  private async resolveDashboardEntityScope(tenant: TenantContext): Promise<{
+    entityIds: string[];
+    scopeLabel: string;
+    entityBreakdown: Array<{
+      entityId: string;
+      entityName: string;
+      entityType: "ORG" | "BRANCH";
+      place: string;
+    }>;
+  }> {
+    const supabase = this.supabaseService.getClient();
+    const currentEntityId = tenant.entityId?.toString().trim() || "";
+
+    if (!currentEntityId) {
+      return { entityIds: [], scopeLabel: "No entity selected", entityBreakdown: [] };
+    }
+
+    const { data: selectedEntity } = await supabase
+      .from("organisation_branch_master")
+      .select("id, type, ref_id, parent_id")
+      .eq("id", currentEntityId)
+      .maybeSingle();
+    const entityRows: Array<{ id: string; type: "ORG" | "BRANCH"; ref_id: string; parent_id: string | null }> =
+      selectedEntity ? [selectedEntity as any] : [];
+
+    const orgRefIds = entityRows
+      .filter((row) => row.type === "ORG")
+      .map((row) => row.ref_id)
+      .filter(Boolean);
+    const branchRefIds = entityRows
+      .filter((row) => row.type === "BRANCH")
+      .map((row) => row.ref_id)
+      .filter(Boolean);
+
+    const orgMap = new Map<string, { name: string; place: string }>();
+    const branchMap = new Map<string, { name: string; place: string }>();
+
+    if (orgRefIds.length > 0) {
+      const { data } = await supabase
+        .from("organization")
+        .select("id, name, place, city")
+        .in("id", orgRefIds);
+      for (const row of data ?? []) {
+        orgMap.set(String((row as any).id), {
+          name: String((row as any).name ?? "Organization"),
+          place: String((row as any).place ?? (row as any).city ?? "").trim(),
+        });
+      }
+    }
+
+    if (branchRefIds.length > 0) {
+      const { data } = await supabase
+        .from("branches")
+        .select("id, name, place, city")
+        .in("id", branchRefIds);
+      for (const row of data ?? []) {
+        branchMap.set(String((row as any).id), {
+          name: String((row as any).name ?? "Branch"),
+          place: String((row as any).place ?? (row as any).city ?? "").trim(),
+        });
+      }
+    }
+
+    const entityBreakdown = entityRows.map((row) => {
+      if (row.type === "ORG") {
+        const meta = orgMap.get(row.ref_id) ?? { name: "Organization", place: "" };
+        return {
+          entityId: row.id,
+          entityName: meta.name,
+          entityType: "ORG" as const,
+          place: meta.place,
+        };
+      }
+      const meta = branchMap.get(row.ref_id) ?? { name: "Branch", place: "" };
+      return {
+        entityId: row.id,
+        entityName: meta.name,
+        entityType: "BRANCH" as const,
+        place: meta.place,
+      };
+    });
+
+    const scopeLabel =
+      entityRows.length == 0
+        ? "No scope"
+        : entityRows[0].type === "BRANCH"
+          ? "Branch Scope"
+          : "Organization Scope";
+
+    return {
+      entityIds: entityRows.map((row) => row.id),
+      scopeLabel,
+      entityBreakdown,
+    };
+  }
 
   private getErrorMessage(error: unknown): string {
     if (!error || typeof error !== "object") {
@@ -90,23 +187,52 @@ export class ReportsService {
 
   async getDashboardSummary(tenant: TenantContext) {
     const supabase = this.supabaseService.getClient();
+    const scope = await this.resolveDashboardEntityScope(tenant);
+    if (scope.entityIds.length === 0) {
+      return {
+        receivables: 0,
+        payables: 0,
+        cashOnHand: 0,
+        purchaseReceivablesAmount: 0,
+        billsTotalAmount: 0,
+        picklistsCount: 0,
+        packagesCount: 0,
+        salesInvoicesCount: 0,
+        salesInvoicesAmount: 0,
+        salesOrdersAmount: 0,
+        purchaseOrdersAmount: 0,
+        salesTrend: [],
+        topCustomers: [],
+        topItems: [],
+        scopeLabel: "No scope",
+        entityBreakdown: [],
+      };
+    }
 
-    // 1. Get Accounts Summary (Receivables/Payables)
-    const { data: accounts, error: accError } = await supabase
-      .from("accounts")
-      .select("id, account_type, user_account_name")
-      .eq("entity_id", tenant.entityId);
-
-    if (accError) throw accError;
-
-    // 2. Get Transaction Balances
+    // 1. Get Transaction Balances
     const txQuery = supabase
       .from("account_transactions")
       .select("account_id, debit, credit")
-      .eq("entity_id", tenant.entityId);
+      .in("entity_id", scope.entityIds);
 
     const { data: txs, error: txError } = await txQuery;
     if (txError) throw txError;
+
+    const accountIds = Array.from(
+      new Set((txs ?? []).map((tx) => tx.account_id).filter(Boolean)),
+    );
+    let accounts: any[] = [];
+    if (accountIds.length > 0) {
+      const { data: accountRows, error: accError } = await supabase
+        .from("accounts")
+        .select("id, entity_id, account_type, user_account_name, system_account_name")
+        .in("id", accountIds);
+
+      if (accError) throw accError;
+      accounts = (accountRows ?? []).filter((account) =>
+        canTenantReadAccount(account, tenant),
+      );
+    }
 
     const balances = new Map<string, number>();
     txs?.forEach((tx) => {
@@ -139,7 +265,7 @@ export class ReportsService {
     const salesTrendQuery = supabase
       .from("account_transactions")
       .select("transaction_date, credit")
-      .eq("entity_id", tenant.entityId);
+      .in("entity_id", scope.entityIds);
 
     const { data: salesTrend, error: salesError } = await salesTrendQuery
       .gte("transaction_date", thirtyDaysAgo.toISOString())
@@ -162,7 +288,7 @@ export class ReportsService {
     const topCustomersQuery = supabase
       .from("account_transactions")
       .select("contact_id, contact_type, credit")
-      .eq("entity_id", tenant.entityId);
+      .in("entity_id", scope.entityIds);
 
     const { data: topCustomersData, error: customerError } =
       await topCustomersQuery
@@ -192,7 +318,7 @@ export class ReportsService {
           .from("customers")
           .select("display_name")
           .eq("id", id)
-          .eq("entity_id", tenant.entityId)
+          .in("entity_id", scope.entityIds)
           .single();
         return {
           name: data?.display_name || "Unknown Customer",
@@ -207,6 +333,10 @@ export class ReportsService {
       stockOnHand: number;
     }> = [];
     try {
+      const entityIdList = sql.join(
+        scope.entityIds.map((entityId) => sql`${entityId}::uuid`),
+        sql`, `,
+      );
       const topItemsQuery = sql`
         SELECT
           p.id as "id",
@@ -214,7 +344,7 @@ export class ReportsService {
           COALESCE(SUM(oi.qty - COALESCE(oi.reserved_qty, 0)), 0) as "stockOnHand"
         FROM batch_stock_layers oi
         JOIN products p ON oi.product_id = p.id
-        WHERE oi.entity_id = ${tenant.entityId}
+        WHERE oi.entity_id IN (${entityIdList})
         GROUP BY p.id, p.product_name
         HAVING COALESCE(SUM(oi.qty - COALESCE(oi.reserved_qty, 0)), 0) > 0
         ORDER BY "stockOnHand" DESC, p.product_name ASC
@@ -240,7 +370,7 @@ export class ReportsService {
         const { data: inventoryRows, error: inventoryError } = await supabase
           .from("batch_stock_layers")
           .select("product_id, qty, reserved_qty")
-          .eq("entity_id", tenant.entityId);
+          .in("entity_id", scope.entityIds);
 
         if (inventoryError) {
           throw inventoryError;
@@ -299,13 +429,93 @@ export class ReportsService {
       }
     }
 
+    const { data: purchaseReceiveBatchRows } = await supabase
+      .from("purchase_receive_item_batches")
+      .select("quantity, foc_qty, ptr, entity_id")
+      .in("entity_id", scope.entityIds);
+
+    const purchaseReceivablesAmount = (purchaseReceiveBatchRows ?? []).reduce(
+      (sum, row) => {
+        const qty = Number((row as any).quantity ?? 0);
+        const foc = Number((row as any).foc_qty ?? 0);
+        const rate = Number((row as any).ptr ?? 0);
+        return sum + (qty + foc) * rate;
+      },
+      0,
+    );
+
+    const { data: billsRows } = await supabase
+      .from("bills")
+      .select("grand_total, is_delete, entity_id")
+      .in("entity_id", scope.entityIds)
+      .eq("is_delete", false);
+    const billsTotalAmount = (billsRows ?? []).reduce(
+      (sum, row) => sum + Number((row as any).grand_total ?? 0),
+      0,
+    );
+
+    const { count: picklistsCount } = await supabase
+      .from("picklist_master")
+      .select("id", { count: "exact", head: true })
+      .in("entity_id", scope.entityIds)
+      .eq("is_delete", false);
+
+    const { count: packagesCount } = await supabase
+      .from("inventory_packages")
+      .select("id", { count: "exact", head: true })
+      .in("entity_id", scope.entityIds)
+      .eq("is_delete", false);
+
+    const { data: salesInvoiceRows } = await supabase
+      .from("sales_orders")
+      .select("total, document_type, is_delete, entity_id")
+      .in("entity_id", scope.entityIds)
+      .eq("is_delete", false)
+      .in("document_type", ["invoice", "sales_invoice"]);
+    const salesInvoicesCount = (salesInvoiceRows ?? []).length;
+    const salesInvoicesAmount = (salesInvoiceRows ?? []).reduce(
+      (sum, row) => sum + Number((row as any).total ?? 0),
+      0,
+    );
+
+    const { data: salesOrderRows } = await supabase
+      .from("sales_orders")
+      .select("total, document_type, is_delete, entity_id")
+      .in("entity_id", scope.entityIds)
+      .eq("is_delete", false)
+      .in("document_type", ["order", "sales_order"]);
+    const salesOrdersAmount = (salesOrderRows ?? []).reduce(
+      (sum, row) => sum + Number((row as any).total ?? 0),
+      0,
+    );
+
+    const { data: purchaseOrderRows } = await supabase
+      .from("purchase_orders")
+      .select("total, is_delete, entity_id")
+      .in("entity_id", scope.entityIds)
+      .eq("is_delete", false);
+    const purchaseOrdersAmount = (purchaseOrderRows ?? []).reduce(
+      (sum, row) => sum + Number((row as any).total ?? 0),
+      0,
+    );
+
     return {
       receivables: totalReceivables,
       payables: totalPayables,
       cashOnHand: cashOnHand,
+      purchaseReceivablesAmount,
+      billsTotalAmount,
+      picklistsCount: picklistsCount ?? 0,
+      packagesCount: packagesCount ?? 0,
+      salesInvoicesCount,
+      salesInvoicesAmount,
+      salesOrdersAmount,
+      purchaseOrdersAmount,
       salesTrend: trendData,
       topCustomers,
       topItems,
+      scopeLabel: scope.scopeLabel,
+      entityBreakdown: scope.entityBreakdown,
     };
   }
 
@@ -653,10 +863,16 @@ export class ReportsService {
     if (params.tables?.length) query = query.in("table_name", params.tables);
     if (params.actions?.length) query = query.in("action", params.actions);
     if (params.fromDate) {
-      query = query.gte("created_at", new Date(params.fromDate).toISOString());
+      const fromDate = params.fromDate.includes("T")
+        ? new Date(params.fromDate)
+        : new Date(`${params.fromDate}T00:00:00.000Z`);
+      query = query.gte("created_at", fromDate.toISOString());
     }
     if (params.toDate) {
-      query = query.lte("created_at", new Date(params.toDate).toISOString());
+      const toDate = params.toDate.includes("T")
+        ? new Date(params.toDate)
+        : new Date(`${params.toDate}T23:59:59.999Z`);
+      query = query.lte("created_at", toDate.toISOString());
     }
 
     if (params.scope == "archived") {

@@ -304,11 +304,17 @@ class _DemandPoolDialogState extends ConsumerState<_DemandPoolDialog> {
   Future<void> _loadDemandPool() async {
     try {
       final supabase = Supabase.instance.client;
-      final response = await supabase
+      final entityState = ref.read(entityProvider);
+      var query = supabase
           .from('demand_pool')
           .select('id, entity_id, product_id, required_qty, planned_qty, ordered_qty, received_qty, pending_qty, status, preferred_vendor_id, products(product_name), sales_orders(sale_number, sale_date, customers(display_name)), vendors!preferred_vendor_id(display_name)')
-          .neq('status', 'FULFILLED')
-          .order('created_at');
+          .neq('status', 'FULFILLED');
+
+      if (entityState.entityId != null) {
+        query = query.eq('entity_id', entityState.entityId!);
+      }
+
+      final response = await query.order('created_at');
 
       if (!mounted) return;
       setState(() {

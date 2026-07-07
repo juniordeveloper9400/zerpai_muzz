@@ -100,12 +100,6 @@ const ROUTE_TABLE_MAP: RouteEntry[] = [
     module: "settings",
   },
   {
-    pattern: /\/branches\/[0-9a-fA-F-]{36}/,
-    table: "branches",
-    module: "settings",
-  },
-  { pattern: /^\/api\/v1\/branches$/, table: "branches", module: "settings" },
-  {
     pattern: /\/users\/[0-9a-fA-F-]{36}\/location-access/,
     table: "users",
     module: "settings",
@@ -139,15 +133,14 @@ export class AuditInterceptor implements NestInterceptor {
   constructor(private readonly supabaseService: SupabaseService) {}
 
   private resolveOrgId(request: any): string {
-    return (
+    const value =
       request?.tenantContext?.orgId?.toString().trim() ||
       (request?.headers?.["x-org-id"] as string | undefined)
         ?.toString()
         .trim() ||
       request?.query?.org_id?.toString().trim() ||
-      request?.body?.org_id?.toString().trim() ||
-      "00000000-0000-0000-0000-000000000000"
-    );
+      request?.body?.org_id?.toString().trim();
+    return value && UUID_RE.test(value) ? value : "";
   }
 
   private resolveBranchId(request: any): string | null {
@@ -200,7 +193,10 @@ export class AuditInterceptor implements NestInterceptor {
         ?.toString()
         .trim() ||
       (request.user?.sub as string | undefined)?.toString().trim() ||
-      "00000000-0000-0000-0000-000000000000";
+      "";
+    if (!UUID_RE.test(userId) || !UUID_RE.test(orgId)) {
+      return next.handle();
+    }
     const actorName: string =
       (request.headers?.["x-actor-name"] as string | undefined)
         ?.toString()
@@ -213,7 +209,7 @@ export class AuditInterceptor implements NestInterceptor {
         tap(() => {
           this.writeAuditLog({
             table_name: "api_actions",
-            record_id: recordId ?? "00000000-0000-0000-0000-000000000000",
+            record_id: recordId ?? userId,
             action: method,
             old_values: null,
             new_values: {
@@ -279,7 +275,7 @@ export class AuditInterceptor implements NestInterceptor {
           const createdId =
             this.extractCreatedId(responseBody) ??
             recordId ??
-            "00000000-0000-0000-0000-000000000000";
+            userId;
           this.writeAuditLog({
             table_name: entry.table,
             record_id: createdId,

@@ -1,6 +1,188 @@
 part of '../pages/items_item_create.dart';
 
 extension _ItemCreateTabs on _ItemCreateScreenState {
+  String _packSizeId(Map<String, dynamic> pack) =>
+      (pack['id'] ?? '').toString().trim();
+
+  String _packSizeDisplayLabel(Map<String, dynamic> pack) {
+    final packName = (pack['pack_name'] ?? '').toString().trim();
+    final unitPack = (pack['unit_pack'] ?? '').toString().trim();
+    if (packName.isEmpty) return unitPack;
+    if (unitPack.isEmpty) return packName;
+    return '$packName - $unitPack';
+  }
+
+  Map<String, dynamic>? _findPackSizeById(
+    ItemsState itemsState,
+    String? id,
+  ) {
+    final normalized = id?.trim() ?? '';
+    if (normalized.isEmpty) return null;
+    for (final pack in itemsState.packSizes) {
+      if (_packSizeId(pack) == normalized) {
+        return pack;
+      }
+    }
+    return null;
+  }
+
+  Map<String, dynamic>? _findPackSizeByDisplayValue(
+    ItemsState itemsState,
+    String? displayValue,
+  ) {
+    final normalized = displayValue?.trim() ?? '';
+    if (normalized.isEmpty) return null;
+    for (final pack in itemsState.packSizes) {
+      if (_packSizeDisplayLabel(pack).toLowerCase() == normalized.toLowerCase()) {
+        return pack;
+      }
+    }
+    return null;
+  }
+
+  Map<String, dynamic>? _findPackSizeByName(
+    ItemsState itemsState,
+    String? packName,
+  ) {
+    final normalized = packName?.trim() ?? '';
+    if (normalized.isEmpty) return null;
+    for (final pack in itemsState.packSizes) {
+      if ((pack['pack_name'] ?? '').toString().trim().toLowerCase() ==
+          normalized.toLowerCase()) {
+        return pack;
+      }
+    }
+    return null;
+  }
+
+  Map<String, dynamic>? _findPackSizeByUnitPack(
+    ItemsState itemsState,
+    String? unitPack,
+  ) {
+    final normalized = unitPack?.trim() ?? '';
+    if (normalized.isEmpty) return null;
+    for (final pack in itemsState.packSizes) {
+      if ((pack['unit_pack'] ?? '').toString().trim() == normalized) {
+        return pack;
+      }
+    }
+    return null;
+  }
+
+  List<Map<String, dynamic>> _packSizeOptions(ItemsState itemsState) {
+    final packs = itemsState.packSizes
+        .where((pack) => _packSizeId(pack).isNotEmpty)
+        .toList();
+    if (selectedPackSize != null && selectedPackSize!.trim().isNotEmpty) {
+      final existingPack = _findPackSizeById(itemsState, selectedPackSize) ??
+          _findPackSizeByDisplayValue(itemsState, selectedPackSize) ??
+          _findPackSizeByName(itemsState, selectedPackSize);
+      if (existingPack != null) {
+        packs.add(existingPack);
+      }
+    }
+    final deduped = <String, Map<String, dynamic>>{};
+    for (final pack in packs) {
+      final id = _packSizeId(pack);
+      if (id.isNotEmpty) {
+        deduped[id] = pack;
+      }
+    }
+    return deduped.values.toList();
+  }
+
+  String? _packSizeDisplayValue(ItemsState itemsState) {
+    final raw = selectedPackSize?.trim() ?? '';
+    if (raw.isEmpty) return null;
+    final pack = _findPackSizeById(itemsState, raw) ??
+        _findPackSizeByDisplayValue(itemsState, raw) ??
+        _findPackSizeByName(itemsState, raw);
+    if (pack != null) return _packSizeId(pack);
+    return raw;
+  }
+
+  void _onPackSizeChanged(ItemsState itemsState, String? value) {
+    updateState(() {
+      final text = value?.trim() ?? '';
+      if (text.isEmpty) {
+        selectedPackSize = null;
+        return;
+      }
+      final pack = _findPackSizeById(itemsState, text) ??
+          _findPackSizeByDisplayValue(itemsState, text);
+      if (pack != null) {
+        selectedPackSize = _packSizeId(pack);
+        return;
+      }
+      final namePack = _findPackSizeByName(itemsState, text);
+      if (namePack != null) {
+        selectedPackSize = _packSizeId(namePack);
+        return;
+      }
+      selectedPackSize = text;
+    });
+  }
+
+  String? _lockUnitPackDisplayValue(ItemsState itemsState) {
+    final raw = selectedLockUnitPack?.trim() ?? lockUnitPackCtrl.text.trim();
+    if (raw.isEmpty) return null;
+    final selectedPack = _findPackSizeById(itemsState, raw);
+    if (selectedPack != null) return _packSizeId(selectedPack);
+    final pack = _findPackSizeByUnitPack(itemsState, raw);
+    if (pack != null) return _packSizeId(pack);
+    return raw;
+  }
+
+  void _onLockUnitPackChanged(ItemsState itemsState, String? value) {
+    updateState(() {
+      final text = value?.trim() ?? '';
+      if (text.isEmpty) {
+        selectedLockUnitPack = null;
+        lockUnitPackCtrl.clear();
+        return;
+      }
+      final pack = _findPackSizeById(itemsState, text) ??
+          _findPackSizeByDisplayValue(itemsState, text) ??
+          _findPackSizeByName(itemsState, text);
+      if (pack != null) {
+        selectedLockUnitPack = _packSizeId(pack);
+        lockUnitPackCtrl.text = (pack['unit_pack'] ?? '').toString().trim();
+        return;
+      }
+      selectedLockUnitPack = text;
+      lockUnitPackCtrl.text = text;
+    });
+  }
+
+  Future<void> _openPackSizeDialog(ItemsState itemsState) async {
+    final controller = ref.read(itemsControllerProvider.notifier);
+    final selected = await showDialog<Map<String, dynamic>>(
+      context: context,
+      builder: (_) => ManagePackSizesDialog(
+        packSizes: itemsState.packSizes,
+        onCreatePackSize: controller.createProductPackSize,
+        initialPackSize: (() {
+          final pack = _findPackSizeById(itemsState, selectedPackSize) ??
+              _findPackSizeByDisplayValue(itemsState, selectedPackSize) ??
+              _findPackSizeByName(itemsState, selectedPackSize);
+          if (pack != null) return _packSizeDisplayLabel(pack);
+          return selectedPackSize;
+        })(),
+      ),
+    );
+    if (selected == null) return;
+    final packName = (selected['pack_name'] ?? '').toString().trim();
+    final unitPack = (selected['unit_pack'] ?? '').toString().trim();
+    if (packName.isEmpty) return;
+    updateState(() {
+      selectedPackSize = _packSizeId(selected);
+      if ((selectedLockUnitPack?.trim().isNotEmpty ?? false) &&
+          selectedLockUnitPack?.trim() == _packSizeId(selected)) {
+        lockUnitPackCtrl.text = unitPack;
+      }
+    });
+  }
+
   Widget _buildTabsCard(ItemsState itemsState) {
     return Container(
       margin: const EdgeInsets.fromLTRB(20, 0, 20, 20),
@@ -156,9 +338,14 @@ extension _ItemCreateTabs on _ItemCreateScreenState {
       onCreateBuyingRule: controller.createBuyingRule,
       initialDrugSchedule: scheduleOfDrugId,
       onDrugScheduleChanged: (v) => updateState(() => scheduleOfDrugId = v),
+      initialProductType: productTypeId,
+      onProductTypeChanged: (v) => updateState(() => productTypeId = v),
       drugScheduleOptions: itemsState.drugSchedules,
+      productTypeOptions: itemsState.productTypes,
       onSyncDrugSchedules: controller.syncDrugSchedules,
+      onSyncProductTypes: controller.syncProductTypes,
       onCreateDrugSchedule: controller.createDrugSchedule,
+      onCreateProductType: controller.createProductType,
       contentOptions: itemsState.contents,
       onSyncContents: controller.syncContents,
       onCreateContent: controller.createContent,
@@ -181,6 +368,9 @@ extension _ItemCreateTabs on _ItemCreateScreenState {
       },
       onDrugScheduleSearch: (q) async {
         return await controller.searchDrugSchedules(q);
+      },
+      onProductTypeSearch: (q) async {
+        return await controller.searchProductTypes(q);
       },
     );
   }
@@ -260,6 +450,18 @@ extension _ItemCreateTabs on _ItemCreateScreenState {
         onCreateOne: controller.createBrand,
         onSelect: (v) => updateState(() => brandId = v),
       ),
+      packSizeValue: _packSizeDisplayValue(itemsState),
+      onPackSizeChanged: (v) => _onPackSizeChanged(itemsState, v),
+      packSizeOptions: _packSizeOptions(itemsState),
+      packSizeDisplayLabelForId: (id) {
+        final pack = _findPackSizeById(itemsState, id);
+        if (pack != null) return _packSizeDisplayLabel(pack);
+        return id;
+      },
+      onManagePackSizesTap: () => _openPackSizeDialog(itemsState),
+      lockUnitPackValue: _lockUnitPackDisplayValue(itemsState),
+      onLockUnitPackChanged: (v) => _onLockUnitPackChanged(itemsState, v),
+      lockUnitPackCtrl: lockUnitPackCtrl,
       upcCtrl: upcCtrl,
       eanCtrl: eanCtrl,
       mpnCtrl: mpnCtrl,
@@ -325,6 +527,8 @@ extension _ItemCreateTabs on _ItemCreateScreenState {
       onCurrencyChange: (v) => updateState(() => purchaseCurrency = v ?? 'INR'),
       accountValue: purchaseAccountId,
       onAccountChanged: (v) => updateState(() => purchaseAccountId = v),
+      repValue: repId,
+      onRepChanged: (v) => updateState(() => repId = v),
       preferredVendor: preferredVendorId,
       onVendorChanged: (v) => updateState(() => preferredVendorId = v),
       purchasable: purchasable,
@@ -333,6 +537,7 @@ extension _ItemCreateTabs on _ItemCreateScreenState {
       zerpaiTextField: _zerpaiTextField,
       zerpaiDropdown: _zerpaiDropdown,
       accountOptions: itemsState.accounts,
+      repOptions: itemsState.reps,
       vendorOptions: itemsState.vendors,
       costPriceError: itemsState.validationErrors['costPrice'],
       accountError: itemsState.validationErrors['purchaseAccountId'],
@@ -344,6 +549,39 @@ extension _ItemCreateTabs on _ItemCreateScreenState {
         final results = await controller.searchVendors(query);
         return results.map((v) => v['id'] as String).toList();
       },
+      onRepSearch: (query) async {
+        final results = await controller.searchReps(query);
+        return results
+            .map((r) => r['id']?.toString() ?? '')
+            .where((id) => id.isNotEmpty)
+            .toList();
+      },
+      onManageRepsTap: () async {
+        final selected = await showDialog<Map<String, dynamic>>(
+          context: context,
+          builder: (_) => ManageRepsDialog(
+            reps: itemsState.reps,
+            brands: itemsState.brands,
+            onSearch: controller.searchReps,
+            onCreate: ({
+              required String name,
+              String? number,
+              String? brandId,
+              String? division,
+              String? area,
+            }) => controller.createRep(
+              name: name,
+              number: number,
+              brandId: brandId,
+              division: division,
+              area: area,
+            ),
+          ),
+        );
+        if (selected != null) {
+          updateState(() => repId = selected['id']?.toString());
+        }
+      },
     );
   }
 
@@ -352,19 +590,21 @@ extension _ItemCreateTabs on _ItemCreateScreenState {
   // ============================================================================
   Widget _buildMoreInfoSection(ItemsState itemsState) {
     return MoreInfoSection(
-      storageDescCtrl: storageDescCtrl,
       aboutCtrl: aboutCtrl,
       usesDescCtrl: usesDescCtrl,
-      howToUseCtrl: howToUseCtrl,
       dosageDescCtrl: dosageDescCtrl,
-      missedDoseDescCtrl: missedDoseDescCtrl,
+      howItWorksCtrl: howItWorksCtrl,
+      sideEffectsManagementCtrl: sideEffectsManagementCtrl,
       safetyAdviceCtrl: safetyAdviceCtrl,
-      sideEffectCtrls: sideEffectCtrls,
-      faqTextCtrls: faqTextCtrls,
-      onAddSideEffect: _addSideEffect,
-      onRemoveSideEffect: _removeSideEffect,
-      onAddFaq: _addFaq,
-      onRemoveFaq: _removeFaq,
+      drugInteractionsCtrl: drugInteractionsCtrl,
+      additionalInformationCtrl: goodToKnowCtrl,
+      productHighlightsCtrl: productHighlightsCtrl,
+      ingredientsListCtrl: ingredientsListCtrl,
+      referencesTextCtrl: referencesTextCtrl,
+      productDescriptionCtrl: productDescriptionCtrl,
+      directionsForUseCtrl: directionsForUseCtrl,
+      sideEffectsCtrl: sideEffectsCtrl,
+      faqTextCtrl: faqTextCtrl,
     );
   }
 }

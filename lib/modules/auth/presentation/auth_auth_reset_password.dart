@@ -20,18 +20,23 @@ class _AuthResetPasswordPageState extends State<AuthResetPasswordPage> {
   final _formKey = GlobalKey<FormState>();
   final _passwordController = TextEditingController();
   final _confirmPasswordController = TextEditingController();
+  final _resendEmailController = TextEditingController();
   StreamSubscription<AuthState>? _authSubscription;
 
   bool _obscurePassword = true;
   bool _obscureConfirmPassword = true;
   bool _recoveryReady = false;
   bool _isLoading = false;
+  bool _showResendSection = false;
+  bool _isResending = false;
   String? _message;
   String? _errorMessage;
+  String? _resendMessage;
 
   @override
   void initState() {
     super.initState();
+    _bootstrapRecoverySessionFromUrl();
     final auth = Supabase.instance.client.auth;
     _recoveryReady = auth.currentSession != null;
 
@@ -47,12 +52,106 @@ class _AuthResetPasswordPageState extends State<AuthResetPasswordPage> {
     });
   }
 
+  Future<void> _bootstrapRecoverySessionFromUrl() async {
+    final auth = Supabase.instance.client.auth;
+    final uri = Uri.base;
+
+    // Supabase recovery links may arrive as either:
+    // 1) query params (?code=...&type=recovery) or
+    // 2) hash fragment (#access_token=...&refresh_token=...&type=recovery)
+    try {
+      final code = uri.queryParameters['code'];
+      if (code != null && code.isNotEmpty) {
+        await auth.exchangeCodeForSession(code);
+      }
+    } catch (_) {
+      // Ignore here; UI will show actionable state below.
+    }
+
+    try {
+      final fragment = uri.fragment;
+      if (fragment.isNotEmpty) {
+        final fragmentParams = Uri.splitQueryString(fragment);
+        final accessToken = fragmentParams['access_token'];
+        final refreshToken = fragmentParams['refresh_token'];
+
+        if ((accessToken?.isNotEmpty == true) &&
+            (refreshToken?.isNotEmpty == true)) {
+          await auth.setSession(refreshToken!);
+        }
+      }
+    } catch (_) {
+      // Ignore here; UI will show actionable state below.
+    }
+
+    if (!mounted) return;
+    setState(() {
+      _recoveryReady = auth.currentSession != null;
+      if (!_recoveryReady) {
+        _errorMessage =
+            'Reset link is invalid or expired. Request a new password reset email.';
+      }
+    });
+  }
+
   @override
   void dispose() {
     _authSubscription?.cancel();
     _passwordController.dispose();
     _confirmPasswordController.dispose();
+    _resendEmailController.dispose();
     super.dispose();
+  }
+
+  bool _isValidEmail(String value) {
+    final email = value.trim();
+    if (email.isEmpty) return false;
+    return RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(email);
+  }
+
+  Future<void> _resendResetLink() async {
+    final email = _resendEmailController.text.trim();
+    if (!_isValidEmail(email)) {
+      setState(() {
+        _resendMessage = null;
+        _errorMessage = 'Enter a valid email address to resend the reset link.';
+      });
+      return;
+    }
+
+    setState(() {
+      _isResending = true;
+      _resendMessage = null;
+      _errorMessage = null;
+    });
+
+    try {
+      final redirectTo = '${Uri.base.origin}${AppRoutes.authResetPassword}';
+      await Supabase.instance.client.auth.resetPasswordForEmail(
+        email,
+        redirectTo: redirectTo,
+      );
+
+      if (!mounted) return;
+      setState(() {
+        _resendMessage = 'Reset email sent to $email. Check your inbox.';
+      });
+    } on AuthException catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _errorMessage = error.message;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _errorMessage =
+            'Unable to resend reset email right now. Please try again.';
+      });
+    } finally {
+      if (mounted) {
+        setState(() => _isResending = false);
+      }
+    }
   }
 
   Future<void> _submit() async {
@@ -148,6 +247,54 @@ class _AuthResetPasswordPageState extends State<AuthResetPasswordPage> {
                       ],
                       if (_errorMessage != null) ...[
                         _ErrorBanner(message: _errorMessage!),
+                        const SizedBox(height: 16),
+                      ],
+                      if (!_recoveryReady) ...[
+                        Row(
+                          children: [
+                            TextButton(
+                              onPressed: () {
+                                setState(() {
+                                  _showResendSection = !_showResendSection;
+                                  _resendMessage = null;
+                                });
+                              },
+                              child: Text(
+                                _showResendSection
+                                    ? 'Hide resend option'
+                                    : 'Resend reset link',
+                              ),
+                            ),
+                          ],
+                        ),
+                        if (_showResendSection) ...[
+                          CustomTextField(
+                            controller: _resendEmailController,
+                            label: 'Email',
+                            hintText: 'name@company.com',
+                            keyboardType: TextInputType.emailAddress,
+                            forceUppercase: false,
+                            prefixIcon: LucideIcons.mail,
+                          ),
+                          const SizedBox(height: 10),
+                          Row(
+                            children: [
+                              Expanded(
+                                child: ZButton.primary(
+                                  label: 'Send Reset Link',
+                                  onPressed:
+                                      _isResending ? null : _resendResetLink,
+                                  loading: _isResending,
+                                  icon: LucideIcons.send,
+                                ),
+                              ),
+                            ],
+                          ),
+                          if (_resendMessage != null) ...[
+                            const SizedBox(height: 10),
+                            _InfoBanner(message: _resendMessage!),
+                          ],
+                        ],
                         const SizedBox(height: 16),
                       ],
                       CustomTextField(

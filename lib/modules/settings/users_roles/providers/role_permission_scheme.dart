@@ -28,6 +28,11 @@ class RolePermissionScheme {
             actions: ['view', 'create', 'edit', 'delete'],
           ),
           PermissionRowMeta(
+            label: 'Branch Price Lists',
+            key: 'branch_price_lists',
+            actions: ['view', 'create', 'edit', 'delete'],
+          ),
+          PermissionRowMeta(
             label: 'Item Mapping',
             key: 'item_mapping',
             actions: ['view', 'edit'],
@@ -65,6 +70,11 @@ class RolePermissionScheme {
           PermissionRowMeta(
             label: 'Transfer Orders',
             key: 'transfer_orders',
+            actions: ['view', 'create', 'edit', 'delete', 'approve'],
+          ),
+          PermissionRowMeta(
+            label: 'Move Orders',
+            key: 'move_orders',
             actions: ['view', 'create', 'edit', 'delete', 'approve'],
           ),
         ],
@@ -216,10 +226,21 @@ class RolePermissionScheme {
             actions: ['view', 'create', 'delete'],
           ),
           PermissionRowMeta(
+            label: 'Purchase Returns',
+            key: 'purchase_returns',
+            actions: ['view', 'create', 'edit', 'delete'],
+            overrides: ['Export Purchase Returns'],
+          ),
+          PermissionRowMeta(
             label: 'Bills',
             key: 'bills',
             actions: ['view', 'create', 'edit', 'delete'],
             overrides: ['Export Bills', 'Pay Bill', 'Clone Bill'],
+          ),
+          PermissionRowMeta(
+            label: 'Recurring Bills',
+            key: 'recurring_bills',
+            actions: ['view', 'create', 'edit', 'delete'],
           ),
           PermissionRowMeta(
             label: 'Payments Made',
@@ -261,6 +282,11 @@ class RolePermissionScheme {
             actions: ['view', 'edit'],
           ),
           PermissionRowMeta(
+            label: 'Account Transactions',
+            key: 'account_transactions',
+            actions: ['view', 'export'],
+          ),
+          PermissionRowMeta(
             label: 'Bulk Update',
             key: 'bulk_update',
             actions: ['view', 'edit'],
@@ -268,6 +294,11 @@ class RolePermissionScheme {
           PermissionRowMeta(
             label: 'Transaction Locking',
             key: 'transaction_locking',
+            actions: ['view', 'edit'],
+          ),
+          PermissionRowMeta(
+            label: 'Accountant Settings',
+            key: 'accountant_settings',
             actions: ['view', 'edit'],
           ),
         ],
@@ -322,11 +353,21 @@ class RolePermissionScheme {
             key: 'general_prefs',
             actions: ['view', 'create', 'edit', 'delete'],
           ),
+          PermissionRowMeta(
+            label: 'Transaction Series',
+            key: 'transaction_series',
+            actions: ['view', 'create', 'edit', 'delete'],
+          ),
         ],
       ),
       PermissionSectionMeta(
         title: 'REPORTS',
         rows: [
+          PermissionRowMeta(
+            label: 'Dashboard',
+            key: 'dashboard_charts',
+            actions: ['view'],
+          ),
           PermissionRowMeta(
             label: 'Report Center',
             key: 'reports',
@@ -350,6 +391,11 @@ class RolePermissionScheme {
           PermissionRowMeta(
             label: 'Audit Logs',
             key: 'audit_logs',
+            actions: ['view'],
+          ),
+          PermissionRowMeta(
+            label: 'Documents',
+            key: 'documents',
             actions: ['view'],
           ),
         ],

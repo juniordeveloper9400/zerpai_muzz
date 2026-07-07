@@ -11,6 +11,7 @@ class PurchaseOrderItem {
   final String? accountId;
   final String? accountName;
   final double quantity;
+  final double cancelledQuantity;
   final double rate;
   final String? taxId;
   final String? taxName;
@@ -26,8 +27,13 @@ class PurchaseOrderItem {
   final double? stockOnHand; // Stock on Hand in selected warehouse
   final String? priceListId; // Selected price list ID
   final String? pricelist;
+  final String? warehouseId;
+  final String? warehouseName;
   final bool isHeader;
   final String? headerText;
+  final bool trackBatches;
+  final bool trackSerialNumber;
+  final bool trackBinLocation;
 
   PurchaseOrderItem({
     this.id,
@@ -41,6 +47,7 @@ class PurchaseOrderItem {
     this.discountAccountId,
     this.discountAccountName,
     required this.quantity,
+    this.cancelledQuantity = 0.0,
     required this.rate,
     this.taxId,
     this.taxName,
@@ -54,8 +61,13 @@ class PurchaseOrderItem {
     this.stockOnHand,
     this.priceListId,
     this.pricelist,
+    this.warehouseId,
+    this.warehouseName,
     this.isHeader = false,
     this.headerText,
+    this.trackBatches = false,
+    this.trackSerialNumber = false,
+    this.trackBinLocation = false,
   });
 
   factory PurchaseOrderItem.fromJson(Map<String, dynamic> json) {
@@ -74,28 +86,36 @@ class PurchaseOrderItem {
       hsnCode: productData?['hsn_code']?.toString() ?? json['hsn_code']?.toString(),
       description: json['description'] as String?,
       accountId: json['accountId'] as String? ?? json['account_id'] as String? ?? json['accounts'] as String?,
-      quantity: (json['quantity'] as num?)?.toDouble() ?? 1.0,
-      rate: (json['rate'] as num?)?.toDouble() ?? 0.0,
+      quantity: double.tryParse(json['quantity']?.toString() ?? '1.0') ?? 1.0,
+      cancelledQuantity: double.tryParse(json['cancelledQuantity']?.toString() ?? json['cancelled_quantity']?.toString() ?? '0.0') ?? 0.0,
+      rate: double.tryParse(json['rate']?.toString() ?? '0.0') ?? 0.0,
       taxId: json['taxId'] as String? ?? json['tax_id'] as String?,
-      taxRate: (json['itemTaxRate'] as num?)?.toDouble() ?? (json['tax_rate'] as num?)?.toDouble() ?? 0.0,
-      taxAmount: (json['taxAmount'] as num?)?.toDouble() ?? (json['tax_amount'] as num?)?.toDouble() ?? 0.0,
+      taxRate: double.tryParse(json['itemTaxRate']?.toString() ?? json['tax_rate']?.toString() ?? '0.0') ?? 0.0,
+      taxAmount: double.tryParse(json['taxAmount']?.toString() ?? json['tax_amount']?.toString() ?? '0.0') ?? 0.0,
       discountAccountId: json['discount_account_id'] as String?,
-      discount: (json['discount'] as num?)?.toDouble() ?? 0.0,
+      discount: double.tryParse(json['discount']?.toString() ?? '0.0') ?? 0.0,
       discountType: json['discountType'] as String? ?? json['discount_type'] as String? ?? 'percentage',
-      amount: (json['amount'] as num?)?.toDouble() ?? 0.0,
+      amount: double.tryParse(json['amount']?.toString() ?? '0.0') ?? 0.0,
       isHeader: json['is_header'] as bool? ?? false,
       headerText: json['header_text'] as String?,
       pricelist: json['pricelist'] as String?,
+      warehouseId: json['warehouse_id'] as String? ?? json['warehouseId'] as String?,
+      warehouseName: json['warehouse_name'] as String? ?? json['warehouseName'] as String?,
+      trackBatches: productData?['track_batches'] as bool? ?? json['track_batches'] as bool? ?? false,
+      trackSerialNumber: productData?['track_serial_number'] as bool? ?? json['track_serial_number'] as bool? ?? false,
+      trackBinLocation: productData?['track_bin_location'] as bool? ?? json['track_bin_location'] as bool? ?? false,
+      productType: json['product_type'] as String? ?? json['productType'] as String? ?? productData?['type'] as String? ?? productData?['product_type'] as String? ?? productData?['productType'] as String? ?? 'goods',
     );
   }
 
-  Map<String, dynamic> toJson() {
+  Map<String, dynamic> toJson({int? index}) {
     return {
-      'product_id': productId,
+      'product_id': productId.isEmpty || productId == '__header__' ? null : productId,
       if (description != null) 'description': description,
       if (accountId != null) 'account_id': accountId,
       if (accountId != null) 'accounts': accountId,
       'quantity': quantity,
+      'cancelled_quantity': cancelledQuantity,
       'rate': rate,
       if (taxId != null) 'tax_id': taxId,
       'item_tax_rate': taxRate,
@@ -105,6 +125,12 @@ class PurchaseOrderItem {
       'amount': amount,
       if (pricelist != null) 'pricelist': pricelist,
       if (hsnCode != null) 'hsn_code': hsnCode,
+      'is_header': isHeader,
+      if (headerText != null) 'header_text': headerText,
+      if (index != null) 'sort_order': index,
+      'track_batches': trackBatches,
+      'track_serial_number': trackSerialNumber,
+      'track_bin_location': trackBinLocation,
     };
   }
 
@@ -119,6 +145,7 @@ class PurchaseOrderItem {
     String? discountAccountId,
     String? discountAccountName,
     double? quantity,
+    double? cancelledQuantity,
     double? rate,
     String? taxId,
     String? taxName,
@@ -132,8 +159,13 @@ class PurchaseOrderItem {
     double? stockOnHand,
     String? priceListId,
     String? pricelist,
+    String? warehouseId,
+    String? warehouseName,
     bool? isHeader,
     String? headerText,
+    bool? trackBatches,
+    bool? trackSerialNumber,
+    bool? trackBinLocation,
   }) {
     return PurchaseOrderItem(
       id: id,
@@ -147,6 +179,7 @@ class PurchaseOrderItem {
       discountAccountId: discountAccountId ?? this.discountAccountId,
       discountAccountName: discountAccountName ?? this.discountAccountName,
       quantity: quantity ?? this.quantity,
+      cancelledQuantity: cancelledQuantity ?? this.cancelledQuantity,
       rate: rate ?? this.rate,
       taxId: taxId ?? this.taxId,
       taxName: taxName ?? this.taxName,
@@ -160,8 +193,13 @@ class PurchaseOrderItem {
       stockOnHand: stockOnHand ?? this.stockOnHand,
       priceListId: priceListId ?? this.priceListId,
       pricelist: pricelist ?? this.pricelist,
+      warehouseId: warehouseId ?? this.warehouseId,
+      warehouseName: warehouseName ?? this.warehouseName,
       isHeader: isHeader ?? this.isHeader,
       headerText: headerText ?? this.headerText,
+      trackBatches: trackBatches ?? this.trackBatches,
+      trackSerialNumber: trackSerialNumber ?? this.trackSerialNumber,
+      trackBinLocation: trackBinLocation ?? this.trackBinLocation,
     );
   }
 
@@ -178,6 +216,7 @@ class PurchaseOrderItem {
       discountAccountId: discountAccountId,
       discountAccountName: discountAccountName,
       quantity: quantity,
+      cancelledQuantity: cancelledQuantity,
       rate: rate,
       taxId: null,
       taxName: null,
@@ -190,8 +229,50 @@ class PurchaseOrderItem {
       availableStock: availableStock,
       stockOnHand: stockOnHand,
       priceListId: priceListId,
+      warehouseId: warehouseId,
+      warehouseName: warehouseName,
       isHeader: isHeader,
       headerText: headerText,
+      trackBatches: trackBatches,
+      trackSerialNumber: trackSerialNumber,
+      trackBinLocation: trackBinLocation,
+    );
+  }
+
+  PurchaseOrderItem clearPriceList() {
+    return PurchaseOrderItem(
+      id: id,
+      productId: productId,
+      productName: productName,
+      hsnCode: hsnCode,
+      itemCode: itemCode,
+      description: description,
+      accountId: accountId,
+      accountName: accountName,
+      discountAccountId: discountAccountId,
+      discountAccountName: discountAccountName,
+      quantity: quantity,
+      cancelledQuantity: cancelledQuantity,
+      rate: rate,
+      taxId: taxId,
+      taxName: taxName,
+      taxRate: taxRate,
+      taxAmount: taxAmount,
+      discount: discount,
+      discountType: discountType,
+      amount: amount,
+      productType: productType,
+      availableStock: availableStock,
+      stockOnHand: stockOnHand,
+      priceListId: null,
+      pricelist: null,
+      warehouseId: warehouseId,
+      warehouseName: warehouseName,
+      isHeader: isHeader,
+      headerText: headerText,
+      trackBatches: trackBatches,
+      trackSerialNumber: trackSerialNumber,
+      trackBinLocation: trackBinLocation,
     );
   }
 }
@@ -207,6 +288,7 @@ class PurchaseOrder {
   final String vendorId;
   final String? vendorName;
   final String? paymentTerms;
+  final String? paymentTermsName;
   final String? shipmentPreference;
   final String deliveryType; // 'warehouse' | 'customer'
   final String? deliveryWarehouseId;
@@ -237,6 +319,12 @@ class PurchaseOrder {
   final bool isDelete;
   final DateTime? createdAt;
   final DateTime? updatedAt;
+  final String? receiveStatus;
+  final String? billStatus;
+  final String? sourceOfSupply;
+  final String? destinationToSupply;
+  final String? shippingAddressId;
+  final String? billingAddressId;
 
   PurchaseOrder({
     this.id,
@@ -249,6 +337,7 @@ class PurchaseOrder {
     required this.vendorId,
     this.vendorName,
     this.paymentTerms,
+    this.paymentTermsName,
     this.shipmentPreference,
     this.deliveryType = 'warehouse',
     this.deliveryWarehouseId,
@@ -279,6 +368,12 @@ class PurchaseOrder {
     this.isDelete = false,
     this.createdAt,
     this.updatedAt,
+    this.receiveStatus = 'none',
+    this.billStatus = 'none',
+    this.sourceOfSupply,
+    this.destinationToSupply,
+    this.shippingAddressId,
+    this.billingAddressId,
   });
 
   factory PurchaseOrder.fromJson(Map<String, dynamic> json) {
@@ -287,7 +382,7 @@ class PurchaseOrder {
                     json['purchase_order_items'] as List<dynamic>? ?? 
                     [];
     return PurchaseOrder(
-      id: json['id'] as String?,
+      id: _extractPurchaseOrderId(json),
       orgId: json['org_id'] as String?,
       branchId: json['branch_id'] as String?,
       orderNumber: json['order_number'] as String? ?? '',
@@ -301,6 +396,7 @@ class PurchaseOrder {
       vendorId: json['vendor_id'] as String? ?? '',
       vendorName: json['vendor']?['display_name'] as String?,
       paymentTerms: json['payment_terms_id'] as String? ?? json['payment_terms'] as String?,
+      paymentTermsName: json['payment_term']?['term_name'] as String? ?? json['payment_terms'] as String?,
       shipmentPreference: json['shipment_preference_id'] as String? ?? json['shipment_preference'] as String?,
       deliveryType: json['delivery_type'] as String? ?? 'warehouse',
       deliveryWarehouseId: json['delivery_warehouse_id'] as String?,
@@ -321,7 +417,7 @@ class PurchaseOrder {
       discount: double.tryParse(json['discount']?.toString() ?? '0') ?? 0.0,
       discountType: json['discount_type'] as String? ?? 'percentage',
       tdsTcsType: json['tds_tcs_type'] as String? ?? 'none',
-      tdsTcsId: json['tds_id'] as String? ?? json['tds_tcs_id'] as String?,
+      tdsTcsId: json['tds_tcs_id'] as String? ?? json['tds_id'] as String?,
       adjustment: double.tryParse(json['adjustment']?.toString() ?? '0') ?? 0.0,
       total: double.tryParse(json['total']?.toString() ?? '0') ?? 0.0,
       status: json['status'] as String? ?? 'Draft',
@@ -345,7 +441,43 @@ class PurchaseOrder {
       updatedAt: json['updatedAt'] != null
           ? DateTime.tryParse(json['updatedAt'] as String)
           : null,
+      receiveStatus: json['receive_status'] as String? ?? 'none',
+      billStatus: json['bill_status'] as String? ?? 'none',
+      sourceOfSupply: json['source_of_supply'] as String?,
+      destinationToSupply: json['destination_to_supply'] as String?,
+      shippingAddressId: json['shipping_address'] as String?,
+      billingAddressId: json['billing_address'] as String?,
     );
+  }
+
+  static String? _extractPurchaseOrderId(Map<String, dynamic> json) {
+    final candidates = <dynamic>[
+      json['id'],
+      json['purchase_order_id'],
+      json['po_id'],
+      json['order_id'],
+      json['purchaseOrderId'],
+      (json['purchase_order'] as Map<String, dynamic>?)?['id'],
+      (json['purchase_order'] as Map<String, dynamic>?)?['purchase_order_id'],
+    ];
+
+    for (final candidate in candidates) {
+      final value = candidate?.toString().trim();
+      if (value == null || value.isEmpty) continue;
+      if (_isUuid(value)) return value;
+    }
+    return null;
+  }
+
+  static bool _isUuid(String value) {
+    final uuid = RegExp(
+      r'^[0-9a-fA-F]{8}-'
+      r'[0-9a-fA-F]{4}-'
+      r'[0-9a-fA-F]{4}-'
+      r'[0-9a-fA-F]{4}-'
+      r'[0-9a-fA-F]{12}$',
+    );
+    return uuid.hasMatch(value);
   }
 
   Map<String, dynamic> toJson() {
@@ -376,6 +508,7 @@ class PurchaseOrder {
       'discount': discount,
       'discount_type': discountType,
       'tds_tcs_type': tdsTcsType,
+      if (tdsTcsId != null) 'tds_tcs_id': tdsTcsId,
       if (tdsTcsId != null) 'tds_id': tdsTcsId,
       'adjustment': adjustment,
       'total': total,
@@ -387,8 +520,12 @@ class PurchaseOrder {
       'total_quantity': totalQuantity,
       'currency': currency,
       'tax_type': taxType,
-      'tds_tcs_amount': tdsTcsAmount,
-      'items': items.map((i) => i.toJson()).toList(),
+      if (tdsTcsAmount != 0) 'tds_tcs_amount': tdsTcsAmount,
+      if (sourceOfSupply != null) 'source_of_supply': sourceOfSupply,
+      if (destinationToSupply != null) 'destination_to_supply': destinationToSupply,
+      if (shippingAddressId != null) 'shipping_address': shippingAddressId,
+      if (billingAddressId != null) 'billing_address': billingAddressId,
+      'items': items.asMap().entries.map((entry) => entry.value.toJson(index: entry.key)).toList(),
     };
   }
 
@@ -403,6 +540,7 @@ class PurchaseOrder {
     String? vendorId,
     String? vendorName,
     String? paymentTerms,
+    String? paymentTermsName,
     String? shipmentPreference,
     String? deliveryType,
     String? deliveryWarehouseId,
@@ -420,6 +558,7 @@ class PurchaseOrder {
     String? status,
     String? notes,
     String? termsAndConditions,
+    String? discountLevel,
     String? discountAccountId,
     String? discountAccountName,
     Vendor? vendor,
@@ -431,6 +570,12 @@ class PurchaseOrder {
     bool? isDelete,
     DateTime? createdAt,
     DateTime? updatedAt,
+    String? receiveStatus,
+    String? billStatus,
+    String? sourceOfSupply,
+    String? destinationToSupply,
+    String? shippingAddressId,
+    String? billingAddressId,
   }) {
     return PurchaseOrder(
       id: id ?? this.id,
@@ -443,6 +588,7 @@ class PurchaseOrder {
       vendorId: vendorId ?? this.vendorId,
       vendorName: vendorName ?? this.vendorName,
       paymentTerms: paymentTerms ?? this.paymentTerms,
+      paymentTermsName: paymentTermsName ?? this.paymentTermsName,
       shipmentPreference: shipmentPreference ?? this.shipmentPreference,
       deliveryType: deliveryType ?? this.deliveryType,
       deliveryWarehouseId: deliveryWarehouseId ?? this.deliveryWarehouseId,
@@ -471,11 +617,31 @@ class PurchaseOrder {
       isDelete: isDelete ?? this.isDelete,
       createdAt: createdAt ?? this.createdAt,
       updatedAt: updatedAt ?? this.updatedAt,
+      receiveStatus: receiveStatus ?? this.receiveStatus,
+      billStatus: billStatus ?? this.billStatus,
+      sourceOfSupply: sourceOfSupply ?? this.sourceOfSupply,
+      destinationToSupply: destinationToSupply ?? this.destinationToSupply,
+      shippingAddressId: shippingAddressId ?? this.shippingAddressId,
+      billingAddressId: billingAddressId ?? this.billingAddressId,
     );
   }
 
   // Backward-compatible alias for code that has moved to outlet naming.
   String? get outletId => branchId;
+
+  @override
+  bool operator ==(Object other) {
+    if (identical(this, other)) return true;
+    if (other is! PurchaseOrder) return false;
+    if (id != null && other.id != null) return id == other.id;
+    return orderNumber == other.orderNumber;
+  }
+
+  @override
+  int get hashCode {
+    if (id != null) return id.hashCode;
+    return orderNumber.hashCode;
+  }
 }
 
 class WarehouseModel {
@@ -494,6 +660,8 @@ class WarehouseModel {
   final bool isActive;
   final String? locationType;
   final String? parentBranchId;
+  final String? entityId;
+  final bool isDefaultForBranch;
 
   WarehouseModel({
     required this.id,
@@ -511,6 +679,8 @@ class WarehouseModel {
     this.isActive = true,
     this.locationType,
     this.parentBranchId,
+    this.entityId,
+    this.isDefaultForBranch = true,
   });
 
   factory WarehouseModel.fromJson(Map<String, dynamic> json) {
@@ -537,6 +707,8 @@ class WarehouseModel {
       isActive: json['isActive'] ?? json['is_active'] ?? true,
       locationType: (json['locationType'] ?? json['location_type'])?.toString(),
       parentBranchId: (json['parentBranchId'] ?? json['parent_branch_id'] ?? json['branch_id'])?.toString(),
+      entityId: (json['entity_id'] ?? json['entityId'])?.toString(),
+      isDefaultForBranch: json['is_default_for_branch'] as bool? ?? json['isDefaultForBranch'] as bool? ?? true,
     );
   }
 
@@ -556,8 +728,11 @@ class WarehouseModel {
       'is_active': isActive,
       'location_type': locationType,
       'parent_branch_id': parentBranchId,
+      'entity_id': entityId,
+      'is_default_for_branch': isDefaultForBranch,
     };
   }
+
 
   String get displayAddress {
     final List<String> parts = [];

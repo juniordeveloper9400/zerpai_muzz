@@ -6,9 +6,9 @@ import 'package:zerpai_erp/app/navigation/sidebar_builder.dart';
 import 'package:zerpai_erp/core/providers/app_branding_provider.dart';
 import 'package:zerpai_erp/app/routing/app_router.dart';
 import 'package:zerpai_erp/core/theme/app_theme.dart';
+import 'package:zerpai_erp/core/auth/capability_service.dart';
 import 'package:zerpai_erp/modules/auth/controller/auth_controller.dart';
 import 'package:zerpai_erp/modules/auth/models/user_model.dart';
-import 'package:zerpai_erp/modules/auth/services/permission_service.dart';
 import 'package:zerpai_erp/core/layout/zerpai_sidebar_item.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 
@@ -33,6 +33,23 @@ String _stripOrgPrefix(String path) {
 }
 
 class _ZerpaiSidebarState extends ConsumerState<ZerpaiSidebar> {
+  String _safeCurrentPath() {
+    try {
+      final configuration = GoRouter.of(
+        context,
+      ).routerDelegate.currentConfiguration;
+      if (configuration.isNotEmpty) {
+        return configuration.last.matchedLocation;
+      }
+    } catch (_) {}
+
+    try {
+      return GoRouter.of(context).routeInformationProvider.value.uri.path;
+    } catch (_) {
+      return '';
+    }
+  }
+
   // ---------------- MENU CONFIG ----------------
 
   final Map<String, List<_Child>> _menu = SidebarBuilder.menuByParent().map(
@@ -85,11 +102,7 @@ class _ZerpaiSidebarState extends ConsumerState<ZerpaiSidebar> {
   }
 
   void _autoCollapseForSettings() {
-    final String location = _stripOrgPrefix(
-      GoRouter.of(
-        context,
-      ).routerDelegate.currentConfiguration.last.matchedLocation,
-    );
+    final String location = _stripOrgPrefix(_safeCurrentPath());
     final bool isSettings =
         location == AppRoutes.settings ||
         location.startsWith('${AppRoutes.settings}/');
@@ -107,11 +120,7 @@ class _ZerpaiSidebarState extends ConsumerState<ZerpaiSidebar> {
   }
 
   void _updateActiveMenuFromRoute() {
-    final String location = _stripOrgPrefix(
-      GoRouter.of(
-        context,
-      ).routerDelegate.currentConfiguration.last.matchedLocation,
-    );
+    final String location = _stripOrgPrefix(_safeCurrentPath());
     final bool routeChanged = location != _lastSyncedLocation;
 
     String? currentMatchedMenu;
@@ -341,6 +350,27 @@ class _ZerpaiSidebarState extends ConsumerState<ZerpaiSidebar> {
     _submenuOverlay = null;
   }
 
+  String _resolveCurrentOrgSystemId() {
+    try {
+      final state = GoRouterState.of(context);
+      final routeId = (state.pathParameters['orgSystemId'] ?? '').trim();
+      if (routeId.isNotEmpty) return routeId;
+    } catch (_) {}
+    final currentPath = GoRouter.of(
+      context,
+    ).routeInformationProvider.value.uri.path;
+    final match = RegExp(r'^/(\d{10,20})(?:/|$)').firstMatch(currentPath);
+    return (match?.group(1) ?? '').trim();
+  }
+
+  String _withCurrentOrgPrefix(String route) {
+    if (route.isEmpty) return route;
+    if (RegExp(r'^/\d{10,20}(?:/|$)').hasMatch(route)) return route;
+    final orgSystemId = _resolveCurrentOrgSystemId();
+    if (orgSystemId.isEmpty) return route;
+    return '/$orgSystemId$route';
+  }
+
   // ---------------- BUILDERS ----------------
 
   Widget _leaf(String label, String route) {
@@ -516,8 +546,9 @@ class _ZerpaiSidebarState extends ConsumerState<ZerpaiSidebar> {
       }
     });
 
-    context.go(route);
-    widget.onNavigate?.call(route);
+    final resolvedRoute = _withCurrentOrgPrefix(route);
+    context.go(resolvedRoute);
+    widget.onNavigate?.call(resolvedRoute);
   }
 
   bool _isLeafVisible(User? user, String label) {
@@ -528,7 +559,7 @@ class _ZerpaiSidebarState extends ConsumerState<ZerpaiSidebar> {
     if (moduleKey == null) {
       return true;
     }
-    return PermissionService.hasModuleAction(user, moduleKey, action: 'view');
+    return CapabilityService.canUserAction(user, moduleKey, action: 'view');
   }
 
   Map<String, List<_Child>> _visibleMenuByPermission(User? user) {
@@ -564,18 +595,27 @@ class _ZerpaiSidebarState extends ConsumerState<ZerpaiSidebar> {
     if (key == null) {
       return true;
     }
-    return PermissionService.hasModuleAction(user, key, action: 'view');
+    return CapabilityService.canUserAction(user, key, action: 'view');
   }
 
   bool _canCreateChild(User? user, _Child child) {
     if (user == null || !child.showAdd) {
       return false;
     }
+    final isRestrictedBranchAdmin =
+        user.role.trim().toLowerCase() == 'branch_admin' &&
+        user.roleIsDefault == true;
+    if (isRestrictedBranchAdmin &&
+        child.listRoute == AppRoutes.branchPriceLists) {
+      return false;
+    }
     final key = child.permissionKey;
     if (key == null) {
+      // Some modules are intentionally sidebar-visible without legacy
+      // permission keys wired yet; keep their inline create affordance active.
       return true;
     }
-    return PermissionService.hasModuleAction(user, key, action: 'create');
+    return CapabilityService.canUserAction(user, key, action: 'create');
   }
 }
 

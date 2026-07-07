@@ -1,4 +1,4 @@
-﻿import {
+import {
   Controller,
   Get,
   Post,
@@ -22,18 +22,24 @@ export class SalesController {
   ) {}
 
   @Get()
-  async getList(@Query("type") type: string) {
+  async getList(@Query("type") type: string, @Tenant() tenant: TenantContext) {
     if (!type) throw new BadRequestException("Type is required");
-    return this.salesService.getSalesByType(type);
+    return this.salesService.getSalesByType(type, tenant.entityId);
   }
 
   @Get("customer/:customerId")
-  async getSalesOrdersByCustomer(@Param("customerId") customerId: string) {
+  async getSalesOrdersByCustomer(
+    @Param("customerId") customerId: string,
+    @Tenant() tenant: TenantContext,
+  ) {
     if (!customerId) {
       throw new BadRequestException("Customer ID is required");
     }
 
-    return this.salesService.getSalesOrdersByCustomer(customerId);
+    return this.salesService.getSalesOrdersByCustomer(
+      customerId,
+      tenant.entityId,
+    );
   }
 
   @Post()
@@ -66,8 +72,8 @@ export class SalesController {
   }
 
   @Get("payments")
-  async getPayments() {
-    return this.salesService.getPayments();
+  async getPayments(@Tenant() tenant: TenantContext) {
+    return this.salesService.getPayments(tenant.entityId);
   }
 
   @Post("payments")
@@ -76,8 +82,8 @@ export class SalesController {
   }
 
   @Get("payment-links")
-  async getPaymentLinks() {
-    return this.salesService.getPaymentLinks();
+  async getPaymentLinks(@Tenant() tenant: TenantContext) {
+    return this.salesService.getPaymentLinks(tenant.entityId);
   }
 
   @Post("payment-links")
@@ -86,13 +92,46 @@ export class SalesController {
   }
 
   @Get("eway-bills")
-  async getEWayBills() {
-    return this.salesService.getEWayBills();
+  async getEWayBills(@Tenant() tenant: TenantContext) {
+    return this.salesService.getEWayBills(tenant.entityId);
   }
 
   @Post("eway-bills")
   async createEWayBill(@Body() body: any, @Tenant() tenant: TenantContext) {
     return this.salesService.createEWayBill(body, tenant.entityId);
+  }
+
+  @Get("invoices")
+  async getInvoices(@Tenant() tenant: TenantContext) {
+    return this.salesService.getInvoices(tenant.entityId);
+  }
+
+  @Get("invoices/:id")
+  async getInvoiceById(
+    @Param("id") id: string,
+    @Tenant() tenant: TenantContext,
+  ) {
+    if (!id) {
+      throw new BadRequestException("Invoice ID is required");
+    }
+    return this.salesService.getInvoiceById(id, tenant.entityId);
+  }
+
+  @Post("invoices")
+  async createInvoice(@Body() body: any, @Tenant() tenant: TenantContext) {
+    return this.salesService.createInvoice(body, tenant.entityId);
+  }
+
+  @Put("invoices/:id")
+  async updateInvoice(
+    @Param("id") id: string,
+    @Body() body: any,
+    @Tenant() tenant: TenantContext,
+  ) {
+    if (!id) {
+      throw new BadRequestException("Invoice ID is required");
+    }
+    return this.salesService.updateInvoice(id, body, tenant.entityId);
   }
 
   @Put(":id([0-9a-fA-F-]{36})")
@@ -108,7 +147,8 @@ export class SalesController {
   @Get(":id([0-9a-fA-F-]{36})")
   async getSalesOrderById(
     @Param("id", new ParseUUIDPipe({ version: "4" })) id: string,
+    @Tenant() tenant: TenantContext,
   ) {
-    return this.salesService.getSalesOrderById(id);
+    return this.salesService.getSalesOrderById(id, tenant.entityId);
   }
 }

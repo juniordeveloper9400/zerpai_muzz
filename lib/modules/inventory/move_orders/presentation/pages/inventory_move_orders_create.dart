@@ -99,7 +99,7 @@ class _InventoryMoveOrdersCreateScreenState
   String get _orgId {
     final path = GoRouterState.of(context).uri.path;
     final segments = path.split('/').where((segment) => segment.isNotEmpty);
-    return segments.isEmpty ? '6000000000' : segments.first;
+    return segments.isEmpty ? '' : segments.first;
   }
 
   @override

@@ -63,7 +63,7 @@ class HomeDashboardScreen extends ConsumerWidget {
                   const SizedBox(width: AppTheme.space16),
                   Expanded(
                     child: _KpiCard(
-                      title: 'Total Payables',
+                      title: 'Outstanding Payables (A/P)',
                       value: currencyFormat.format(state.payables),
                       icon: LucideIcons.arrowDownLeft,
                       color: AppTheme.errorRed,
@@ -77,6 +77,86 @@ class HomeDashboardScreen extends ConsumerWidget {
                       value: currencyFormat.format(state.cashOnHand),
                       icon: LucideIcons.wallet,
                       color: AppTheme.successGreen,
+                      isLoading: state.isLoading,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: AppTheme.space24),
+
+              // Operational Metrics (real transaction totals/counts)
+              Row(
+                children: [
+                  Expanded(
+                    child: _KpiCard(
+                      title: 'Purchase Receivables',
+                      value: currencyFormat.format(state.purchaseReceivablesAmount),
+                      icon: LucideIcons.truck,
+                      color: AppTheme.primaryBlueDark,
+                      isLoading: state.isLoading,
+                    ),
+                  ),
+                  const SizedBox(width: AppTheme.space16),
+                  Expanded(
+                    child: _KpiCard(
+                      title: 'Bills Total',
+                      value: currencyFormat.format(state.billsTotalAmount),
+                      icon: LucideIcons.receipt,
+                      color: AppTheme.errorRed,
+                      isLoading: state.isLoading,
+                    ),
+                  ),
+                  const SizedBox(width: AppTheme.space16),
+                  Expanded(
+                    child: _KpiCard(
+                      title: 'Picklists',
+                      value: state.picklistsCount.toString(),
+                      icon: LucideIcons.clipboardList,
+                      color: AppTheme.textSecondary,
+                      isLoading: state.isLoading,
+                    ),
+                  ),
+                  const SizedBox(width: AppTheme.space16),
+                  Expanded(
+                    child: _KpiCard(
+                      title: 'Packages',
+                      value: state.packagesCount.toString(),
+                      icon: LucideIcons.package,
+                      color: AppTheme.successGreen,
+                      isLoading: state.isLoading,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: AppTheme.space16),
+              Row(
+                children: [
+                  Expanded(
+                    child: _KpiCard(
+                      title: 'Sales Invoices',
+                      value: currencyFormat.format(state.salesInvoicesAmount),
+                      icon: LucideIcons.fileText,
+                      color: AppTheme.primaryBlueDark,
+                      isLoading: state.isLoading,
+                    ),
+                  ),
+                  const SizedBox(width: AppTheme.space16),
+                  Expanded(
+                    child: _KpiCard(
+                      title: 'Sales Orders Amount',
+                      value: currencyFormat.format(state.salesOrdersAmount),
+                      icon: LucideIcons.shoppingCart,
+                      color: AppTheme.textSecondary,
+                      isLoading: state.isLoading,
+                    ),
+                  ),
+                  const SizedBox(width: AppTheme.space16),
+                  Expanded(
+                    child: _KpiCard(
+                      title: 'Purchase Orders Amount',
+                      value: currencyFormat.format(state.purchaseOrdersAmount),
+                      icon: LucideIcons.shoppingBag,
+                      color: AppTheme.textSecondary,
                       isLoading: state.isLoading,
                     ),
                   ),

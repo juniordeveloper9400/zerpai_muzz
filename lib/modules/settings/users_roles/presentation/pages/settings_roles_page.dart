@@ -1,9 +1,10 @@
+import 'package:zerpai_erp/shared/utils/org_scope_resolver.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:zerpai_erp/modules/settings/shared/settings_users_roles_support.dart';
 import 'package:zerpai_erp/modules/auth/widgets/permission_wrapper.dart';
-import 'package:skeletonizer/skeletonizer.dart';
+import 'package:zerpai_erp/core/auth/permission_resolver.dart';
 import 'package:zerpai_erp/shared/widgets/z_skeletons.dart';
 import 'package:zerpai_erp/core/routing/app_routes.dart';
 import 'package:zerpai_erp/core/services/api_client.dart';
@@ -73,8 +74,7 @@ class _SettingsRolesPageState extends ConsumerState<SettingsRolesPage> {
       AppRoutes.settingsRoleCreate,
       pathParameters: {
         'orgSystemId':
-            GoRouterState.of(context).pathParameters['orgSystemId'] ??
-            '0000000000',
+            resolveOrgSystemId(context),
       },
     );
   }
@@ -84,8 +84,7 @@ class _SettingsRolesPageState extends ConsumerState<SettingsRolesPage> {
       AppRoutes.settingsRoleEdit,
       pathParameters: {
         'orgSystemId':
-            GoRouterState.of(context).pathParameters['orgSystemId'] ??
-            '0000000000',
+            resolveOrgSystemId(context),
         'id': id,
       },
     );
@@ -113,6 +112,7 @@ class _SettingsRolesPageState extends ConsumerState<SettingsRolesPage> {
               : {},
         },
       );
+      PermissionResolver.invalidateCache();
       if (!mounted) return;
       ZerpaiToast.success(context, 'Role cloned successfully.');
       await _load();
@@ -135,6 +135,7 @@ class _SettingsRolesPageState extends ConsumerState<SettingsRolesPage> {
         'users/roles/${role.id}',
         queryParameters: {'org_id': _orgId},
       );
+      PermissionResolver.invalidateCache();
       if (!mounted) return;
       ZerpaiToast.success(context, 'Role deleted successfully.');
       await _load();
@@ -157,7 +158,7 @@ class _SettingsRolesPageState extends ConsumerState<SettingsRolesPage> {
             border: Border.all(color: AppTheme.borderLight),
           ),
           child: _loading
-              ? Skeletonizer(ignoreContainers: true, child: ZTableSkeleton(rows: 10, columns: 4))
+              ? const ZTableSkeleton(rows: 10, columns: 4)
               : _error != null
               ? Center(
                   child: Text(
@@ -180,7 +181,7 @@ class _SettingsRolesPageState extends ConsumerState<SettingsRolesPage> {
                             label: 'New Role',
                             onPressed: _showNewRoleInfo,
                           ).withModulePermission(
-                            'users_roles',
+                            'settings.roles.view',
                             action: 'view',
                             hideInsteadOfDisable: true,
                           ),
@@ -211,7 +212,7 @@ class _SettingsRolesPageState extends ConsumerState<SettingsRolesPage> {
         Container(
           padding: const EdgeInsets.fromLTRB(20, 10, 20, 10),
           decoration: const BoxDecoration(
-            color: Color(0xFFF5F5F5),
+            color: AppTheme.bgLight,
             border: Border(bottom: BorderSide(color: AppTheme.borderLight)),
           ),
           child: Row(
@@ -376,7 +377,7 @@ class _SettingsRolesPageState extends ConsumerState<SettingsRolesPage> {
                     ),
                   ),
                 ).withModulePermission(
-                  'users_roles',
+                  'settings.roles.view',
                   action: 'view',
                 ),
               );

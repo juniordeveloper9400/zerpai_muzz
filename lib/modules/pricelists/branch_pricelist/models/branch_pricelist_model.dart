@@ -60,6 +60,16 @@ class BranchPriceList extends Equatable {
   @JsonKey(name: 'item_rates')
   final List<BranchPriceListItemRate>? itemRates;
 
+  /// Associated branch names selected when creating the price list
+  @JsonKey(name: 'associated_branches')
+  final List<String>? associatedBranches;
+
+  @JsonKey(name: 'percentage_type')
+  final String? percentageType;
+
+  @JsonKey(name: 'percentage_value')
+  final double? percentageValue;
+
   /// Timestamp when the price list was created
   @JsonKey(name: 'created_at')
   final DateTime createdAt;
@@ -84,6 +94,9 @@ class BranchPriceList extends Equatable {
     this.startDate,
     this.endDate,
     this.itemRates,
+    this.associatedBranches,
+    this.percentageType,
+    this.percentageValue,
     required this.createdAt,
     required this.updatedAt,
   });
@@ -109,6 +122,9 @@ class BranchPriceList extends Equatable {
     DateTime? startDate,
     DateTime? endDate,
     List<BranchPriceListItemRate>? itemRates,
+    List<String>? associatedBranches,
+    String? percentageType,
+    double? percentageValue,
     DateTime? createdAt,
     DateTime? updatedAt,
   }) {
@@ -128,29 +144,42 @@ class BranchPriceList extends Equatable {
       startDate: startDate ?? this.startDate,
       endDate: endDate ?? this.endDate,
       itemRates: itemRates ?? this.itemRates,
+      associatedBranches: associatedBranches ?? this.associatedBranches,
+      percentageType: percentageType ?? this.percentageType,
+      percentageValue: percentageValue ?? this.percentageValue,
       createdAt: createdAt ?? this.createdAt,
       updatedAt: updatedAt ?? this.updatedAt,
     );
   }
 
   /// Calculates the price for an item based on this price list
-  double calculatePrice(String itemId, double baseRate, {double quantity = 1}) {
+  double calculatePrice(String itemId, double baseRate, {double quantity = 1, String? productName}) {
     double rate = baseRate;
 
     if (priceListType == 'all_items') {
-      final percentage =
+      final percentage = percentageValue ??
           double.tryParse(
             RegExp(r'(\d+\.?\d*)').firstMatch(details ?? '')?.group(0) ?? '0',
           ) ??
           0.0;
-      if (details?.toLowerCase().contains('markup') ?? false) {
+      final isMarkup = (percentageType?.toLowerCase().contains('markup') ?? false) ||
+          (details?.toLowerCase().contains('markup') ?? false) ||
+          pricingScheme == 'markup';
+      final isMarkdown = (percentageType?.toLowerCase().contains('markdown') ?? false) ||
+          (details?.toLowerCase().contains('markdown') ?? false) ||
+          pricingScheme == 'markdown';
+      if (isMarkup) {
         rate = baseRate * (1 + percentage / 100);
-      } else if (details?.toLowerCase().contains('markdown') ?? false) {
+      } else if (isMarkdown) {
         rate = baseRate * (1 - percentage / 100);
       }
     } else {
       final override = itemRates?.firstWhere(
-        (r) => r.itemId == itemId,
+        (r) =>
+            r.itemId == itemId ||
+            r.itemId == productName ||
+            (r.itemName != null && productName != null && r.itemName!.toLowerCase() == productName.toLowerCase()) ||
+            (r.itemName != null && r.itemName!.toLowerCase() == itemId.toLowerCase()),
         orElse: () => const BranchPriceListItemRate(itemId: ''),
       );
       if (override != null && override.itemId.isNotEmpty) {
@@ -185,6 +214,24 @@ class BranchPriceList extends Equatable {
     return rate;
   }
 
+  /// Creates a dummy BranchPriceList for loading states
+  factory BranchPriceList.dummy() => BranchPriceList(
+    id: 'dummy-id',
+    name: 'Loading Branch Price List...',
+    description: 'Loading description...',
+    pricingScheme: 'unit_pricing',
+    priceListType: 'all_items',
+    status: 'active',
+    transactionType: 'Sales',
+    isSeasonalEnabled: false,
+    createdAt: DateTime.now(),
+    updatedAt: DateTime.now(),
+  );
+
+  /// Creates a list of dummy BranchPriceLists
+  static List<BranchPriceList> dummyList([int count = 5]) =>
+      List.generate(count, (_) => BranchPriceList.dummy());
+
   @override
   List<Object?> get props => [
     id,
@@ -202,6 +249,9 @@ class BranchPriceList extends Equatable {
     startDate,
     endDate,
     itemRates,
+    associatedBranches,
+    percentageType,
+    percentageValue,
     createdAt,
     updatedAt,
   ];
@@ -259,6 +309,20 @@ class BranchPriceListItemRate extends Equatable {
     );
   }
 
+  /// Creates a dummy BranchPriceListItemRate for loading states
+  factory BranchPriceListItemRate.dummy() => const BranchPriceListItemRate(
+    itemId: 'dummy-item-id',
+    itemName: 'Loading Item Name...',
+    sku: 'SKU-DUMMY',
+    salesRate: 100.0,
+    customRate: 90.0,
+    discountPercentage: 10.0,
+  );
+
+  /// Creates a list of dummy BranchPriceListItemRates
+  static List<BranchPriceListItemRate> dummyList([int count = 5]) =>
+      List.generate(count, (_) => BranchPriceListItemRate.dummy());
+
   @override
   List<Object?> get props => [
     itemId,
@@ -303,6 +367,10 @@ class BranchPriceListVolumeRange extends Equatable {
     discountPercentage,
   ];
 }
+
+
+
+
 
 /// Enum for different pricing schemes
 enum PricingScheme {
@@ -357,3 +425,4 @@ enum RoundOffPreference {
     }
   }
 }
+

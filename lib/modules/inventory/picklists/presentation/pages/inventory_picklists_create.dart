@@ -16,6 +16,7 @@ import 'package:zerpai_erp/shared/widgets/inputs/z_tooltip.dart';
 import 'package:zerpai_erp/modules/inventory/models/warehouse_model.dart';
 import 'package:zerpai_erp/modules/inventory/providers/warehouse_provider.dart';
 import 'package:zerpai_erp/modules/inventory/providers/stock_provider.dart';
+import 'package:zerpai_erp/modules/items/items/presentation/sections/items_stock_providers.dart';
 import 'package:zerpai_erp/modules/sales/sales_orders/controllers/sales_order_controller.dart';
 import 'package:zerpai_erp/modules/items/items/repositories/items_repository_provider.dart';
 import 'package:zerpai_erp/modules/auth/models/user_model.dart';
@@ -25,6 +26,7 @@ import 'package:zerpai_erp/shared/providers/lookup_providers.dart';
 import 'package:zerpai_erp/shared/services/api_client.dart';
 import 'package:zerpai_erp/core/routing/app_routes.dart';
 import 'package:zerpai_erp/shared/utils/zerpai_toast.dart';
+import 'package:supabase_flutter/supabase_flutter.dart' show Supabase;
 
 const _textPrimary = Color(0xFF1F2937);
 const _textSecondary = Color(0xFF6B7280);
@@ -35,7 +37,9 @@ const _dangerRed = Color(0xFFEF4444);
 const _greenBtn = Color(0xFF22A95E);
 
 class InventoryPicklistsCreateScreen extends ConsumerStatefulWidget {
-  const InventoryPicklistsCreateScreen({super.key});
+  final String? id;
+
+  const InventoryPicklistsCreateScreen({super.key, this.id});
 
   @override
   ConsumerState<InventoryPicklistsCreateScreen> createState() =>
@@ -44,11 +48,15 @@ class InventoryPicklistsCreateScreen extends ConsumerStatefulWidget {
 
 class _InventoryPicklistsCreateScreenState
     extends ConsumerState<InventoryPicklistsCreateScreen> {
+  bool get _isEditMode => widget.id != null;
+
   final _picklistNumberCtrl = TextEditingController();
   final _dateCtrl = TextEditingController();
   final _notesCtrl = TextEditingController();
   final _itemNameSearchCtrl = TextEditingController();
   final _salesOrderSearchCtrl = TextEditingController();
+  final Map<String, String> _resolvedPreferredBins = {};
+  final Set<String> _loadingPreferredBins = {};
   String _itemNameSearchQuery = '';
   String _salesOrderSearchQuery = '';
   bool _salesOrderSortAscending = true;
@@ -155,9 +163,91 @@ class _InventoryPicklistsCreateScreenState
   void initState() {
     super.initState();
     _selectedGroup = 'No Grouping';
-    _picklistNumberCtrl.text = _generatePicklistNumber();
-    _loadNextPicklistNumber();
-    _dateCtrl.text = DateFormat('dd-MM-yyyy').format(DateTime.now());
+    if (_isEditMode) {
+      _loadPicklistData();
+    } else {
+      _picklistNumberCtrl.text = _generatePicklistNumber();
+      _loadNextPicklistNumber();
+      _dateCtrl.text = DateFormat('dd-MM-yyyy').format(DateTime.now());
+    }
+  }
+
+  Future<void> _loadPicklistData() async {
+    try {
+      final picklist = await ref.read(picklistByIdProvider(widget.id!).future);
+      if (picklist == null || !mounted) return;
+
+      final warehouses = await ref.read(warehousesProvider.future);
+      if (!mounted) return;
+
+      setState(() {
+        _picklistNumberCtrl.text = picklist.picklistNumber;
+        _dateCtrl.text = picklist.date != null
+            ? DateFormat('dd-MM-yyyy').format(picklist.date!)
+            : '';
+        _notesCtrl.text = picklist.notes ?? '';
+        _selectedAssignee = picklist.assignee;
+
+        _selectedWarehouse = warehouses
+            .where((w) => w.name == picklist.location)
+            .firstOrNull;
+
+        _selectedItems = picklist.items.map((pi) {
+          final stockData = WarehouseStockData(
+            id: pi.id,
+            warehouseId: _selectedWarehouse?.id ?? '',
+            productId: pi.productId ?? '',
+            productCode: '',
+            productName: pi.productName ?? '',
+            salesOrderId: pi.salesOrderId,
+            salesOrderLineId: pi.salesOrderLineId,
+            salesOrderNumber: pi.salesOrderNumber,
+            customerName: pi.customerName,
+            quantityToPick: pi.qtyToPick,
+            quantityPicked: pi.qtyPicked,
+            quantityOrdered: pi.qtyOrdered,
+            status: pi.status,
+            quantityPacked: pi.qtyPacked,
+            stock: 0,
+          );
+
+          final rowKey = _buildRowKey(stockData);
+          if (pi.batchAllocations.isNotEmpty) {
+            _savedBatchKeys.add(rowKey);
+            _savedBatchCounts[rowKey] = pi.batchAllocations.length;
+            _savedBatchData[rowKey] = pi.batchAllocations.map((ba) {
+              final batchNo = ba['batch_no']?.toString() ?? '';
+              final binCode = ba['bin_code']?.toString() ?? '';
+              final qtyOut =
+                  ba['qty']?.toString() ?? ba['qty_picked']?.toString() ?? '0';
+              final expiryDate = ba['expiry_date']?.toString() ?? '';
+              return {
+                'batchId': ba['batch_id']?.toString() ?? '',
+                'batchNo': batchNo,
+                'batchRef': batchNo,
+                'qtyOut': qtyOut,
+                'binId': ba['bin_id']?.toString() ?? '',
+                'binCode': binCode,
+                'binLocation': binCode,
+                'expiryDate': expiryDate,
+                'expDate': expiryDate,
+                'layerId': ba['layer_id']?.toString() ?? '',
+                'unitPack': ba['unit_pack']?.toString() ?? '',
+                'mrp': ba['mrp']?.toString() ?? '',
+                'ptr': ba['ptr']?.toString() ?? '',
+                'mfgDate': ba['mfg_date']?.toString() ?? '',
+                'mfgBatch': ba['mfg_batch']?.toString() ?? '',
+                'foc': ba['foc_qty']?.toString() ?? '0',
+              };
+            }).toList();
+          }
+
+          return stockData;
+        }).toList();
+      });
+    } catch (e) {
+      debugPrint('Error loading picklist data: $e');
+    }
   }
 
   Future<void> _loadNextPicklistNumber() async {
@@ -189,6 +279,107 @@ class _InventoryPicklistsCreateScreenState
     return '${item.productId}_${item.batchNo ?? ''}_${item.salesOrderId ?? ''}';
   }
 
+  Future<void> _fetchPreferredBinForProduct(WarehouseStockData item) async {
+    final rowKey = _buildRowKey(item);
+    if (_loadingPreferredBins.contains(rowKey) ||
+        _resolvedPreferredBins.containsKey(rowKey)) {
+      return;
+    }
+    _loadingPreferredBins.add(rowKey);
+
+    final warehouseId = _selectedWarehouse?.id;
+    if (warehouseId == null) {
+      setState(() {
+        _resolvedPreferredBins[rowKey] = '--';
+        _loadingPreferredBins.remove(rowKey);
+      });
+      return;
+    }
+
+    final productId = item.productId;
+    final orderedQty = item.quantityOrdered ?? 1.0;
+
+    try {
+      final supabase = Supabase.instance.client;
+
+      final batchesRes = await supabase
+          .from('batch_master')
+          .select('id, batch_no, expiry_date')
+          .eq('product_id', productId)
+          .eq('is_active', true)
+          .order('expiry_date', ascending: true);
+
+      final batches = List<Map<String, dynamic>>.from(batchesRes);
+
+      if (batches.isEmpty) {
+        if (mounted) {
+          setState(() {
+            _resolvedPreferredBins[rowKey] = '--';
+            _loadingPreferredBins.remove(rowKey);
+          });
+        }
+        return;
+      }
+
+      final layersRes = await supabase
+          .from('batch_stock_layers')
+          .select('batch_id, qty, reserved_qty, bin_master(bin_code)')
+          .eq('product_id', productId)
+          .eq('warehouse_id', warehouseId);
+
+      final layers = List<Map<String, dynamic>>.from(layersRes);
+
+      final layersByBatch = <String, List<Map<String, dynamic>>>{};
+      for (final layer in layers) {
+        final batchId = layer['batch_id']?.toString();
+        if (batchId != null) {
+          layersByBatch.putIfAbsent(batchId, () => []).add(layer);
+        }
+      }
+
+      String? foundPreferredBinString;
+
+      for (final batch in batches) {
+        final batchId = batch['id']?.toString();
+        if (batchId == null) continue;
+
+        final batchLayers = layersByBatch[batchId] ?? [];
+        final qualifyingBins = <String>[];
+
+        for (final layer in batchLayers) {
+          final qty = (layer['qty'] as num?)?.toDouble() ?? 0.0;
+          final reservedQty = (layer['reserved_qty'] as num?)?.toDouble() ?? 0.0;
+          final available = qty - reservedQty;
+
+          if (available >= orderedQty) {
+            final binData = layer['bin_master'] as Map<String, dynamic>?;
+            final binCode = binData?['bin_code']?.toString() ?? 'Unknown';
+            qualifyingBins.add('$binCode - ${available.toInt()}');
+          }
+        }
+
+        if (qualifyingBins.isNotEmpty) {
+          foundPreferredBinString = qualifyingBins.join(', ');
+          break;
+        }
+      }
+
+      if (mounted) {
+        setState(() {
+          _resolvedPreferredBins[rowKey] = foundPreferredBinString ?? '--';
+          _loadingPreferredBins.remove(rowKey);
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _resolvedPreferredBins[rowKey] = '--';
+          _loadingPreferredBins.remove(rowKey);
+        });
+      }
+    }
+  }
+
   double _currentPickedQty(WarehouseStockData item) {
     final rowKey = _buildRowKey(item);
     final idx = _selectedItems.indexWhere((e) => _buildRowKey(e) == rowKey);
@@ -218,6 +409,39 @@ class _InventoryPicklistsCreateScreenState
     return _currentPickedQty(item);
   }
 
+  bool _isPickedQtyInvalid(WarehouseStockData item) {
+    final pickedStandard = _getPickedQtyOutOnly(item);
+    final toPick = _currentQtyToPick(item);
+    if (pickedStandard > toPick) {
+      return true;
+    }
+    final rowKey = _buildRowKey(item);
+    if (_savedBatchKeys.contains(rowKey)) {
+      final savedData = _savedBatchData[rowKey] ?? [];
+      double totalQty = 0;
+      double totalFoc = 0;
+      for (final b in savedData) {
+        totalQty += double.tryParse(b['qtyOut']?.toString() ?? '0') ?? 0;
+        totalFoc += double.tryParse(b['foc']?.toString() ?? '0') ?? 0;
+      }
+      final sumPcsFoc = totalQty + totalFoc;
+      final currentPicked = _currentPickedQty(item);
+      if ((currentPicked - sumPcsFoc).abs() > 0.0001) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  bool get _hasInvalidQuantities {
+    for (final item in _selectedItems) {
+      if (_isPickedQtyInvalid(item)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   String _buildBatchQtyFocText(WarehouseStockData item) {
     final rowKey = _buildRowKey(item);
     final savedData = _savedBatchData[rowKey] ?? [];
@@ -234,10 +458,13 @@ class _InventoryPicklistsCreateScreenState
     final rowKey = _buildRowKey(item);
     final savedData = _savedBatchData[rowKey] ?? [];
     double totalQty = 0;
+    double totalFoc = 0;
     for (final b in savedData) {
       totalQty += double.tryParse(b['qtyOut']?.toString() ?? '0') ?? 0;
+      totalFoc += double.tryParse(b['foc']?.toString() ?? '0') ?? 0;
     }
-    return '${totalQty.toInt()} pcs taken from\n${_savedBatchCounts[rowKey] ?? 1} ${(_savedBatchCounts[rowKey] ?? 1) == 1 ? "batch" : "batches"}.';
+    final sum = totalQty + totalFoc;
+    return '${sum.toInt()} pcs taken from\n${_savedBatchCounts[rowKey] ?? 1} ${(_savedBatchCounts[rowKey] ?? 1) == 1 ? "batch" : "batches"}.';
   }
 
   Future<void> _showSelectBatchesDialog(WarehouseStockData item) async {
@@ -517,13 +744,21 @@ class _InventoryPicklistsCreateScreenState
   }
 
   Future<void> _savePicklist() async {
+    setState(() => _isSaving = true);
     try {
       final payload = await _buildPicklistPayload();
 
-      final result = await ref
-          .read(picklistsProvider.notifier)
-          .createPicklist(payload);
-      ref.invalidate(nextPicklistNumberProvider);
+      final result = _isEditMode
+          ? await ref
+              .read(picklistsProvider.notifier)
+              .updatePicklist(widget.id!, payload)
+          : await ref
+              .read(picklistsProvider.notifier)
+              .createPicklist(payload);
+
+      if (!_isEditMode) {
+        ref.invalidate(nextPicklistNumberProvider);
+      }
 
       if (!mounted) return;
       setState(() => _isSaving = false);
@@ -533,21 +768,34 @@ class _InventoryPicklistsCreateScreenState
       ZerpaiToast.success(
         context,
         displayNum.isNotEmpty
-            ? 'Picklist $displayNum generated successfully'
-            : 'Picklist generated successfully',
+            ? (_isEditMode
+                ? 'Picklist $displayNum updated successfully'
+                : 'Picklist $displayNum generated successfully')
+            : (_isEditMode
+                ? 'Picklist updated successfully'
+                : 'Picklist generated successfully'),
       );
 
       final orgId =
           GoRouterState.of(context).pathParameters['orgSystemId'] ?? '';
-      context.goNamed(
-        AppRoutes.picklists,
-        pathParameters: {'orgSystemId': orgId},
-      );
+      if (_isEditMode && context.canPop()) {
+        context.pop();
+      } else {
+        context.goNamed(
+          AppRoutes.picklists,
+          pathParameters: {'orgSystemId': orgId},
+        );
+      }
     } catch (e) {
       if (!mounted) return;
       setState(() => _isSaving = false);
       final errorMessage = e.toString().replaceFirst('Exception: ', '');
-      ZerpaiToast.error(context, 'Failed to generate picklist: $errorMessage');
+      ZerpaiToast.error(
+        context,
+        _isEditMode
+            ? 'Failed to update picklist: $errorMessage'
+            : 'Failed to generate picklist: $errorMessage',
+      );
     }
   }
 
@@ -864,6 +1112,8 @@ class _InventoryPicklistsCreateScreenState
                                   _savedBatchCounts.clear();
                                   _savedBatchData.clear();
                                   _qtyPickedOverrideKeys.clear();
+                                  _resolvedPreferredBins.clear();
+                                  _loadingPreferredBins.clear();
                                 });
                               }
                             },
@@ -916,7 +1166,7 @@ class _InventoryPicklistsCreateScreenState
           const Icon(LucideIcons.clipboardCheck, size: 24, color: _textPrimary),
           const SizedBox(width: 12),
           Text(
-            'New Picklist',
+            _isEditMode ? 'Edit Picklist' : 'New Picklist',
             style: const TextStyle(
               fontSize: 24,
               fontWeight: FontWeight.w700,
@@ -931,10 +1181,20 @@ class _InventoryPicklistsCreateScreenState
               final orgId =
                   GoRouterState.of(context).pathParameters['orgSystemId'] ??
                   '0000000000';
-              context.goNamed(
-                AppRoutes.picklists,
-                pathParameters: {'orgSystemId': orgId},
-              );
+              if (_isEditMode) {
+                context.goNamed(
+                  AppRoutes.picklistsDetail,
+                  pathParameters: {
+                    'orgSystemId': orgId,
+                    'id': widget.id!,
+                  },
+                );
+              } else {
+                context.goNamed(
+                  AppRoutes.picklists,
+                  pathParameters: {'orgSystemId': orgId},
+                );
+              }
             },
             borderRadius: BorderRadius.circular(4),
             child: const Padding(
@@ -1077,7 +1337,7 @@ class _InventoryPicklistsCreateScreenState
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               SizedBox(
-                width: MediaQuery.of(context).size.width * 0.7,
+                width: MediaQuery.of(context).size.width * 0.82,
                 child: _buildSelectedItemsTable(),
               ),
               const SizedBox(height: 12),
@@ -1261,7 +1521,7 @@ class _InventoryPicklistsCreateScreenState
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   Expanded(
-                    flex: 4,
+                    flex: 8,
                     child: Padding(
                       padding: const EdgeInsets.only(right: 12),
                       child: _buildHeaderSearchField(
@@ -1280,9 +1540,9 @@ class _InventoryPicklistsCreateScreenState
                       ),
                     ),
                   ),
-                  const VerticalDivider(width: 1, color: _borderCol),
+                  Container(width: 1, color: _borderCol),
                   Expanded(
-                    flex: 2,
+                    flex: 4,
                     child: Padding(
                       padding: const EdgeInsets.symmetric(horizontal: 8),
                       child: _buildHeaderSearchField(
@@ -1311,9 +1571,26 @@ class _InventoryPicklistsCreateScreenState
                       ),
                     ),
                   ),
-                  const VerticalDivider(width: 1, color: _borderCol),
+                  Container(width: 1, color: _borderCol),
+                  Expanded(
+                    flex: 4,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                      child: Center(
+                        child: Text(
+                          'PREFERRED BIN',
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.normal,
+                            color: _textSecondary,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                  Container(width: 1, color: _borderCol),
                   const Expanded(
-                    flex: 1,
+                    flex: 3,
                     child: Text(
                       'QUANTITY ORDERED',
                       style: TextStyle(
@@ -1324,9 +1601,9 @@ class _InventoryPicklistsCreateScreenState
                       textAlign: TextAlign.center,
                     ),
                   ),
-                  const VerticalDivider(width: 1, color: _borderCol),
+                  Container(width: 1, color: _borderCol),
                   const Expanded(
-                    flex: 1,
+                    flex: 3,
                     child: Text(
                       'QUANTITY PACKED',
                       style: TextStyle(
@@ -1337,9 +1614,9 @@ class _InventoryPicklistsCreateScreenState
                       textAlign: TextAlign.center,
                     ),
                   ),
-                  const VerticalDivider(width: 1, color: _borderCol),
+                  Container(width: 1, color: _borderCol),
                   Expanded(
-                    flex: 2,
+                    flex: 3,
                     child: Center(
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
@@ -1366,9 +1643,9 @@ class _InventoryPicklistsCreateScreenState
                       ),
                     ),
                   ),
-                  const VerticalDivider(width: 1, color: _borderCol),
+                  Container(width: 1, color: _borderCol),
                   Expanded(
-                    flex: 2,
+                    flex: 4,
                     child: Center(
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
@@ -1414,7 +1691,25 @@ class _InventoryPicklistsCreateScreenState
             itemBuilder: (context, index) {
               final item = paginatedItems[index];
               final rowKey = _buildRowKey(item);
-              final available = item.availableQuantity;
+              final stocks = ref.watch(itemWarehouseStocksProvider(item.productId)).valueOrNull;
+              final wStock = stocks?.where((w) => w.id == _selectedWarehouse?.id).firstOrNull;
+              final available = wStock?.physical.available ?? item.availableQuantity;
+
+              final currentQtyToPick = item.quantityToPick ?? 1.0;
+              if (stocks != null && currentQtyToPick > available) {
+                WidgetsBinding.instance.addPostFrameCallback((_) {
+                  setState(() {
+                    final idx = _selectedItems.indexWhere((e) => _buildRowKey(e) == rowKey);
+                    if (idx != -1) {
+                      final currentPicked = _selectedItems[idx].quantityPicked ?? 0.0;
+                      _selectedItems[idx] = _selectedItems[idx].copyWith(
+                        quantityToPick: available,
+                        quantityPicked: currentPicked > available ? available : currentPicked,
+                      );
+                    }
+                  });
+                });
+              }
 
               return Container(
                 key: ValueKey(rowKey),
@@ -1427,7 +1722,7 @@ class _InventoryPicklistsCreateScreenState
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       Expanded(
-                        flex: 4,
+                        flex: 8,
                         child: Padding(
                           padding: const EdgeInsets.only(top: 2, right: 12),
                           child: Column(
@@ -1449,9 +1744,9 @@ class _InventoryPicklistsCreateScreenState
                           ),
                         ),
                       ),
-                      const VerticalDivider(width: 1, color: _borderCol),
+                      Container(width: 1, color: _borderCol),
                       Expanded(
-                        flex: 2,
+                        flex: 4,
                         child: Padding(
                           padding: const EdgeInsets.symmetric(horizontal: 8),
                           child: Center(
@@ -1459,44 +1754,64 @@ class _InventoryPicklistsCreateScreenState
                               item.salesOrderNumber ?? '--',
                               textAlign: TextAlign.center,
                               style: const TextStyle(
-                                fontSize: 13,
-                                color: _textPrimary,
-                              ),
+                                  fontSize: 13, color: _textPrimary),
                             ),
                           ),
                         ),
                       ),
-                      const VerticalDivider(width: 1, color: _borderCol),
+                      Container(width: 1, color: _borderCol),
                       Expanded(
-                        flex: 1,
+                        flex: 4,
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 8),
+                          child: Center(
+                            child: (() {
+                              final resolved = _resolvedPreferredBins[rowKey];
+                              if (resolved == null) {
+                                _fetchPreferredBinForProduct(item);
+                                return const Text(
+                                  'Loading...',
+                                  style: TextStyle(
+                                      fontSize: 13, color: _textSecondary),
+                                );
+                              }
+                              return Text(
+                                resolved,
+                                textAlign: TextAlign.center,
+                                style: const TextStyle(
+                                    fontSize: 13, color: _textPrimary),
+                              );
+                            })(),
+                          ),
+                        ),
+                      ),
+                      Container(width: 1, color: _borderCol),
+                      Expanded(
+                        flex: 3,
                         child: Center(
                           child: Text(
                             '${item.quantityOrdered?.toInt() ?? 1}',
                             textAlign: TextAlign.center,
                             style: const TextStyle(
-                              fontSize: 13,
-                              color: _textPrimary,
-                            ),
+                                fontSize: 13, color: _textPrimary),
                           ),
                         ),
                       ),
-                      const VerticalDivider(width: 1, color: _borderCol),
+                      Container(width: 1, color: _borderCol),
                       Expanded(
-                        flex: 1,
+                        flex: 3,
                         child: Center(
                           child: Text(
                             '${item.quantityPacked.toInt()}',
                             textAlign: TextAlign.center,
                             style: const TextStyle(
-                              fontSize: 13,
-                              color: _textPrimary,
-                            ),
+                                fontSize: 13, color: _textPrimary),
                           ),
                         ),
                       ),
-                      const VerticalDivider(width: 1, color: _borderCol),
+                      Container(width: 1, color: _borderCol),
                       Expanded(
-                        flex: 2,
+                        flex: 3,
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.center,
                           mainAxisAlignment: MainAxisAlignment.center,
@@ -1509,10 +1824,11 @@ class _InventoryPicklistsCreateScreenState
                                     ? 0.0
                                     : double.tryParse(val);
                                 if (d != null) {
-                                  final max = item.quantityOrdered ?? 0.0;
-                                  // Restrict to quantityOrdered
-                                  final finalVal = d > max
-                                      ? max
+                                  final maxOrdered = item.quantityOrdered ?? 0.0;
+                                  final maxAvailable = available;
+                                  final allowedMax = maxOrdered < maxAvailable ? maxOrdered : maxAvailable;
+                                  final finalVal = d > allowedMax
+                                      ? allowedMax
                                       : (d < 0 ? 0.0 : d);
 
                                   setState(() {
@@ -1520,8 +1836,12 @@ class _InventoryPicklistsCreateScreenState
                                       (e) => _buildRowKey(e) == rowKey,
                                     );
                                     if (idx != -1) {
-                                      _selectedItems[idx] = _selectedItems[idx]
-                                          .copyWith(quantityToPick: finalVal);
+                                      final currentPicked = _selectedItems[idx].quantityPicked ?? 0.0;
+                                      final newPicked = currentPicked > finalVal ? finalVal : currentPicked;
+                                      _selectedItems[idx] = _selectedItems[idx].copyWith(
+                                        quantityToPick: finalVal,
+                                        quantityPicked: newPicked,
+                                      );
                                     }
                                   });
                                 }
@@ -1529,7 +1849,7 @@ class _InventoryPicklistsCreateScreenState
                             ),
                             const SizedBox(height: 4),
                             Text(
-                              'Available To Pick:\n${available.toInt()} pcs',
+                              'Available For Sale:\n${available.toInt()} pcs',
                               textAlign: TextAlign.center,
                               style: TextStyle(
                                 fontSize: 10,
@@ -1542,9 +1862,9 @@ class _InventoryPicklistsCreateScreenState
                           ],
                         ),
                       ),
-                      const VerticalDivider(width: 1, color: _borderCol),
+                      Container(width: 1, color: _borderCol),
                       Expanded(
-                        flex: 2,
+                        flex: 4,
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.center,
                           mainAxisAlignment: MainAxisAlignment.center,
@@ -1552,19 +1872,19 @@ class _InventoryPicklistsCreateScreenState
                             _buildQuantityField(
                               fieldKey: '${rowKey}_picked_main',
                               initialValue: _currentPickedQty(item),
-                              isRed:
-                                  _currentPickedQty(item) >
-                                  (item.quantityOrdered ?? 0),
-                              isBlue:
-                                  _currentPickedQty(item) > 0 &&
-                                  _currentPickedQty(item) <=
-                                      (item.quantityOrdered ?? 0),
+                              isRed: _isPickedQtyInvalid(item),
+                              isBlue: !_isPickedQtyInvalid(item) &&
+                                  _getPickedQtyOutOnly(item) > 0 &&
+                                  _getPickedQtyOutOnly(item) <=
+                                      _currentQtyToPick(item),
                               readOnly: false,
                               onChanged: (val) {
                                 final d = val.trim().isEmpty
                                     ? 0.0
                                     : double.tryParse(val);
                                 if (d != null) {
+                                  final maxToPick = item.quantityToPick ?? 0.0;
+                                  final finalVal = d > maxToPick ? maxToPick : (d < 0 ? 0.0 : d);
                                   setState(() {
                                     final idx = _selectedItems.indexWhere(
                                       (e) => _buildRowKey(e) == rowKey,
@@ -1572,7 +1892,7 @@ class _InventoryPicklistsCreateScreenState
                                     if (idx != -1) {
                                       _selectedItems[idx] = _selectedItems[idx]
                                           .copyWith(
-                                            quantityPicked: d < 0 ? 0.0 : d,
+                                            quantityPicked: finalVal,
                                           );
                                     }
                                   });
@@ -1932,13 +2252,27 @@ class _InventoryPicklistsCreateScreenState
                                                   8,
                                                 ),
                                                 child: Center(
-                                                  child: Text(
-                                                    item.preferredBin ?? 'N/A',
-                                                    textAlign: TextAlign.center,
-                                                    style: const TextStyle(
-                                                      fontSize: 13,
-                                                    ),
-                                                  ),
+                                                  child: (() {
+                                                    final resolved = _resolvedPreferredBins[rowKey];
+                                                    if (resolved == null) {
+                                                      _fetchPreferredBinForProduct(item);
+                                                      return const Text(
+                                                        'Loading...',
+                                                        style: TextStyle(
+                                                          fontSize: 13,
+                                                          color: _textSecondary,
+                                                        ),
+                                                      );
+                                                    }
+                                                    return Text(
+                                                      resolved,
+                                                      textAlign: TextAlign.center,
+                                                      style: const TextStyle(
+                                                        fontSize: 13,
+                                                        color: _textPrimary,
+                                                      ),
+                                                    );
+                                                  })(),
                                                 ),
                                               ),
                                             ),
@@ -2026,8 +2360,9 @@ class _InventoryPicklistsCreateScreenState
                                                           _currentPickedQty(
                                                             item,
                                                           ),
-                                                      isBlue: _savedBatchKeys
-                                                          .contains(rowKey),
+                                                      isRed: _isPickedQtyInvalid(item),
+                                                      isBlue: _savedBatchKeys.contains(rowKey) &&
+                                                          !_isPickedQtyInvalid(item),
                                                       onChanged: (val) {
                                                         final d =
                                                             double.tryParse(
@@ -2054,64 +2389,66 @@ class _InventoryPicklistsCreateScreenState
                                                         });
                                                       },
                                                     ),
-                                                    TextButton(
-                                                      onPressed: () =>
-                                                          _showSelectBatchesDialog(
-                                                            item,
-                                                          ),
-                                                      style: TextButton.styleFrom(
-                                                        padding:
-                                                            EdgeInsets.zero,
-                                                        minimumSize: const Size(
-                                                          0,
-                                                          0,
-                                                        ),
-                                                        tapTargetSize:
-                                                            MaterialTapTargetSize
-                                                                .shrinkWrap,
-                                                      ),
-                                                      child: Row(
-                                                        mainAxisSize:
-                                                            MainAxisSize.min,
-                                                        children: [
-                                                          if (!_savedBatchKeys
-                                                              .contains(rowKey))
-                                                            const Padding(
-                                                              padding:
-                                                                  EdgeInsets.only(
-                                                                    right: 4,
-                                                                  ),
-                                                              child: Icon(
-                                                                LucideIcons
-                                                                    .alertTriangle,
-                                                                size: 10,
-                                                                color: Color(
-                                                                  0xFFEF4444,
+                                                    _currentPickedQty(item) <= 0
+                                                        ? const SizedBox.shrink()
+                                                        : TextButton(
+                                                            onPressed: () =>
+                                                                _showSelectBatchesDialog(
+                                                                  item,
                                                                 ),
+                                                            style: TextButton.styleFrom(
+                                                              padding:
+                                                                  EdgeInsets.zero,
+                                                              minimumSize: const Size(
+                                                                0,
+                                                                0,
                                                               ),
+                                                              tapTargetSize:
+                                                                  MaterialTapTargetSize
+                                                                      .shrinkWrap,
                                                             ),
-                                                          Text(
-                                                            _savedBatchKeys
-                                                                    .contains(
-                                                                      rowKey,
-                                                                    )
-                                                                ? _buildBatchSummaryText(
-                                                                    item,
-                                                                  )
-                                                                : 'Select Batch and Bin',
-                                                            style: const TextStyle(
-                                                              fontSize: 10,
-                                                              color: Color(
-                                                                0xFF2563EB,
-                                                              ),
-                                                              decoration:
-                                                                  TextDecoration
-                                                                      .underline,
+                                                            child: Row(
+                                                              mainAxisSize:
+                                                                  MainAxisSize.min,
+                                                              children: [
+                                                                if (!_savedBatchKeys
+                                                                    .contains(rowKey))
+                                                                  const Padding(
+                                                                    padding:
+                                                                        EdgeInsets.only(
+                                                                          right: 4,
+                                                                        ),
+                                                                    child: Icon(
+                                                                      LucideIcons
+                                                                          .alertTriangle,
+                                                                      size: 10,
+                                                                      color: Color(
+                                                                        0xFFEF4444,
+                                                                      ),
+                                                                    ),
+                                                                  ),
+                                                                Text(
+                                                                  _savedBatchKeys
+                                                                          .contains(
+                                                                            rowKey,
+                                                                          )
+                                                                      ? _buildBatchSummaryText(
+                                                                          item,
+                                                                        )
+                                                                      : 'Select Batch and Bin',
+                                                                  style: const TextStyle(
+                                                                    fontSize: 10,
+                                                                    color: Color(
+                                                                      0xFF2563EB,
+                                                                    ),
+                                                                    decoration:
+                                                                        TextDecoration
+                                                                            .underline,
+                                                                  ),
+                                                                ),
+                                                              ],
                                                             ),
                                                           ),
-                                                        ],
-                                                      ),
-                                                    ),
                                                   ],
                                                 ),
                                               ),
@@ -2449,13 +2786,27 @@ class _InventoryPicklistsCreateScreenState
                                                   8,
                                                 ),
                                                 child: Center(
-                                                  child: Text(
-                                                    item.preferredBin ?? 'N/A',
-                                                    textAlign: TextAlign.center,
-                                                    style: const TextStyle(
-                                                      fontSize: 13,
-                                                    ),
-                                                  ),
+                                                  child: (() {
+                                                    final resolved = _resolvedPreferredBins[rowKey];
+                                                    if (resolved == null) {
+                                                      _fetchPreferredBinForProduct(item);
+                                                      return const Text(
+                                                        'Loading...',
+                                                        style: TextStyle(
+                                                          fontSize: 13,
+                                                          color: _textSecondary,
+                                                        ),
+                                                      );
+                                                    }
+                                                    return Text(
+                                                      resolved,
+                                                      textAlign: TextAlign.center,
+                                                      style: const TextStyle(
+                                                        fontSize: 13,
+                                                        color: _textPrimary,
+                                                      ),
+                                                    );
+                                                  })(),
                                                 ),
                                               ),
                                             ),
@@ -2543,8 +2894,9 @@ class _InventoryPicklistsCreateScreenState
                                                           _currentPickedQty(
                                                             item,
                                                           ),
-                                                      isBlue: _savedBatchKeys
-                                                          .contains(rowKey),
+                                                      isRed: _isPickedQtyInvalid(item),
+                                                      isBlue: _savedBatchKeys.contains(rowKey) &&
+                                                          !_isPickedQtyInvalid(item),
                                                       onChanged: (val) {
                                                         final d =
                                                             double.tryParse(
@@ -2571,64 +2923,66 @@ class _InventoryPicklistsCreateScreenState
                                                         });
                                                       },
                                                     ),
-                                                    TextButton(
-                                                      onPressed: () =>
-                                                          _showSelectBatchesDialog(
-                                                            item,
-                                                          ),
-                                                      style: TextButton.styleFrom(
-                                                        padding:
-                                                            EdgeInsets.zero,
-                                                        minimumSize: const Size(
-                                                          0,
-                                                          0,
-                                                        ),
-                                                        tapTargetSize:
-                                                            MaterialTapTargetSize
-                                                                .shrinkWrap,
-                                                      ),
-                                                      child: Row(
-                                                        mainAxisSize:
-                                                            MainAxisSize.min,
-                                                        children: [
-                                                          if (!_savedBatchKeys
-                                                              .contains(rowKey))
-                                                            const Padding(
-                                                              padding:
-                                                                  EdgeInsets.only(
-                                                                    right: 4,
-                                                                  ),
-                                                              child: Icon(
-                                                                LucideIcons
-                                                                    .alertTriangle,
-                                                                size: 10,
-                                                                color: Color(
-                                                                  0xFFEF4444,
+                                                    _currentPickedQty(item) <= 0
+                                                        ? const SizedBox.shrink()
+                                                        : TextButton(
+                                                            onPressed: () =>
+                                                                _showSelectBatchesDialog(
+                                                                  item,
                                                                 ),
+                                                            style: TextButton.styleFrom(
+                                                              padding:
+                                                                  EdgeInsets.zero,
+                                                              minimumSize: const Size(
+                                                                0,
+                                                                0,
                                                               ),
+                                                              tapTargetSize:
+                                                                  MaterialTapTargetSize
+                                                                      .shrinkWrap,
                                                             ),
-                                                          Text(
-                                                            _savedBatchKeys
-                                                                    .contains(
-                                                                      rowKey,
-                                                                    )
-                                                                ? _buildBatchSummaryText(
-                                                                    item,
-                                                                  )
-                                                                : 'Select Batch and Bin',
-                                                            style: const TextStyle(
-                                                              fontSize: 10,
-                                                              color: Color(
-                                                                0xFF2563EB,
-                                                              ),
-                                                              decoration:
-                                                                  TextDecoration
-                                                                      .underline,
+                                                            child: Row(
+                                                              mainAxisSize:
+                                                                  MainAxisSize.min,
+                                                              children: [
+                                                                if (!_savedBatchKeys
+                                                                    .contains(rowKey))
+                                                                  const Padding(
+                                                                    padding:
+                                                                        EdgeInsets.only(
+                                                                          right: 4,
+                                                                        ),
+                                                                    child: Icon(
+                                                                      LucideIcons
+                                                                          .alertTriangle,
+                                                                      size: 10,
+                                                                      color: Color(
+                                                                        0xFFEF4444,
+                                                                      ),
+                                                                    ),
+                                                                  ),
+                                                                Text(
+                                                                  _savedBatchKeys
+                                                                          .contains(
+                                                                            rowKey,
+                                                                          )
+                                                                      ? _buildBatchSummaryText(
+                                                                          item,
+                                                                        )
+                                                                      : 'Select Batch and Bin',
+                                                                  style: const TextStyle(
+                                                                    fontSize: 10,
+                                                                    color: Color(
+                                                                      0xFF2563EB,
+                                                                    ),
+                                                                    decoration:
+                                                                        TextDecoration
+                                                                            .underline,
+                                                                  ),
+                                                                ),
+                                                              ],
                                                             ),
                                                           ),
-                                                        ],
-                                                      ),
-                                                    ),
                                                   ],
                                                 ),
                                               ),
@@ -2747,7 +3101,8 @@ class _InventoryPicklistsCreateScreenState
                 (_isSaving ||
                     !_isFormValid ||
                     _selectedItems.isEmpty ||
-                    !_allBatchesAdded)
+                    !_allBatchesAdded ||
+                    _hasInvalidQuantities)
                 ? null
                 : () async {
                     _validatePickList();
@@ -2760,13 +3115,15 @@ class _InventoryPicklistsCreateScreenState
               backgroundColor:
                   (_isFormValid &&
                       _selectedItems.isNotEmpty &&
-                      _allBatchesAdded)
+                      _allBatchesAdded &&
+                      !_hasInvalidQuantities)
                   ? _greenBtn
                   : const Color(0xFFE5E7EB),
               foregroundColor:
                   (_isFormValid &&
                       _selectedItems.isNotEmpty &&
-                      _allBatchesAdded)
+                      _allBatchesAdded &&
+                      !_hasInvalidQuantities)
                   ? Colors.white
                   : const Color(0xFF9CA3AF),
               padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 14),
@@ -2979,9 +3336,104 @@ class _AddItemsDialogContent extends ConsumerStatefulWidget {
 class _AddItemsDialogContentState
     extends ConsumerState<_AddItemsDialogContent> {
   final Set<String> selectedRowKeys = {};
+  final Map<String, String> _resolvedPreferredBins = {};
+  final Set<String> _loadingPreferredBins = {};
   bool _isCustomerFilterHovered = false;
   bool _isItemsFilterHovered = false;
   bool _isSalesOrdersFilterHovered = false;
+
+  Future<void> _fetchPreferredBinForProduct(WarehouseStockData item) async {
+    final rowKey = _buildRowKey(item);
+    if (_loadingPreferredBins.contains(rowKey) ||
+        _resolvedPreferredBins.containsKey(rowKey)) {
+      return;
+    }
+    _loadingPreferredBins.add(rowKey);
+
+    final warehouseId = widget.warehouseId;
+    final productId = item.productId;
+    final orderedQty = item.quantityOrdered ?? 1.0;
+
+    try {
+      final supabase = Supabase.instance.client;
+
+      final batchesRes = await supabase
+          .from('batch_master')
+          .select('id, batch_no, expiry_date')
+          .eq('product_id', productId)
+          .eq('is_active', true)
+          .order('expiry_date', ascending: true);
+
+      final batches = List<Map<String, dynamic>>.from(batchesRes);
+
+      if (batches.isEmpty) {
+        if (mounted) {
+          setState(() {
+            _resolvedPreferredBins[rowKey] = '--';
+            _loadingPreferredBins.remove(rowKey);
+          });
+        }
+        return;
+      }
+
+      final layersRes = await supabase
+          .from('batch_stock_layers')
+          .select('batch_id, qty, reserved_qty, bin_master(bin_code)')
+          .eq('product_id', productId)
+          .eq('warehouse_id', warehouseId);
+
+      final layers = List<Map<String, dynamic>>.from(layersRes);
+
+      final layersByBatch = <String, List<Map<String, dynamic>>>{};
+      for (final layer in layers) {
+        final batchId = layer['batch_id']?.toString();
+        if (batchId != null) {
+          layersByBatch.putIfAbsent(batchId, () => []).add(layer);
+        }
+      }
+
+      String? foundPreferredBinString;
+
+      for (final batch in batches) {
+        final batchId = batch['id']?.toString();
+        if (batchId == null) continue;
+
+        final batchLayers = layersByBatch[batchId] ?? [];
+        final qualifyingBins = <String>[];
+
+        for (final layer in batchLayers) {
+          final qty = (layer['qty'] as num?)?.toDouble() ?? 0.0;
+          final reservedQty = (layer['reserved_qty'] as num?)?.toDouble() ?? 0.0;
+          final available = qty - reservedQty;
+
+          if (available >= orderedQty) {
+            final binData = layer['bin_master'] as Map<String, dynamic>?;
+            final binCode = binData?['bin_code']?.toString() ?? 'Unknown';
+            qualifyingBins.add('$binCode - ${available.toInt()}');
+          }
+        }
+
+        if (qualifyingBins.isNotEmpty) {
+          foundPreferredBinString = qualifyingBins.join(', ');
+          break;
+        }
+      }
+
+      if (mounted) {
+        setState(() {
+          _resolvedPreferredBins[rowKey] = foundPreferredBinString ?? '--';
+          _loadingPreferredBins.remove(rowKey);
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _resolvedPreferredBins[rowKey] = '--';
+          _loadingPreferredBins.remove(rowKey);
+        });
+      }
+    }
+  }
 
   String _buildRowKey(WarehouseStockData item) {
     return item.id ??
@@ -4062,13 +4514,26 @@ class _AddItemsDialogContentState
                     ),
                     Expanded(
                       flex: 2,
-                      child: Text(
-                        item.preferredBin ?? 'N/A',
-                        style: const TextStyle(
-                          fontSize: 12,
-                          color: Color(0xFF6B7280),
-                        ),
-                      ),
+                      child: (() {
+                        final resolved = _resolvedPreferredBins[rowKey];
+                        if (resolved == null) {
+                          _fetchPreferredBinForProduct(item);
+                          return const Text(
+                            'Loading...',
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: Color(0xFF6B7280),
+                            ),
+                          );
+                        }
+                        return Text(
+                          resolved,
+                          style: const TextStyle(
+                            fontSize: 12,
+                            color: Color(0xFF6B7280),
+                          ),
+                        );
+                      })(),
                     ),
                     Expanded(
                       flex: 2,
@@ -5227,7 +5692,7 @@ class _PicklistSelectBatchesDialogState
                 children: [
                   _headerCell('BIN LOCATION*', 15),
                   _headerCell('BATCH NO*', 15),
-                  _headerCell('UNIT PACK*', 15),
+                  _headerCell('PACK SIZE*', 15),
                   _headerCell('MRP*', 15),
                   _headerCell('PURCHASE RATE*', 15),
                   _headerCell('EXPIRY DATE*', 15),
@@ -5664,7 +6129,7 @@ class _PicklistSelectBatchesDialogState
                         if (row.unitPackCtrl.text.isEmpty) {
                           ZerpaiToast.error(
                             context,
-                            'Please enter Unit Pack in Row ${i + 1}.',
+                            'Please enter Pack Size in Row ${i + 1}.',
                           );
                           return;
                         }

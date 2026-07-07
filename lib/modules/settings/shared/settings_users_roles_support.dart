@@ -6,16 +6,15 @@ import 'package:go_router/go_router.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import 'package:zerpai_erp/core/routing/app_routes.dart';
 import 'package:zerpai_erp/core/theme/app_theme.dart';
+import 'package:zerpai_erp/core/auth/capability_service.dart';
 import 'package:zerpai_erp/modules/auth/controller/auth_controller.dart';
 import 'package:zerpai_erp/shared/widgets/settings_search_field.dart';
 import 'package:zerpai_erp/shared/widgets/settings_navigation_sidebar.dart';
 import 'package:zerpai_erp/shared/widgets/zerpai_layout.dart';
 
-const String kSettingsDevOrgId = '00000000-0000-0000-0000-000000000002';
-
 String currentSettingsOrgId(WidgetRef ref) {
   final user = ref.read(authUserProvider);
-  return user?.orgId.isNotEmpty == true ? user!.orgId : kSettingsDevOrgId;
+  return user?.orgId.isNotEmpty == true ? user!.orgId : '';
 }
 
 String currentSettingsOrgName(WidgetRef ref) {
@@ -36,6 +35,7 @@ class SettingsUserRecord {
     this.createdAt,
     this.accessibleLocationCount = 0,
     this.accessibleLocations = const <SettingsLocationRecord>[],
+    this.availableLocations = const <SettingsLocationRecord>[],
     this.defaultBusinessBranchId,
     this.defaultWarehouseBranchId,
     this.roleLabelOverride,
@@ -50,6 +50,7 @@ class SettingsUserRecord {
   final String? createdAt;
   final int accessibleLocationCount;
   final List<SettingsLocationRecord> accessibleLocations;
+  final List<SettingsLocationRecord> availableLocations;
   final String? defaultBusinessBranchId;
   final String? defaultWarehouseBranchId;
   final String? roleLabelOverride;
@@ -83,6 +84,15 @@ class SettingsUserRecord {
               ),
             )
             .toList();
+    final availableLocations =
+        (json['available_locations'] as List<dynamic>? ?? const [])
+            .whereType<Map>()
+            .map(
+              (item) => SettingsLocationRecord.fromJson(
+                Map<String, dynamic>.from(item),
+              ),
+            )
+            .toList();
 
     return SettingsUserRecord(
       id: (json['id'] ?? '').toString(),
@@ -96,6 +106,7 @@ class SettingsUserRecord {
           ? (json['accessible_location_count'] as num).toInt()
           : accessibleLocations.length,
       accessibleLocations: accessibleLocations,
+      availableLocations: availableLocations,
       defaultBusinessBranchId: json['default_business_branch_id']?.toString(),
       defaultWarehouseBranchId: json['default_warehouse_branch_id']?.toString(),
       roleLabelOverride: json['role_label']?.toString(),
@@ -233,6 +244,25 @@ class _SettingsUsersRolesShellState
   }
 
   Widget _buildTopBar(BuildContext context) {
+    final user = ref.watch(authUserProvider);
+    final canAccessRoles = user == null ||
+        CapabilityService.canUserAction(user, 'settings.roles.view', action: 'view');
+    final List<SettingsSearchItem> searchItems = <SettingsSearchItem>[
+      SettingsSearchItem(
+        group: 'Users & Roles',
+        label: 'Users',
+        subtitle: 'Organization Settings',
+        onSelected: () => context.go(AppRoutes.settingsUsers),
+      ),
+      if (canAccessRoles)
+        SettingsSearchItem(
+          group: 'Users & Roles',
+          label: 'Roles',
+          subtitle: 'Organization Settings',
+          onSelected: () => context.go(AppRoutes.settingsRoles),
+        ),
+    ];
+
     return Container(
       padding: const EdgeInsets.fromLTRB(
         AppTheme.space32,
@@ -321,20 +351,7 @@ class _SettingsUsersRolesShellState
                     child: SettingsSearchField(
                       controller: _searchController,
                       focusNode: _searchFocusNode,
-                      items: <SettingsSearchItem>[
-                        SettingsSearchItem(
-                          group: 'Users & Roles',
-                          label: 'Users',
-                          subtitle: 'Organization Settings',
-                          onSelected: () => context.go(AppRoutes.settingsUsers),
-                        ),
-                        SettingsSearchItem(
-                          group: 'Users & Roles',
-                          label: 'Roles',
-                          subtitle: 'Organization Settings',
-                          onSelected: () => context.go(AppRoutes.settingsRoles),
-                        ),
-                      ],
+                      items: searchItems,
                       onNoMatch: (_) {},
                     ),
                   ),

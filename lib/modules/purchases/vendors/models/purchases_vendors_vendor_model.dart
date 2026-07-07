@@ -53,6 +53,7 @@ class Vendor {
   final List<Map<String, dynamic>>? contactPersons;
   final List<Map<String, dynamic>>? bankDetails;
   final bool? enablePortal;
+  final List<Map<String, dynamic>>? vendorAddresses;
 
   final bool isActive;
   final DateTime? createdAt;
@@ -102,6 +103,7 @@ class Vendor {
     this.contactPersons,
     this.bankDetails,
     this.enablePortal = false,
+    this.vendorAddresses,
     this.isActive = true,
     this.createdAt,
     this.updatedAt,
@@ -151,6 +153,7 @@ class Vendor {
     List<Map<String, dynamic>>? contactPersons,
     List<Map<String, dynamic>>? bankDetails,
     bool? enablePortal,
+    List<Map<String, dynamic>>? vendorAddresses,
     bool? isActive,
     DateTime? createdAt,
     DateTime? updatedAt,
@@ -200,6 +203,7 @@ class Vendor {
       contactPersons: contactPersons ?? this.contactPersons,
       bankDetails: bankDetails ?? this.bankDetails,
       enablePortal: enablePortal ?? this.enablePortal,
+      vendorAddresses: vendorAddresses ?? this.vendorAddresses,
       isActive: isActive ?? this.isActive,
       createdAt: createdAt ?? this.createdAt,
       updatedAt: updatedAt ?? this.updatedAt,
@@ -264,6 +268,7 @@ class Vendor {
               'mobilePhone': i['mobile_phone'] ?? i['mobilePhone'],
               'designation': i['designation'],
               'department': i['department'],
+              'isPrimary': i['is_primary'] ?? i['isPrimary'],
             },
           )
           .toList(),
@@ -278,6 +283,9 @@ class Vendor {
           )
           .toList(),
       enablePortal: json['enable_portal'] ?? false,
+      vendorAddresses: (json['vendor_addresses'] as List?)
+          ?.map((i) => i as Map<String, dynamic>)
+          .toList(),
       isActive: json['is_active'] ?? true,
       createdAt: json['created_at'] != null
           ? DateTime.parse(json['created_at'])
@@ -296,14 +304,15 @@ class Vendor {
 
     // Check if at least one field is non-null
     if (json['${prefix}attention'] == null &&
-        json['${prefix}address_street_1'] == null) {
+        json['${prefix}address_street_1'] == null &&
+        json['${prefix}address_street'] == null) {
       return null;
     }
 
     return {
       'attention': json['${prefix}attention'],
-      'street1': json['${prefix}address_street_1'],
-      'street2': json['${prefix}address_street_2'],
+      'street1': json['${prefix}address_street'] ?? json['${prefix}address_street_1'],
+      'street2': json['${prefix}address_place'] ?? json['${prefix}address_street_2'],
       'city': json['${prefix}city'],
       'state': json['${prefix}state'],
       'zip': json['${prefix}pincode'],
@@ -385,6 +394,9 @@ class Vendor {
     if (bankDetails != null && bankDetails!.isNotEmpty) {
       data['bankDetails'] = bankDetails;
     }
+    if (vendorAddresses != null && vendorAddresses!.isNotEmpty) {
+      data['vendorAddresses'] = vendorAddresses;
+    }
 
     return data;
   }
@@ -405,11 +417,4 @@ class Vendor {
   static List<Vendor> dummyList([int count = 10]) {
     return List.generate(count, (index) => dummy().copyWith(id: 'dummy-$index'));
   }
-
-  @override
-  bool operator ==(Object other) =>
-      identical(this, other) || (other is Vendor && other.id == id);
-
-  @override
-  int get hashCode => id.hashCode;
 }

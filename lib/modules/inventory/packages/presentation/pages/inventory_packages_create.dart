@@ -2323,7 +2323,7 @@ class _InventoryPackagesCreateScreenState
                       _buildQuantityCell(
                         index,
                         _buildNormalQtyInput(index, soItem),
-                        _rowSelectedWarehouses[index] ?? "ZABNIX PVT/LTD",
+                        _rowSelectedWarehouses[index] ?? (ref.watch(warehousesProvider).valueOrNull?.firstOrNull?.name ?? "Main Office"),
                       ),
                     ],
                   ),
@@ -2783,7 +2783,7 @@ class _InventoryPackagesCreateScreenState
                           child: _buildQuantityCell(
                             index,
                             _buildQtyInput(index),
-                            _rowSelectedWarehouses[index] ?? "ZABNIX PVT/LTD",
+                            _rowSelectedWarehouses[index] ?? (ref.watch(warehousesProvider).valueOrNull?.firstOrNull?.name ?? "Main Office"),
                           ),
                         ),
                       ),
@@ -2853,6 +2853,7 @@ class _InventoryPackagesCreateScreenState
           ),
           const SizedBox(height: 4),
           WarehouseHoverPopover(
+            productId: item.itemId,
             warehouseName: warehouseName,
             selectedView: currentView,
             onViewChanged: (newView) {
@@ -3029,7 +3030,7 @@ class _InventoryPackagesCreateScreenState
       builder: (_) => _PackageBatchSelectionDialog(
         itemId: item.itemId,
         itemName: item.itemName,
-        warehouseName: _rowSelectedWarehouses[index] ?? "ZABNIX PVT/LTD",
+        warehouseName: _rowSelectedWarehouses[index] ?? (ref.read(warehousesProvider).valueOrNull?.firstOrNull?.name ?? "Main Office"),
         warehouseId: _rowSelectedWarehouseIds[index],
         totalQuantity: qtyToPack,
         savedBatches: item.batches,
@@ -3962,7 +3963,7 @@ class _PackageBatchSelectionDialogState
                         children: [
                           _headerCell('BIN LOCATION*', 15),
                           _headerCell('BATCH NO*', 15),
-                          _headerCell('UNIT PACK*', 15),
+                          _headerCell('PACK SIZE*', 15),
                           _headerCell('MRP*', 15),
                           _headerCell('PTR', 15),
                           _headerCell('EXPIRY DATE*', 15),
@@ -4405,7 +4406,7 @@ class _PackageBatchSelectionDialogState
                         if (row.unitPackCtrl.text.isEmpty) {
                           ZerpaiToast.error(
                             context,
-                            'Please enter Unit Pack in Row ${i + 1}.',
+                            'Please enter Pack Size in Row ${i + 1}.',
                           );
                           return;
                         }

@@ -11,12 +11,15 @@ class CompositionSection extends StatefulWidget {
   final List<Map<String, dynamic>> strengthOptions;
   final List<Map<String, dynamic>> buyingRuleOptions;
   final List<Map<String, dynamic>> drugScheduleOptions;
+  final List<Map<String, dynamic>> productTypeOptions;
   final Map<String, String> lookupCache;
   final ValueChanged<List<ItemComposition>> onChanged;
   final ValueChanged<String?> onBuyingRuleChanged;
   final ValueChanged<String?> onDrugScheduleChanged;
+  final ValueChanged<String?> onProductTypeChanged;
   final String? initialBuyingRule;
   final String? initialDrugSchedule;
+  final String? initialProductType;
 
   final bool initialTrackActiveIngredients;
   final ValueChanged<bool>? onTrackActiveIngredientsChanged;
@@ -29,6 +32,8 @@ class CompositionSection extends StatefulWidget {
   onSyncBuyingRules;
   final Future<List<Map<String, dynamic>>> Function(List<Map<String, dynamic>>)?
   onSyncDrugSchedules;
+  final Future<List<Map<String, dynamic>>> Function(List<Map<String, dynamic>>)?
+  onSyncProductTypes;
   final Future<String?> Function(String lookupKey, Map<String, dynamic> item)?
   onDeleteCheck;
   final Future<List<Map<String, dynamic>>> Function(String query)?
@@ -40,10 +45,13 @@ class CompositionSection extends StatefulWidget {
   final Future<Map<String, dynamic>> Function(String name)? onCreateBuyingRule;
   final Future<Map<String, dynamic>> Function(String name)?
   onCreateDrugSchedule;
+  final Future<Map<String, dynamic>> Function(String name)? onCreateProductType;
   final Future<List<Map<String, dynamic>>> Function(String query)?
   onBuyingRuleSearch;
   final Future<List<Map<String, dynamic>>> Function(String query)?
   onDrugScheduleSearch;
+  final Future<List<Map<String, dynamic>>> Function(String query)?
+  onProductTypeSearch;
   final VoidCallback? onRefresh;
 
   const CompositionSection({
@@ -53,18 +61,22 @@ class CompositionSection extends StatefulWidget {
     this.strengthOptions = const [],
     this.buyingRuleOptions = const [],
     this.drugScheduleOptions = const [],
+    this.productTypeOptions = const [],
     this.lookupCache = const {},
     required this.onChanged,
     required this.onBuyingRuleChanged,
     required this.onDrugScheduleChanged,
+    required this.onProductTypeChanged,
     this.initialBuyingRule,
     this.initialDrugSchedule,
+    this.initialProductType,
     this.initialTrackActiveIngredients = true,
     this.onTrackActiveIngredientsChanged,
     this.onSyncContents,
     this.onSyncStrengths,
     this.onSyncBuyingRules,
     this.onSyncDrugSchedules,
+    this.onSyncProductTypes,
     this.onDeleteCheck,
     this.onContentSearch,
     this.onStrengthSearch,
@@ -72,8 +84,10 @@ class CompositionSection extends StatefulWidget {
     this.onCreateContent,
     this.onCreateBuyingRule,
     this.onCreateDrugSchedule,
+    this.onCreateProductType,
     this.onBuyingRuleSearch,
     this.onDrugScheduleSearch,
+    this.onProductTypeSearch,
     this.onRefresh,
   });
 
@@ -92,6 +106,7 @@ class _CompositionSectionState extends State<CompositionSection> {
 
   String? _selectedBuyingRule;
   String? _selectedDrugSchedule;
+  String? _selectedProductType;
   int? _hoveredIndex;
 
   // Cache to store full objects from search results to ensure they ARE available
@@ -125,6 +140,7 @@ class _CompositionSectionState extends State<CompositionSection> {
         : List<ItemComposition>.from(widget.initialRows);
     _selectedBuyingRule = widget.initialBuyingRule;
     _selectedDrugSchedule = widget.initialDrugSchedule;
+    _selectedProductType = widget.initialProductType;
     _trackActiveIngredients = widget.initialTrackActiveIngredients;
   }
 
@@ -163,6 +179,9 @@ class _CompositionSectionState extends State<CompositionSection> {
     }
     if (widget.initialDrugSchedule != oldWidget.initialDrugSchedule) {
       _selectedDrugSchedule = widget.initialDrugSchedule;
+    }
+    if (widget.initialProductType != oldWidget.initialProductType) {
+      _selectedProductType = widget.initialProductType;
     }
     if (widget.initialTrackActiveIngredients !=
         oldWidget.initialTrackActiveIngredients) {
@@ -387,6 +406,25 @@ class _CompositionSectionState extends State<CompositionSection> {
             onChanged: (v) {
               setState(() => _selectedDrugSchedule = v);
               widget.onDrugScheduleChanged(v);
+            },
+          ),
+        ),
+
+        const SizedBox(height: 16),
+        _singleFieldRow(
+          label: 'Product Type',
+          child: _managedDropdown(
+            value: _selectedProductType,
+            items: widget.productTypeOptions,
+            hint: 'Select product type',
+            manageLabel: 'Product Type',
+            lookupKey: 'product-types',
+            onSync: widget.onSyncProductTypes,
+            onCreateOne: widget.onCreateProductType,
+            onSearch: widget.onProductTypeSearch,
+            onChanged: (v) {
+              setState(() => _selectedProductType = v);
+              widget.onProductTypeChanged(v);
             },
           ),
         ),

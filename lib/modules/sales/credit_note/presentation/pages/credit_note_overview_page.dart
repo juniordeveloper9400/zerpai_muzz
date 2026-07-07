@@ -1,10 +1,15 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:zerpai_erp/core/models/org_settings_model.dart';
+import 'package:zerpai_erp/core/providers/org_settings_provider.dart';
+import 'package:intl/intl.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import 'package:zerpai_erp/app/routing/app_router.dart';
 import 'package:zerpai_erp/core/theme/app_theme.dart';
-import 'package:zerpai_erp/modules/sales/credit_note/presentation/column_customizer.dart';
-import 'package:zerpai_erp/modules/sales/credit_note/presentation/credit_note_bulk_update_dialog.dart';
+import 'package:zerpai_erp/modules/sales/credit_note/presentation/pages/column_customizer.dart';
+import 'package:zerpai_erp/modules/sales/credit_note/presentation/pages/credit_note_bulk_update_dialog.dart';
+import 'package:zerpai_erp/shared/widgets/inputs/z_tooltip.dart';
 import 'package:zerpai_erp/shared/widgets/z_button.dart';
 import 'package:zerpai_erp/shared/widgets/zerpai_layout.dart';
 
@@ -140,8 +145,6 @@ class _CreditNotesOverviewPageState extends State<CreditNotesOverviewPage> {
   final LayerLink _customizeLink = LayerLink();
   OverlayEntry? _customizeOverlay;
   bool _pdfHovered = false;
-  bool _showPdfView = false;
-  String _selectedTemplate = 'Spreadsheet Template';
 
   final LayerLink _moreActionLink = LayerLink();
   OverlayEntry? _moreActionOverlay;
@@ -499,194 +502,6 @@ class _CreditNotesOverviewPageState extends State<CreditNotesOverviewPage> {
     'Manage Custom Fields',
     'Terms & Conditions',
   ];
-
-  static const _templateOptions = [
-    'Spreadsheet Template',
-    'Professional Template',
-    'Classic Template',
-  ];
-
-  void _showChangeTemplateDialog(BuildContext context) {
-    String tempSelected = _selectedTemplate;
-    showDialog<void>(
-      context: context,
-      barrierColor: Colors.black.withValues(alpha: 0.45),
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setLocal) => Dialog(
-          backgroundColor: Colors.white,
-          surfaceTintColor: Colors.white,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-          child: SizedBox(
-            width: 740,
-            height: 520,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                // Header
-                Container(
-                  height: 52,
-                  padding: const EdgeInsets.symmetric(horizontal: 20),
-                  decoration: const BoxDecoration(
-                    border: Border(bottom: BorderSide(color: AppTheme.borderLight)),
-                  ),
-                  child: Row(
-                    children: [
-                      const Text(
-                        'Change Template',
-                        style: TextStyle(
-                          fontSize: 15,
-                          fontWeight: FontWeight.w600,
-                          color: AppTheme.textPrimary,
-                          decoration: TextDecoration.none,
-                        ),
-                      ),
-                      const Spacer(),
-                      GestureDetector(
-                        onTap: () => Navigator.of(ctx).pop(),
-                        child: Container(
-                          padding: const EdgeInsets.all(4),
-                          child: const Icon(LucideIcons.x, size: 18, color: AppTheme.textSecondary),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                // Body
-                Expanded(
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      // Left: template list
-                      Container(
-                        width: 240,
-                        decoration: const BoxDecoration(
-                          color: Color(0xFFF9FAFB),
-                          border: Border(right: BorderSide(color: AppTheme.borderLight)),
-                        ),
-                        child: ListView.separated(
-                          padding: const EdgeInsets.all(12),
-                          itemCount: _templateOptions.length,
-                          separatorBuilder: (_, __) => const SizedBox(height: 8),
-                          itemBuilder: (_, i) {
-                            final name = _templateOptions[i];
-                            final isSelected = tempSelected == name;
-                            return GestureDetector(
-                              onTap: () => setLocal(() => tempSelected = name),
-                              child: Container(
-                                padding: const EdgeInsets.all(10),
-                                decoration: BoxDecoration(
-                                  color: isSelected
-                                      ? AppTheme.primaryBlue.withValues(alpha: 0.06)
-                                      : Colors.white,
-                                  border: Border.all(
-                                    color: isSelected
-                                        ? AppTheme.primaryBlue
-                                        : AppTheme.borderLight,
-                                    width: isSelected ? 1.5 : 1,
-                                  ),
-                                  borderRadius: BorderRadius.circular(6),
-                                ),
-                                child: Row(
-                                  children: [
-                                    _MiniTemplateThumbnail(templateName: name),
-                                    const SizedBox(width: 10),
-                                    Expanded(
-                                      child: Text(
-                                        name,
-                                        style: TextStyle(
-                                          fontSize: 12,
-                                          fontWeight: isSelected
-                                              ? FontWeight.w600
-                                              : FontWeight.w400,
-                                          color: isSelected
-                                              ? AppTheme.primaryBlue
-                                              : AppTheme.textPrimary,
-                                          decoration: TextDecoration.none,
-                                        ),
-                                      ),
-                                    ),
-                                    if (isSelected)
-                                      const Icon(
-                                        LucideIcons.check,
-                                        size: 14,
-                                        color: AppTheme.primaryBlue,
-                                      ),
-                                  ],
-                                ),
-                              ),
-                            );
-                          },
-                        ),
-                      ),
-                      // Right: live preview
-                      Expanded(
-                        child: Container(
-                          color: const Color(0xFFEEF0F3),
-                          padding: const EdgeInsets.all(24),
-                          child: Center(
-                            child: _CnTemplatePreview(templateName: tempSelected),
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                // Footer
-                Container(
-                  height: 60,
-                  padding: const EdgeInsets.symmetric(horizontal: 20),
-                  decoration: const BoxDecoration(
-                    border: Border(top: BorderSide(color: AppTheme.borderLight)),
-                  ),
-                  child: Row(
-                    children: [
-                      ElevatedButton(
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: AppTheme.accentGreen,
-                          foregroundColor: Colors.white,
-                          elevation: 0,
-                          shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(4)),
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 24, vertical: 10),
-                        ),
-                        onPressed: () {
-                          setState(() => _selectedTemplate = tempSelected);
-                          Navigator.of(ctx).pop();
-                        },
-                        child: const Text(
-                          'Select',
-                          style: TextStyle(
-                              fontSize: 13, fontWeight: FontWeight.w500),
-                        ),
-                      ),
-                      const SizedBox(width: 10),
-                      OutlinedButton(
-                        style: OutlinedButton.styleFrom(
-                          foregroundColor: AppTheme.textPrimary,
-                          side: const BorderSide(color: AppTheme.borderLight),
-                          shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(4)),
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 16, vertical: 10),
-                        ),
-                        onPressed: () => Navigator.of(ctx).pop(),
-                        child: const Text(
-                          'Cancel',
-                          style: TextStyle(
-                              fontSize: 13, fontWeight: FontWeight.w400),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
 
   void _showCustomizeMenu(BuildContext context) {
     if (_customizeOverlay != null) {
@@ -1138,16 +953,13 @@ class _CreditNotesOverviewPageState extends State<CreditNotesOverviewPage> {
     );
   }
 
-  Color _cnStatusColor(String status) {
-    return switch (status.toUpperCase()) {
-      'OPEN'             => AppTheme.primaryBlue,
-      'APPROVED'         => AppTheme.accentGreen,
-      'CLOSED'           => AppTheme.textSecondary,
-      'DRAFT'            => const Color(0xFFD97706),
-      'PENDING APPROVAL' => const Color(0xFFD97706),
-      'VOID'             => const Color(0xFFE53935),
-      _                  => AppTheme.textSecondary,
-    };
+  void _showApplyToInvoicesDialog(BuildContext context, _CreditNoteRow row) {
+    showDialog<void>(
+      context: context,
+      useRootNavigator: false,
+      barrierColor: Colors.black.withValues(alpha: 0.4),
+      builder: (_) => _ApplyToInvoicesDialog(creditNote: row),
+    );
   }
 
   @override
@@ -1564,10 +1376,7 @@ class _CreditNotesOverviewPageState extends State<CreditNotesOverviewPage> {
                 selected: index == _detailIndex,
                 checked: _selectedIndices.contains(index),
                 onCheckChanged: (v) => _toggleRow(index, v),
-                onTap: () => setState(() {
-                  _detailIndex = index;
-                  _showPdfView = false;
-                }),
+                onTap: () => setState(() => _detailIndex = index),
               ),
             ),
           ),
@@ -1599,7 +1408,7 @@ class _CreditNotesOverviewPageState extends State<CreditNotesOverviewPage> {
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
                       Text(
-                        'Status: ${row.status}',
+                        'Location: ${row.location}',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
@@ -1652,46 +1461,6 @@ class _CreditNotesOverviewPageState extends State<CreditNotesOverviewPage> {
               ],
             ),
           ),
-          // Status bar with PDF view toggle
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
-            decoration: const BoxDecoration(
-              color: AppTheme.backgroundColor,
-              border: Border(bottom: BorderSide(color: AppTheme.borderLight)),
-            ),
-            child: Row(
-              children: [
-                const Text(
-                  'Status: ',
-                  style: TextStyle(fontSize: 12, color: AppTheme.textSecondary),
-                ),
-                Text(
-                  row.status,
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w600,
-                    color: _cnStatusColor(row.status),
-                  ),
-                ),
-                const Spacer(),
-                const Text(
-                  'Show PDF View',
-                  style: TextStyle(fontSize: 12, color: AppTheme.textSecondary),
-                ),
-                const SizedBox(width: 8),
-                Transform.scale(
-                  scale: 0.8,
-                  child: Switch(
-                    value: _showPdfView,
-                    onChanged: (v) => setState(() => _showPdfView = v),
-                    activeTrackColor: AppTheme.primaryBlue,
-                    activeThumbColor: Colors.white,
-                    materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                  ),
-                ),
-              ],
-            ),
-          ),
           Container(
             height: 44,
             padding: const EdgeInsets.symmetric(horizontal: 12),
@@ -1729,7 +1498,7 @@ class _CreditNotesOverviewPageState extends State<CreditNotesOverviewPage> {
                   _DetailActionBtn(
                       icon: LucideIcons.fileUp,
                       label: 'Apply to Invoices',
-                      onTap: () {}),
+                      onTap: () => _showApplyToInvoicesDialog(context, row)),
                   const _DetailActionDivider(),
                   _DetailActionBtn(
                       icon: LucideIcons.rotateCcw,
@@ -1754,230 +1523,233 @@ class _CreditNotesOverviewPageState extends State<CreditNotesOverviewPage> {
             ),
           ),
           Expanded(
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.fromLTRB(24, 20, 24, 32),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  if (row.status.toUpperCase() == 'DRAFT') ...[
-                    Container(
-                      margin: const EdgeInsets.only(bottom: 24),
-                      padding: const EdgeInsets.all(20),
-                      decoration: BoxDecoration(
-                        color: Colors.white,
-                        borderRadius: BorderRadius.circular(4),
-                        border: Border.all(color: const Color(0xFFE5E7EB)),
-                      ),
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          const Icon(LucideIcons.sparkles, color: Colors.purple, size: 16),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                const Text(
-                                  "WHAT'S NEXT?",
-                                  style: TextStyle(
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.w700,
-                                    color: AppTheme.textPrimary,
-                                    letterSpacing: 0.5,
-                                    decoration: TextDecoration.none,
-                                  ),
-                                ),
-                                const SizedBox(height: 6),
-                                const Text(
-                                  "Go ahead and email this credit note to your customer or simply convert it to open.",
-                                  style: TextStyle(
-                                    fontSize: 13,
-                                    color: AppTheme.textSecondary,
-                                    decoration: TextDecoration.none,
-                                  ),
-                                ),
-                              ],
-                            ),
+            child: Stack(
+              children: [
+                SingleChildScrollView(
+                  padding: const EdgeInsets.fromLTRB(24, 44, 24, 32),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      if (row.status.toUpperCase() == 'DRAFT') ...[
+                        Container(
+                          margin: const EdgeInsets.only(bottom: 24),
+                          padding: const EdgeInsets.all(20),
+                          decoration: BoxDecoration(
+                            color: Colors.white,
+                            borderRadius: BorderRadius.circular(4),
+                            border: Border.all(color: const Color(0xFFE5E7EB)),
                           ),
-                          const SizedBox(width: 24),
-                          Row(
-                            mainAxisSize: MainAxisSize.min,
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              ElevatedButton(
-                                style: ElevatedButton.styleFrom(
-                                  backgroundColor: AppTheme.accentGreen,
-                                  foregroundColor: Colors.white,
-                                  elevation: 0,
-                                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(4)),
-                                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                              const Icon(LucideIcons.sparkles, color: Colors.purple, size: 16),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    const Text(
+                                      "WHAT'S NEXT?",
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w700,
+                                        color: AppTheme.textPrimary,
+                                        letterSpacing: 0.5,
+                                        decoration: TextDecoration.none,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 6),
+                                    const Text(
+                                      "Go ahead and email this credit note to your customer or simply convert it to open.",
+                                      style: TextStyle(
+                                        fontSize: 13,
+                                        color: AppTheme.textSecondary,
+                                        decoration: TextDecoration.none,
+                                      ),
+                                    ),
+                                  ],
                                 ),
-                                onPressed: () {},
-                                child: const Text('Send Credit Note', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w500)),
                               ),
-                              const SizedBox(width: 10),
-                              OutlinedButton(
-                                style: OutlinedButton.styleFrom(
-                                  foregroundColor: AppTheme.textPrimary,
-                                  side: const BorderSide(color: AppTheme.borderLight),
-                                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(4)),
-                                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                                ),
-                                onPressed: () {
-                                  setState(() {
-                                    row.status = 'OPEN';
-                                  });
-                                },
-                                child: const Text('Convert to Open', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w400)),
+                              const SizedBox(width: 24),
+                              Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  ElevatedButton(
+                                    style: ElevatedButton.styleFrom(
+                                      backgroundColor: AppTheme.accentGreen,
+                                      foregroundColor: Colors.white,
+                                      elevation: 0,
+                                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(4)),
+                                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                                    ),
+                                    onPressed: () {},
+                                    child: const Text('Send Credit Note', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w500)),
+                                  ),
+                                  const SizedBox(width: 10),
+                                  OutlinedButton(
+                                    style: OutlinedButton.styleFrom(
+                                      foregroundColor: AppTheme.textPrimary,
+                                      side: const BorderSide(color: AppTheme.borderLight),
+                                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(4)),
+                                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                                    ),
+                                    onPressed: () {
+                                      setState(() {
+                                        row.status = 'OPEN';
+                                      });
+                                    },
+                                    child: const Text('Convert to Open', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w400)),
+                                  ),
+                                ],
                               ),
                             ],
                           ),
-                        ],
-                      ),
-                    ),
-                  ],
-                  if (_showPdfView) ...[
-                    MouseRegion(
-                      onEnter: (_) => setState(() => _pdfHovered = true),
-                      onExit: (_) => setState(() => _pdfHovered = false),
-                      child: Stack(
-                        clipBehavior: Clip.none,
-                        children: [
-                          _CnDocumentPreview(row: row),
-                          if (_pdfHovered || _customizeOverlay != null)
-                            Positioned(
-                              top: 12,
-                              right: 12,
-                              child: CompositedTransformTarget(
-                                link: _customizeLink,
-                                child: GestureDetector(
-                                  onTap: () => _showCustomizeMenu(context),
-                                  child: Container(
-                                    decoration: BoxDecoration(
-                                      color: AppTheme.accentGreen,
-                                      borderRadius: BorderRadius.circular(5),
-                                    ),
-                                    padding: const EdgeInsets.symmetric(
-                                        horizontal: 14, vertical: 7),
-                                    child: const Row(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        Icon(LucideIcons.settings2,
-                                            size: 14, color: Colors.white),
-                                        SizedBox(width: 6),
-                                        Text(
-                                          'Customize',
-                                          style: TextStyle(
-                                              fontSize: 13,
-                                              color: Colors.white,
-                                              fontWeight: FontWeight.w500),
-                                        ),
-                                        SizedBox(width: 4),
-                                        Icon(LucideIcons.chevronDown,
-                                            size: 13, color: Colors.white),
-                                      ],
+                        ),
+                      ],
+                      MouseRegion(
+                        onEnter: (_) => setState(() => _pdfHovered = true),
+                        onExit: (_) => setState(() => _pdfHovered = false),
+                        child: Stack(
+                          clipBehavior: Clip.none,
+                          children: [
+                            _CnDocumentPreview(row: row),
+                            // Customize button — visible only on hover or when dropdown is open
+                            if (_pdfHovered || _customizeOverlay != null)
+                              Positioned(
+                                top: 12,
+                                right: 12,
+                                child: CompositedTransformTarget(
+                                  link: _customizeLink,
+                                  child: GestureDetector(
+                                    onTap: () => _showCustomizeMenu(context),
+                                    child: Container(
+                                      decoration: BoxDecoration(
+                                        color: AppTheme.accentGreen,
+                                        borderRadius: BorderRadius.circular(5),
+                                      ),
+                                      padding: const EdgeInsets.symmetric(
+                                          horizontal: 14, vertical: 7),
+                                      child: const Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          Icon(LucideIcons.settings2,
+                                              size: 14, color: Colors.white),
+                                          SizedBox(width: 6),
+                                          Text(
+                                            'Customize',
+                                            style: TextStyle(
+                                                fontSize: 13,
+                                                color: Colors.white,
+                                                fontWeight: FontWeight.w500),
+                                          ),
+                                          SizedBox(width: 4),
+                                          Icon(LucideIcons.chevronDown,
+                                              size: 13, color: Colors.white),
+                                        ],
+                                      ),
                                     ),
                                   ),
                                 ),
                               ),
-                            ),
-                        ],
+                          ],
+                        ),
                       ),
-                    ),
-                    const SizedBox(height: 24),
-                    Align(
-                      alignment: Alignment.centerRight,
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Text(
-                            "PDF Template : '$_selectedTemplate' ",
-                            style: const TextStyle(
-                              fontSize: 13,
-                              color: Color(0xFF444444),
-                            ),
-                          ),
-                          GestureDetector(
-                            onTap: () => _showChangeTemplateDialog(context),
-                            child: const Text(
-                              'Change',
+                      const SizedBox(height: 24),
+                      Align(
+                        alignment: Alignment.centerRight,
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const Text(
+                              "PDF Template : 'Spreadsheet Template' ",
                               style: TextStyle(
                                 fontSize: 13,
-                                color: AppTheme.primaryBlue,
+                                color: Color(0xFF444444),
+                              ),
+                            ),
+                            GestureDetector(
+                              onTap: () {},
+                              child: const Text(
+                                'Change',
+                                style: TextStyle(
+                                  fontSize: 13,
+                                  color: AppTheme.primaryBlue,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 40),
+                      const Text(
+                        'More Information',
+                        style: TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.w400,
+                          color: Color(0xFF111111),
+                        ),
+                      ),
+                      const SizedBox(height: 20),
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const SizedBox(
+                            width: 160,
+                            child: Text(
+                              'Associated Invoice',
+                              style: TextStyle(
+                                fontSize: 13,
+                                color: Color(0xFF777777),
+                              ),
+                            ),
+                          ),
+                          Expanded(
+                            child: RichText(
+                              text: TextSpan(
+                                children: [
+                                  const TextSpan(
+                                    text: ': ',
+                                    style: TextStyle(fontSize: 13, color: Color(0xFF111111)),
+                                  ),
+                                  TextSpan(
+                                    text: row.invoiceNumber,
+                                    style: const TextStyle(fontSize: 13, color: AppTheme.primaryBlue),
+                                  ),
+                                ],
                               ),
                             ),
                           ),
                         ],
                       ),
-                    ),
-                  ] else ...[
-                    const Text(
-                      'More Information',
-                      style: TextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.w400,
-                        color: Color(0xFF111111),
+                      const SizedBox(height: 16),
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const SizedBox(
+                            width: 160,
+                            child: Text(
+                              'Salesperson',
+                              style: TextStyle(
+                                fontSize: 13,
+                                color: Color(0xFF777777),
+                              ),
+                            ),
+                          ),
+                          Expanded(
+                            child: Text(
+                              ': ${row.salesPerson}',
+                              style: const TextStyle(
+                                fontSize: 13,
+                                color: Color(0xFF111111),
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
-                    ),
-                    const SizedBox(height: 20),
-                    Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        const SizedBox(
-                          width: 160,
-                          child: Text(
-                            'Associated Invoice',
-                            style: TextStyle(
-                              fontSize: 13,
-                              color: Color(0xFF777777),
-                            ),
-                          ),
-                        ),
-                        Expanded(
-                          child: RichText(
-                            text: TextSpan(
-                              children: [
-                                const TextSpan(
-                                  text: ': ',
-                                  style: TextStyle(fontSize: 13, color: Color(0xFF111111)),
-                                ),
-                                TextSpan(
-                                  text: row.invoiceNumber,
-                                  style: const TextStyle(fontSize: 13, color: AppTheme.primaryBlue),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 16),
-                    Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        const SizedBox(
-                          width: 160,
-                          child: Text(
-                            'Salesperson',
-                            style: TextStyle(
-                              fontSize: 13,
-                              color: Color(0xFF777777),
-                            ),
-                          ),
-                        ),
-                        Expanded(
-                          child: Text(
-                            ': ${row.salesPerson}',
-                            style: const TextStyle(
-                              fontSize: 13,
-                              color: Color(0xFF111111),
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ],
-                ],
-              ),
+                    ],
+                  ),
+                ),
+              ],
             ),
           ),
         ],
@@ -3279,760 +3051,1054 @@ class _DetailActionBtnState extends State<_DetailActionBtn> {
   }
 }
 
-// ─── Credit note document preview (PR-style clean card) ──────────────────────
+// ─── Credit note document preview ────────────────────────────────────────────
 
-class _CnDocumentPreview extends StatelessWidget {
+class _CnDocumentPreview extends ConsumerWidget {
   const _CnDocumentPreview({required this.row});
   final _CreditNoteRow row;
 
-  Color get _statusColor {
-    return switch (row.status.toUpperCase()) {
-      'OPEN'             => AppTheme.primaryBlue,
-      'APPROVED'         => AppTheme.accentGreen,
-      'CLOSED'           => AppTheme.textSecondary,
-      'DRAFT'            => const Color(0xFFD97706),
-      'PENDING APPROVAL' => const Color(0xFF9B59B6),
-      'VOID'             => const Color(0xFFE53935),
-      _                  => AppTheme.textSecondary,
-    };
-  }
-
-  Color get _statusBg {
-    return switch (row.status.toUpperCase()) {
-      'OPEN'             => const Color(0xFFEFF6FF),
-      'APPROVED'         => const Color(0xFFDCFCE7),
-      'CLOSED'           => const Color(0xFFF3F4F6),
-      'DRAFT'            => const Color(0xFFFEF3C7),
-      'PENDING APPROVAL' => const Color(0xFFF3E8FF),
-      'VOID'             => const Color(0xFFFEF2F2),
-      _                  => const Color(0xFFF3F4F6),
-    };
-  }
+  static const Color _border = Color(0xFFCCCCCC);
+  static const Color _outerBorder = Color(0xFFBBBBBB);
+  static const Color _outermost = Color(0xFFDDDDDD);
 
   @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.all(24),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        border: Border.all(color: AppTheme.borderColor),
-        borderRadius: BorderRadius.circular(8),
-        boxShadow: const [
-          BoxShadow(color: Color(0x0A000000), blurRadius: 8, offset: Offset(0, 2)),
-        ],
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          // Doc header
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Expanded(
-                child: Column(
+  Widget build(BuildContext context, WidgetRef ref) {
+    final orgSettings = ref.watch(orgSettingsProvider).valueOrNull;
+    return Stack(
+      clipBehavior: Clip.none,
+      children: [
+        // ── Outermost border with padding ──────────────────────────
+        Container(
+          decoration: BoxDecoration(
+            color: Colors.white,
+            border: Border.all(color: _outermost, width: 1.0),
+          ),
+          padding: const EdgeInsets.all(60),
+          child: Container(
+            decoration: BoxDecoration(
+              color: Colors.white,
+              border: Border.all(color: _outerBorder, width: 1.5),
+              boxShadow: [
+                BoxShadow(
+                  color: Colors.black.withValues(alpha: 0.07),
+                  blurRadius: 12,
+                  offset: const Offset(0, 3),
+                ),
+              ],
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+              // ── Header ─────────────────────────────────────────────
+              // Use a plain Row — no IntrinsicHeight so Expanded works
+              Container(
+                decoration: const BoxDecoration(
+                  border: Border(
+                      bottom: BorderSide(color: _border, width: 0.8)),
+                ),
+                padding: const EdgeInsets.all(12),
+                child: Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
-                  children: const [
-                    Text(
-                      'ZERPAI ERP',
-                      style: TextStyle(
-                        fontSize: 20,
-                        fontWeight: FontWeight.w800,
-                        color: AppTheme.textPrimary,
-                        letterSpacing: 1,
+                  children: [
+                    _OrgLogoBox(
+                      orgSettings: orgSettings,
+                      width: 110,
+                      height: 44,
+                    ),
+                    const SizedBox(width: 12),
+                    // Company details — Expanded takes all remaining space
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: const [
+                          Text(
+                            'ZABNIX PRIVATE LIMITED',
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w700,
+                              color: Color(0xFF111111),
+                            ),
+                          ),
+                          SizedBox(height: 3),
+                          Text('PERINTHALMANNA',
+                              style: TextStyle(fontSize: 10)),
+                          Text('MALAPPURAM Kerala 679322',
+                              style: TextStyle(fontSize: 10)),
+                          Text('India', style: TextStyle(fontSize: 10)),
+                          SizedBox(height: 3),
+                          Text('GSTIN 32AACCZ4912F1ZL',
+                              style: TextStyle(fontSize: 10)),
+                          Text('8086355500',
+                              style: TextStyle(fontSize: 10)),
+                          Text('zabnixprivatelimited@gmail.com',
+                              style: TextStyle(fontSize: 10)),
+                        ],
                       ),
                     ),
-                    SizedBox(height: 4),
-                    Text(
-                      'Credit Note',
-                      style: TextStyle(
-                        fontSize: 13,
-                        color: AppTheme.textSecondary,
-                        fontWeight: FontWeight.w500,
+                    const SizedBox(width: 10),
+                    // CREDIT NOTE — fixed width so it never wraps regardless of screen size
+                    const SizedBox(
+                      width: 140,
+                      child: Align(
+                        alignment: Alignment.topRight,
+                        child: Text(
+                          'CREDIT NOTE',
+                          style: TextStyle(
+                            fontSize: 18,
+                            fontWeight: FontWeight.w300,
+                            letterSpacing: 1.2,
+                            color: Color(0xFF888888),
+                          ),
+                        ),
                       ),
                     ),
                   ],
                 ),
               ),
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.end,
+
+              // ── Details table ───────────────────────────────────────
+              Table(
+                border: TableBorder(
+                  top: const BorderSide(color: _border, width: 0.8),
+                  bottom: const BorderSide(color: _border, width: 0.8),
+                  left: const BorderSide(color: _border, width: 0.8),
+                  right: const BorderSide(color: _border, width: 0.8),
+                  verticalInside: const BorderSide(color: _border, width: 0.8),
+                ),
+                columnWidths: const {
+                  0: FlexColumnWidth(1),
+                  1: FlexColumnWidth(1),
+                },
+                defaultVerticalAlignment: TableCellVerticalAlignment.middle,
                 children: [
-                  Text(
-                    row.creditNoteNumber,
-                    style: const TextStyle(
-                      fontSize: 18,
-                      fontWeight: FontWeight.w700,
-                      color: AppTheme.textPrimary,
+                  _tableRow('#', row.creditNoteNumber,
+                      'Place Of Supply', 'Kerala (32)'),
+                  _tableRow('Credit Date', row.date, '', ''),
+                  _tableRow('Invoice#', row.invoiceNumber, '', ''),
+                  _tableRow('Invoice Date', row.issueDate, '', ''),
+                ],
+              ),
+
+              // ── Bill To ────────────────────────────────────────────
+              Container(
+                decoration: const BoxDecoration(
+                  border: Border(
+                      top: BorderSide(color: _border, width: 0.8)),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Container(
+                      color: const Color(0xFFF5F5F5),
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 10, vertical: 5),
+                      child: const Text(
+                        'Bill To',
+                        style: TextStyle(
+                            fontSize: 10, fontWeight: FontWeight.w600),
+                      ),
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(10, 8, 10, 12),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            row.customerName,
+                            style: const TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w600,
+                              color: AppTheme.primaryBlue,
+                            ),
+                          ),
+                          const SizedBox(height: 3),
+                          const Text(
+                            'THARAVADU STARLEX, Mysuru - Ooty Rd, near Moulana hospital',
+                            style: TextStyle(fontSize: 10),
+                          ),
+                          const Text('PERINTHALMANNA',
+                              style: TextStyle(fontSize: 10)),
+                          const Text('PERINTHALMANNA',
+                              style: TextStyle(fontSize: 10)),
+                          const Text('679322',
+                              style: TextStyle(fontSize: 10)),
+                          const Text('India',
+                              style: TextStyle(fontSize: 10)),
+                          const SizedBox(height: 3),
+                          const Text('GSTIN 32ABACS3075R1ZX',
+                              style: TextStyle(fontSize: 10)),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+
+              // ── Items Table ─────────────────────────────────────────
+              Table(
+                border: const TableBorder(
+                  top: BorderSide(color: _border, width: 0.8),
+                  bottom: BorderSide(color: _border, width: 0.8),
+                  verticalInside: BorderSide(color: _border, width: 0.8),
+                  horizontalInside: BorderSide(color: _border, width: 0.8),
+                ),
+                columnWidths: const {
+                  0: FlexColumnWidth(0.8),
+                  1: FlexColumnWidth(4),
+                  2: FlexColumnWidth(2),
+                  3: FlexColumnWidth(1.5),
+                  4: FlexColumnWidth(1.5),
+                  5: FlexColumnWidth(1.5),
+                },
+                children: [
+                  TableRow(
+                    decoration: const BoxDecoration(color: Color(0xFFF5F5F5)),
+                    children: [
+                      _tableHeaderCell('#', align: TextAlign.center),
+                      _tableHeaderCell('Item & Description'),
+                      _tableHeaderCell('HSN/SAC'),
+                      _tableHeaderCell('Qty', align: TextAlign.right),
+                      _tableHeaderCell('Rate', align: TextAlign.right),
+                      _tableHeaderCell('Amount', align: TextAlign.right),
+                    ],
+                  ),
+                  TableRow(
+                    children: [
+                      _tableDataCell('1', align: TextAlign.center),
+                      _tableDataCell('ITEM 11'),
+                      _tableDataCell('30045037'),
+                      _tableDataCell('10.00\nbox', align: TextAlign.right),
+                      _tableDataCell('45.00', align: TextAlign.right),
+                      _tableDataCell('450.00', align: TextAlign.right),
+                    ],
+                  ),
+                ],
+              ),
+
+              // ── Footer (Total and Words) ────────────────────────────
+              IntrinsicHeight(
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    // Left side (Aligns exactly with first 3 columns: 0.8 + 4 + 2 = 6.8)
+                    Expanded(
+                      flex: 68,
+                      child: Container(
+                        padding: const EdgeInsets.all(10),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: const [
+                            Text(
+                              'Total In Words',
+                              style: TextStyle(
+                                fontSize: 10,
+                                color: Color(0xFF444444),
+                              ),
+                            ),
+                            SizedBox(height: 5),
+                            Text(
+                              'Indian Rupee Five Hundred Four Only',
+                              style: TextStyle(
+                                fontSize: 10,
+                                fontWeight: FontWeight.w700,
+                                fontStyle: FontStyle.italic,
+                                color: Color(0xFF111111),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    // Vertical divider exactly aligned with the table column
+                    Container(width: 0.8, color: _border),
+                    // Right side (Aligns exactly with last 3 columns: 1.5 + 1.5 + 1.5 = 4.5)
+                    Expanded(
+                      flex: 45,
+                      child: Column(
+                        children: [
+                          Padding(
+                            padding: const EdgeInsets.fromLTRB(10, 10, 10, 8),
+                            child: Column(
+                              children: [
+                                _summaryRow('Sub Total', '450.00'),
+                                _summaryRow('CGST6 (6%)', '27.00'),
+                                _summaryRow('SGST6 (6%)', '27.00'),
+                                const SizedBox(height: 8),
+                                _summaryRow('Total', '₹504.00', isBold: true),
+                                _summaryRow('Credits Remaining', '₹504.00', isBold: true),
+                              ],
+                            ),
+                          ),
+                          const Divider(height: 0.8, color: _border),
+                          Expanded(
+                            child: Container(
+                              alignment: Alignment.bottomCenter,
+                              padding: const EdgeInsets.only(bottom: 12),
+                              child: const Text(
+                                'Authorized Signature',
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  color: Color(0xFF111111),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+
+        // ── Corner status ribbon — on outermost border corner ─────
+        Positioned(
+          top: 0,
+          left: 0,
+          child: ClipRect(
+            child: SizedBox(
+              width: 110,
+              height: 110,
+              child: Stack(
+                children: [
+                  Positioned(
+                    top: 18,
+                    left: -28,
+                    child: Transform.rotate(
+                      angle: -0.785,
+                      child: Container(
+                        width: 130,
+                        height: 36,
+                        color: (row.status.toUpperCase() == 'VOID' || row.status.toUpperCase() == 'DRAFT')
+                            ? const Color(0xFF7F8C8D)
+                            : row.status.toUpperCase() == 'CLOSED'
+                                ? AppTheme.textSecondary
+                                : row.status.toUpperCase() == 'PENDING APPROVAL'
+                                    ? const Color(0xFF9B59B6)
+                                    : AppTheme.primaryBlue,
+                        alignment: Alignment.center,
+                        child: Text(
+                          row.status.toUpperCase() == 'PENDING APPROVAL'
+                              ? 'Pending'
+                              : row.status.substring(0, 1).toUpperCase() +
+                                  row.status.substring(1).toLowerCase(),
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            decoration: TextDecoration.none,
+                          ),
+                        ),
+                      ),
                     ),
                   ),
-                  const SizedBox(height: 4),
-                  Text(
-                    'Date: ${row.date}',
-                    style: const TextStyle(fontSize: 12, color: AppTheme.textSecondary),
-                  ),
                 ],
               ),
-            ],
-          ),
-          const SizedBox(height: 8),
-          // Status pill
-          Row(
-            children: [
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
-                decoration: BoxDecoration(
-                  color: _statusBg,
-                  borderRadius: BorderRadius.circular(20),
-                ),
-                child: Text(
-                  row.status,
-                  style: TextStyle(
-                    fontSize: 11,
-                    fontWeight: FontWeight.w600,
-                    color: _statusColor,
-                  ),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 20),
-          const Divider(color: AppTheme.borderColor),
-          const SizedBox(height: 16),
-          // Items table header
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-            color: const Color(0xFFF3F4F6),
-            child: const Row(
-              children: [
-                Expanded(
-                  flex: 4,
-                  child: Text('ITEM', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: AppTheme.textSecondary, letterSpacing: 0.4)),
-                ),
-                SizedBox(
-                  width: 100,
-                  child: Text('HSN/SAC', textAlign: TextAlign.center, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: AppTheme.textSecondary, letterSpacing: 0.4)),
-                ),
-                SizedBox(
-                  width: 80,
-                  child: Text('QTY', textAlign: TextAlign.center, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: AppTheme.textSecondary, letterSpacing: 0.4)),
-                ),
-                SizedBox(
-                  width: 100,
-                  child: Text('RATE', textAlign: TextAlign.right, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: AppTheme.textSecondary, letterSpacing: 0.4)),
-                ),
-                SizedBox(
-                  width: 100,
-                  child: Text('AMOUNT', textAlign: TextAlign.right, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: AppTheme.textSecondary, letterSpacing: 0.4)),
-                ),
-              ],
             ),
           ),
-          // Demo item row (static placeholder data)
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-            decoration: const BoxDecoration(
-              border: Border(bottom: BorderSide(color: AppTheme.borderLight)),
-            ),
-            child: const Row(
-              children: [
-                Expanded(
-                  flex: 4,
-                  child: Text('ITEM 11', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w500, color: AppTheme.textPrimary)),
-                ),
-                SizedBox(
-                  width: 100,
-                  child: Text('30045037', textAlign: TextAlign.center, style: TextStyle(fontSize: 13, color: AppTheme.textBody)),
-                ),
-                SizedBox(
-                  width: 80,
-                  child: Text('10', textAlign: TextAlign.center, style: TextStyle(fontSize: 13, color: AppTheme.textBody)),
-                ),
-                SizedBox(
-                  width: 100,
-                  child: Text('₹45.00', textAlign: TextAlign.right, style: TextStyle(fontSize: 13, color: AppTheme.textBody)),
-                ),
-                SizedBox(
-                  width: 100,
-                  child: Text('₹450.00', textAlign: TextAlign.right, style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: AppTheme.textBody)),
-                ),
-              ],
+        ),
+      ],
+    );
+  }
+
+  Widget _tableHeaderCell(String text, {TextAlign align = TextAlign.left}) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 5),
+      child: Text(
+        text,
+        textAlign: align,
+        style: const TextStyle(
+          fontSize: 10,
+          fontWeight: FontWeight.w700,
+          color: Color(0xFF111111),
+        ),
+      ),
+    );
+  }
+
+  Widget _tableDataCell(String text, {TextAlign align = TextAlign.left}) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 8),
+      child: Text(
+        text,
+        textAlign: align,
+        style: const TextStyle(
+          fontSize: 11,
+          color: Color(0xFF111111),
+        ),
+      ),
+    );
+  }
+
+  Widget _summaryRow(String label, String value, {bool isBold = false}) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 2),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          Text(
+            label,
+            style: TextStyle(
+              fontSize: 10,
+              fontWeight: isBold ? FontWeight.w700 : FontWeight.w400,
+              color: const Color(0xFF111111),
             ),
           ),
-          const SizedBox(height: 16),
-          // Sub-totals
-          _summaryLine('Sub Total', '₹450.00'),
-          const SizedBox(height: 4),
-          _summaryLine('CGST 6%', '₹27.00'),
-          const SizedBox(height: 4),
-          _summaryLine('SGST 6%', '₹27.00'),
-          const SizedBox(height: 8),
-          // Total row
-          Row(
-            children: const [
-              Spacer(),
-              Text(
-                'Total',
-                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: AppTheme.textPrimary),
-              ),
-              SizedBox(width: 24),
-              Text(
-                '₹504.00',
-                style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: AppTheme.textPrimary),
-              ),
-            ],
-          ),
-          const SizedBox(height: 20),
-          const Divider(color: AppTheme.borderColor),
-          const SizedBox(height: 12),
-          // Bill To + Invoice reference footer
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Text('Bill To', style: TextStyle(fontSize: 12, color: AppTheme.textSecondary)),
-                  const SizedBox(height: 4),
-                  Text(
-                    row.customerName,
-                    style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: AppTheme.primaryBlue),
-                  ),
-                ],
-              ),
-              const Spacer(),
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.end,
-                children: [
-                  const Text('Invoice#', style: TextStyle(fontSize: 12, color: AppTheme.textSecondary)),
-                  const SizedBox(height: 4),
-                  Text(
-                    row.invoiceNumber,
-                    style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: AppTheme.textPrimary),
-                  ),
-                ],
-              ),
-            ],
+          Text(
+            value,
+            style: TextStyle(
+              fontSize: 10,
+              fontWeight: isBold ? FontWeight.w700 : FontWeight.w400,
+              color: const Color(0xFF111111),
+            ),
           ),
         ],
       ),
     );
   }
 
-  Widget _summaryLine(String label, String value) {
-    return Row(
+  TableRow _tableRow(String l1, String v1, String l2, String v2) {
+    const cellStyle = TextStyle(fontSize: 10, color: Color(0xFF444444));
+    const valStyle = TextStyle(
+        fontSize: 10, fontWeight: FontWeight.w600, color: Color(0xFF111111));
+
+    return TableRow(
       children: [
-        const Spacer(),
-        Text(label, style: const TextStyle(fontSize: 12, color: AppTheme.textSecondary)),
-        const SizedBox(width: 24),
-        SizedBox(
-          width: 80,
-          child: Text(value, textAlign: TextAlign.right, style: const TextStyle(fontSize: 12, color: AppTheme.textBody)),
-        ),
-      ],
-    );
-  }
-}
-
-// ─── Mini thumbnail shown in template list ────────────────────────────────────
-
-class _MiniTemplateThumbnail extends StatelessWidget {
-  const _MiniTemplateThumbnail({required this.templateName});
-  final String templateName;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      width: 44,
-      height: 56,
-      clipBehavior: Clip.hardEdge,
-      decoration: BoxDecoration(
-        color: Colors.white,
-        border: Border.all(color: const Color(0xFFCCCCCC)),
-        borderRadius: BorderRadius.circular(2),
-      ),
-      child: _buildContent(),
-    );
-  }
-
-  Widget _buildContent() {
-    switch (templateName) {
-      case 'Professional Template':
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Container(height: 16, color: const Color(0xFF2C3E50),
-              alignment: Alignment.centerLeft,
-              padding: const EdgeInsets.only(left: 4),
-              child: const Text('CREDIT', style: TextStyle(color: Colors.white, fontSize: 5, letterSpacing: 0.5)),
-            ),
-            Expanded(
-              child: Padding(
-                padding: const EdgeInsets.all(3),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    _MiniBar(width: 0.8, color: const Color(0xFFCCCCCC)),
-                    const SizedBox(height: 2),
-                    _MiniBar(width: 0.55, color: const Color(0xFFCCCCCC)),
-                    const SizedBox(height: 3),
-                    Container(height: 7, color: const Color(0xFFF0F0F0)),
-                    const SizedBox(height: 1),
-                    Container(height: 7, color: const Color(0xFFF0F0F0)),
-                    const Spacer(),
-                    _MiniBar(width: 0.5, color: const Color(0xFF2C3E50)),
-                  ],
-                ),
-              ),
-            ),
-          ],
-        );
-      case 'Classic Template':
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            const SizedBox(height: 4),
-            const Center(
-              child: Text('ZABNIX', style: TextStyle(fontSize: 5, fontWeight: FontWeight.w700, color: Color(0xFF222222))),
-            ),
-            const SizedBox(height: 2),
-            Center(
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
-                decoration: BoxDecoration(border: Border.all(color: const Color(0xFFBBBBBB), width: 0.5)),
-                child: const Text('CREDIT NOTE', style: TextStyle(fontSize: 4, letterSpacing: 0.5, color: Color(0xFF444444))),
-              ),
-            ),
-            const SizedBox(height: 4),
-            Expanded(
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 3),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Container(height: 7, color: const Color(0xFFF5F5F5)),
-                    const SizedBox(height: 1),
-                    Container(height: 7, color: const Color(0xFFF5F5F5)),
-                    const Spacer(),
-                    _MiniBar(width: 0.45, color: const Color(0xFFBBBBBB)),
-                  ],
-                ),
-              ),
-            ),
-            const SizedBox(height: 3),
-          ],
-        );
-      default: // Spreadsheet Template
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Container(
-              height: 12,
-              color: const Color(0xFF1A3A5C),
-              alignment: Alignment.centerLeft,
-              padding: const EdgeInsets.only(left: 4),
-              child: const Text('ZABNIX', style: TextStyle(color: Colors.white, fontSize: 4, fontWeight: FontWeight.w700)),
-            ),
-            Expanded(
-              child: Padding(
-                padding: const EdgeInsets.all(2),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Container(height: 7, color: const Color(0xFFF0F0F0)),
-                    const SizedBox(height: 1),
-                    Container(height: 7, color: const Color(0xFFF0F0F0)),
-                    const SizedBox(height: 1),
-                    Container(height: 7, color: const Color(0xFFE8F0FE)),
-                    const Spacer(),
-                    _MiniBar(width: 0.5, color: const Color(0xFF1A3A5C)),
-                  ],
-                ),
-              ),
-            ),
-          ],
-        );
-    }
-  }
-}
-
-class _MiniBar extends StatelessWidget {
-  const _MiniBar({required this.width, required this.color});
-  final double width;
-  final Color color;
-
-  @override
-  Widget build(BuildContext context) {
-    return LayoutBuilder(
-      builder: (_, c) => Align(
-        alignment: Alignment.centerLeft,
-        child: Container(width: c.maxWidth * width, height: 2.5, color: color),
-      ),
-    );
-  }
-}
-
-// ─── Full-size preview shown in the right panel of the template dialog ────────
-
-class _CnTemplatePreview extends StatelessWidget {
-  const _CnTemplatePreview({required this.templateName});
-  final String templateName;
-
-  static const Color _b = Color(0xFFCCCCCC);
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      constraints: const BoxConstraints(maxWidth: 380),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        border: Border.all(color: const Color(0xFFBBBBBB), width: 1.5),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.14),
-            blurRadius: 18,
-            offset: const Offset(0, 5),
-          ),
-        ],
-      ),
-      child: _buildBody(),
-    );
-  }
-
-  Widget _buildBody() {
-    switch (templateName) {
-      case 'Professional Template':
-        return _buildProfessional();
-      case 'Classic Template':
-        return _buildClassic();
-      default:
-        return _buildSpreadsheet();
-    }
-  }
-
-  // ── Spreadsheet Template ──────────────────────────────────────────────────
-  Widget _buildSpreadsheet() {
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Container(
-          color: const Color(0xFF1A3A5C),
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-          child: Row(
-            children: [
-              Container(
-                width: 56, height: 22, color: Colors.white.withValues(alpha: 0.15),
-                alignment: Alignment.center,
-                child: const Text('Logo', style: TextStyle(color: Colors.white54, fontSize: 8)),
-              ),
-              const SizedBox(width: 10),
-              const Expanded(
-                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Text('ZABNIX PRIVATE LIMITED', style: TextStyle(color: Colors.white, fontSize: 9, fontWeight: FontWeight.w700)),
-                  Text('PERINTHALMANNA, Kerala', style: TextStyle(color: Colors.white70, fontSize: 7)),
-                ]),
-              ),
-              const Text('CREDIT NOTE', style: TextStyle(color: Colors.white60, fontSize: 11, fontWeight: FontWeight.w300, letterSpacing: 1)),
-            ],
-          ),
-        ),
-        Table(
-          border: TableBorder.all(color: _b, width: 0.6),
-          columnWidths: const {0: FlexColumnWidth(1), 1: FlexColumnWidth(1)},
-          children: [
-            _tRow('#', 'CN-00011', 'Place Of Supply', 'Kerala (32)'),
-            _tRow('Credit Date', '15-05-2026', '', ''),
-            _tRow('Invoice#', 'INV-000082', '', ''),
-          ],
-        ),
-        Container(
-          color: const Color(0xFFF5F5F5),
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-          child: const Text('Bill To', style: TextStyle(fontSize: 8, fontWeight: FontWeight.w700)),
-        ),
-        const Padding(
-          padding: EdgeInsets.fromLTRB(10, 6, 10, 8),
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text('CUS-1', style: TextStyle(fontSize: 9, fontWeight: FontWeight.w700, color: AppTheme.primaryBlue)),
-            SizedBox(height: 2),
-            Text('PERINTHALMANNA, Kerala 679322', style: TextStyle(fontSize: 8, color: Color(0xFF444444))),
-            Text('GSTIN 32ABACS3075R1ZX', style: TextStyle(fontSize: 8, color: Color(0xFF444444))),
-          ]),
-        ),
-        Table(
-          border: TableBorder.all(color: _b, width: 0.6),
-          columnWidths: const {
-            0: FlexColumnWidth(0.5), 1: FlexColumnWidth(3), 2: FlexColumnWidth(1.5),
-            3: FlexColumnWidth(1), 4: FlexColumnWidth(1),
-          },
-          children: [
-            TableRow(
-              decoration: const BoxDecoration(color: Color(0xFFF5F5F5)),
-              children: [
-                _tCell('#', bold: true, center: true), _tCell('Item', bold: true),
-                _tCell('HSN/SAC', bold: true), _tCell('Qty', bold: true, right: true),
-                _tCell('Amount', bold: true, right: true),
-              ],
-            ),
-            TableRow(children: [
-              _tCell('1', center: true), _tCell('ITEM 11'),
-              _tCell('30045037'), _tCell('10', right: true),
-              _tCell('450.00', right: true),
-            ]),
-          ],
-        ),
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Expanded(
-              flex: 6,
-              child: Padding(
-                padding: EdgeInsets.all(10),
-                child: Text(
-                  'Indian Rupee Five Hundred Four Only',
-                  style: TextStyle(fontSize: 8, fontStyle: FontStyle.italic, fontWeight: FontWeight.w700),
-                ),
-              ),
-            ),
-            Container(width: 0.6, color: _b, height: 60),
-            const Expanded(
-              flex: 4,
-              child: Padding(
-                padding: EdgeInsets.all(8),
-                child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                  _SummaryLine('Sub Total', '450.00'),
-                  _SummaryLine('CGST6 (6%)', '27.00'),
-                  _SummaryLine('SGST6 (6%)', '27.00'),
-                  _SummaryLine('Total', '₹504.00', bold: true),
-                ]),
-              ),
-            ),
-          ],
-        ),
-      ],
-    );
-  }
-
-  // ── Professional Template ─────────────────────────────────────────────────
-  Widget _buildProfessional() {
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Container(
-          color: const Color(0xFF2C3E50),
-          padding: const EdgeInsets.all(16),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Expanded(
-                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: const [
-                  Text('ZABNIX PRIVATE LIMITED', style: TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.w700)),
-                  SizedBox(height: 2),
-                  Text('PERINTHALMANNA, Kerala', style: TextStyle(color: Colors.white60, fontSize: 8)),
-                  Text('GSTIN 32AACCZ4912F1ZL', style: TextStyle(color: Colors.white60, fontSize: 8)),
-                ]),
-              ),
-              const Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
-                Text('CREDIT NOTE', style: TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.w200, letterSpacing: 2)),
-                SizedBox(height: 4),
-                Text('CN-00011', style: TextStyle(color: Colors.white70, fontSize: 9)),
-              ]),
+              SizedBox(width: 90, child: Text(l1, style: cellStyle)),
+              Expanded(child: Text(v1.isEmpty ? '' : ': $v1', style: valStyle)),
             ],
           ),
         ),
         Padding(
-          padding: const EdgeInsets.all(14),
-          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            Row(children: [
-              Expanded(child: _LabelValue('Credit Date', '15-05-2026')),
-              Expanded(child: _LabelValue('Invoice#', 'INV-000082')),
-              Expanded(child: _LabelValue('Place Of Supply', 'Kerala (32)')),
-            ]),
-            const SizedBox(height: 12),
-            const Text('Bill To', style: TextStyle(fontSize: 8, fontWeight: FontWeight.w700, color: Color(0xFF888888), letterSpacing: 0.5)),
-            const SizedBox(height: 4),
-            const Text('CUS-1', style: TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: AppTheme.primaryBlue)),
-            const Text('PERINTHALMANNA, Kerala 679322', style: TextStyle(fontSize: 8, color: Color(0xFF555555))),
-            const SizedBox(height: 12),
-            Table(
-              border: TableBorder.all(color: _b, width: 0.5),
-              columnWidths: const {
-                0: FlexColumnWidth(3.5), 1: FlexColumnWidth(1.5),
-                2: FlexColumnWidth(1), 3: FlexColumnWidth(1.5),
-              },
-              children: [
-                TableRow(
-                  decoration: const BoxDecoration(color: Color(0xFF2C3E50)),
-                  children: [
-                    _tCell('Item & Description', bold: true, white: true),
-                    _tCell('HSN/SAC', bold: true, white: true),
-                    _tCell('Qty', bold: true, white: true, right: true),
-                    _tCell('Amount', bold: true, white: true, right: true),
-                  ],
-                ),
-                TableRow(children: [
-                  _tCell('ITEM 11'), _tCell('30045037'),
-                  _tCell('10', right: true), _tCell('450.00', right: true),
-                ]),
-              ],
-            ),
-            const SizedBox(height: 8),
-            const Align(
-              alignment: Alignment.centerRight,
-              child: Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
-                _SummaryLine('Sub Total', '450.00'),
-                _SummaryLine('CGST + SGST', '54.00'),
-                _SummaryLine('Total', '₹504.00', bold: true),
-              ]),
-            ),
-          ]),
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (l2.isNotEmpty)
+                SizedBox(width: 120, child: Text(l2, style: cellStyle)),
+              if (v2.isNotEmpty)
+                Expanded(child: Text(': $v2', style: valStyle)),
+            ],
+          ),
         ),
       ],
     );
   }
+}
 
-  // ── Classic Template ──────────────────────────────────────────────────────
-  Widget _buildClassic() {
-    return Padding(
-      padding: const EdgeInsets.all(16),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          const Center(
-            child: Column(children: [
-              Text('ZABNIX PRIVATE LIMITED', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF111111))),
-              SizedBox(height: 2),
-              Text('PERINTHALMANNA, MALAPPURAM, Kerala 679322', style: TextStyle(fontSize: 8, color: Color(0xFF666666))),
-              Text('GSTIN 32AACCZ4912F1ZL  |  8086355500', style: TextStyle(fontSize: 8, color: Color(0xFF666666))),
-            ]),
-          ),
-          const SizedBox(height: 10),
-          Center(
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-              decoration: BoxDecoration(border: Border.all(color: const Color(0xFFAAAAAA))),
-              child: const Text('CREDIT NOTE', style: TextStyle(fontSize: 10, letterSpacing: 2, color: Color(0xFF333333))),
-            ),
-          ),
-          const SizedBox(height: 10),
-          Table(
-            border: TableBorder.all(color: _b, width: 0.5),
-            columnWidths: const {0: FlexColumnWidth(1), 1: FlexColumnWidth(1)},
-            children: [
-              _tRow('Credit Note#', 'CN-00011', 'Date', '15-05-2026'),
-              _tRow('Invoice#', 'INV-000082', 'Place Of Supply', 'Kerala (32)'),
-            ],
-          ),
-          const SizedBox(height: 10),
-          const Text('Bill To', style: TextStyle(fontSize: 8, fontWeight: FontWeight.w700)),
-          const SizedBox(height: 3),
-          const Text('CUS-1', style: TextStyle(fontSize: 9, fontWeight: FontWeight.w600, color: AppTheme.primaryBlue)),
-          const Text('PERINTHALMANNA, Kerala', style: TextStyle(fontSize: 8, color: Color(0xFF555555))),
-          const SizedBox(height: 10),
-          Table(
-            border: TableBorder.all(color: _b, width: 0.5),
-            columnWidths: const {
-              0: FlexColumnWidth(3), 1: FlexColumnWidth(1),
-              2: FlexColumnWidth(1.5), 3: FlexColumnWidth(1.5),
-            },
-            children: [
-              TableRow(
-                decoration: const BoxDecoration(color: Color(0xFFF0F0F0)),
-                children: [
-                  _tCell('Item', bold: true), _tCell('Qty', bold: true, right: true),
-                  _tCell('Rate', bold: true, right: true), _tCell('Amount', bold: true, right: true),
-                ],
-              ),
-              TableRow(children: [
-                _tCell('ITEM 11'), _tCell('10', right: true),
-                _tCell('45.00', right: true), _tCell('450.00', right: true),
-              ]),
-            ],
-          ),
-          const SizedBox(height: 8),
-          const Align(
-            alignment: Alignment.centerRight,
-            child: Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
-              _SummaryLine('Sub Total', '450.00'),
-              _SummaryLine('Tax (12%)', '54.00'),
-              _SummaryLine('Total', '₹504.00', bold: true),
-            ]),
-          ),
-        ],
+// ── Apply to Invoices Dialog ──────────────────────────────────────────────────
+
+class _AtiInvoiceRow {
+  final String invoiceNumber;
+  final String invoiceDate;
+  final String location;
+  final double invoiceAmount;
+  final double invoiceBalance;
+  final String creditsAppliedOn;
+  final TextEditingController creditsToApplyController;
+
+  _AtiInvoiceRow({
+    required this.invoiceNumber,
+    required this.invoiceDate,
+    required this.location,
+    required this.invoiceAmount,
+    required this.invoiceBalance,
+    required this.creditsAppliedOn,
+    String initialCredits = '0',
+  }) : creditsToApplyController = TextEditingController(text: initialCredits);
+
+  void dispose() => creditsToApplyController.dispose();
+}
+
+class _ApplyToInvoicesDialog extends StatefulWidget {
+  final _CreditNoteRow creditNote;
+
+  const _ApplyToInvoicesDialog({required this.creditNote});
+
+  @override
+  State<_ApplyToInvoicesDialog> createState() => _ApplyToInvoicesDialogState();
+}
+
+class _ApplyToInvoicesDialogState extends State<_ApplyToInvoicesDialog> {
+  bool _setAppliedOnDate = true;
+  late final List<_AtiInvoiceRow> _invoices;
+  final _fmt = NumberFormat('#,##,##0.00', 'en_IN');
+  final _dateFmt = DateFormat('dd-MM-yyyy');
+
+  double get _availableCredits =>
+      double.tryParse(widget.creditNote.balance.replaceAll(',', '')) ?? 0.0;
+
+  double get _creditsApplied => _invoices.fold(0.0, (sum, inv) =>
+      sum + (double.tryParse(inv.creditsToApplyController.text.replaceAll(',', '')) ?? 0.0));
+
+  double get _remainingCredits => _availableCredits - _creditsApplied;
+
+  @override
+  void initState() {
+    super.initState();
+    _invoices = [
+      _AtiInvoiceRow(
+        invoiceNumber: widget.creditNote.invoiceNumber,
+        invoiceDate: widget.creditNote.date,
+        location: widget.creditNote.location,
+        invoiceAmount: double.tryParse(widget.creditNote.amount.replaceAll(',', '')) ?? 0.0,
+        invoiceBalance: double.tryParse(widget.creditNote.balance.replaceAll(',', '')) ?? 0.0,
+        creditsAppliedOn: _dateFmt.format(DateTime.now()),
       ),
-    );
+    ];
+    for (final inv in _invoices) {
+      inv.creditsToApplyController.addListener(() => setState(() {}));
+    }
   }
 
-  static Widget _tCell(String text, {bool bold = false, bool center = false, bool right = false, bool white = false}) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
-      child: Text(
-        text,
-        textAlign: right ? TextAlign.right : center ? TextAlign.center : TextAlign.left,
-        style: TextStyle(
-          fontSize: 8,
-          fontWeight: bold ? FontWeight.w700 : FontWeight.w400,
-          color: white ? Colors.white : const Color(0xFF111111),
+  @override
+  void dispose() {
+    for (final inv in _invoices) {
+      inv.dispose();
+    }
+    super.dispose();
+  }
+
+  void _payInFull(_AtiInvoiceRow inv) {
+    final alreadyApplied =
+        double.tryParse(inv.creditsToApplyController.text.replaceAll(',', '')) ?? 0.0;
+    final maxApplicable = _remainingCredits + alreadyApplied;
+    final amount = inv.invoiceBalance.clamp(0.0, maxApplicable);
+    inv.creditsToApplyController.text = _fmt.format(amount);
+    inv.creditsToApplyController.selection =
+        TextSelection.collapsed(offset: inv.creditsToApplyController.text.length);
+  }
+
+  void _clearAppliedAmount() {
+    for (final inv in _invoices) {
+      inv.creditsToApplyController.text = '0';
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Dialog(
+      backgroundColor: AppTheme.backgroundColor,
+      alignment: Alignment.topCenter,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+      insetPadding: const EdgeInsets.fromLTRB(48, 12, 48, 48),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 1100, minWidth: 700),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            // ── Title bar ──
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 18),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      'Apply Credits to Invoices',
+                      style: const TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w600,
+                        color: AppTheme.textPrimary,
+                      ),
+                    ),
+                  ),
+                  IconButton(
+                    onPressed: () => Navigator.of(context).pop(),
+                    icon: const Icon(LucideIcons.x, size: 18, color: AppTheme.errorRed),
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints(),
+                  ),
+                ],
+              ),
+            ),
+            const Divider(height: 1, color: AppTheme.borderLight),
+
+            // ── Info cards ──
+            Padding(
+              padding: const EdgeInsets.fromLTRB(24, 16, 24, 0),
+              child: Row(
+                children: [
+                  // Credit Note# card (orange)
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                    decoration: BoxDecoration(
+                      color: AppTheme.warningBg,
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Container(
+                          width: 36,
+                          height: 36,
+                          decoration: BoxDecoration(
+                            color: AppTheme.warningOrange.withValues(alpha: 0.15),
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                          child: const Icon(LucideIcons.fileMinus,
+                              size: 18, color: AppTheme.warningOrange),
+                        ),
+                        const SizedBox(width: 12),
+                        Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const Text('Credit Note#',
+                                style: TextStyle(fontSize: 11, color: AppTheme.textSecondary)),
+                            const SizedBox(height: 2),
+                            Text(
+                              widget.creditNote.creditNoteNumber,
+                              style: const TextStyle(
+                                fontSize: 14,
+                                fontWeight: FontWeight.w700,
+                                color: AppTheme.textPrimary,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  // Available Credits card (blue)
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                    decoration: BoxDecoration(
+                      color: AppTheme.infoBg,
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Container(
+                          width: 36,
+                          height: 36,
+                          decoration: BoxDecoration(
+                            color: AppTheme.primaryBlue.withValues(alpha: 0.12),
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                          child: const Icon(LucideIcons.wallet,
+                              size: 18, color: AppTheme.primaryBlue),
+                        ),
+                        const SizedBox(width: 12),
+                        Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const Text('Available Credits',
+                                style: TextStyle(fontSize: 11, color: AppTheme.textSecondary)),
+                            const SizedBox(height: 2),
+                            Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Text(
+                                  '₹${_fmt.format(_availableCredits)}',
+                                  style: const TextStyle(
+                                    fontSize: 14,
+                                    fontWeight: FontWeight.w700,
+                                    color: AppTheme.textPrimary,
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                const Text(
+                                  'Apply Credits to Invoices',
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    color: AppTheme.primaryBlue,
+                                    decoration: TextDecoration.underline,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+
+            // ── Body ──
+            Padding(
+              padding: const EdgeInsets.fromLTRB(24, 20, 24, 8),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  // "Unpaid Invoices" title + Set Applied on Date toggle
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.center,
+                    children: [
+                      const Text(
+                        'Unpaid Invoices',
+                        style: TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w600,
+                          color: AppTheme.textPrimary,
+                        ),
+                      ),
+                      const Spacer(),
+                      const Text('Set Applied on Date',
+                          style: TextStyle(fontSize: 13, color: AppTheme.textSecondary)),
+                      const SizedBox(width: 4),
+                      ZTooltip(
+                          message:
+                              'When enabled, the date on which credits are applied will be recorded.'),
+                      const SizedBox(width: 6),
+                      Switch(
+                        value: _setAppliedOnDate,
+                        onChanged: (v) => setState(() => _setAppliedOnDate = v),
+                        activeThumbColor: AppTheme.backgroundColor,
+                        activeTrackColor: AppTheme.successGreen,
+                        inactiveThumbColor: AppTheme.backgroundColor,
+                        inactiveTrackColor: AppTheme.borderLight,
+                        materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      ),
+                    ],
+                  ),
+                  // "Clear Applied Amount" link
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: GestureDetector(
+                      onTap: _clearAppliedAmount,
+                      child: const Text(
+                        'Clear Applied Amount',
+                        style: TextStyle(fontSize: 13, color: AppTheme.primaryBlue),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+
+                  // ── Table grid ──
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(4),
+                    child: Table(
+                      border: TableBorder.all(
+                        color: AppTheme.borderLight,
+                        width: 1,
+                        borderRadius: BorderRadius.circular(4),
+                      ),
+                      columnWidths: const {
+                        0: FlexColumnWidth(1.8), // INVOICE NUMBER
+                        1: FlexColumnWidth(1.4), // INVOICE DATE
+                        2: FlexColumnWidth(2.2), // LOCATION
+                        3: FlexColumnWidth(1.6), // INVOICE AMOUNT
+                        4: FlexColumnWidth(1.6), // INVOICE BALANCE
+                        5: FlexColumnWidth(1.6), // CREDITS APPLIED ON
+                        6: FlexColumnWidth(2.0), // CREDITS TO APPLY
+                      },
+                      defaultVerticalAlignment: TableCellVerticalAlignment.middle,
+                      children: [
+                        // Header row
+                        TableRow(
+                          decoration: const BoxDecoration(color: AppTheme.bgLight),
+                          children: [
+                            _AtiCell(child: _AtiColHeader('INVOICE NUMBER')),
+                            _AtiCell(child: _AtiColHeader('INVOICE DATE')),
+                            _AtiCell(child: _AtiColHeader('LOCATION')),
+                            _AtiCell(child: _AtiColHeader('INVOICE AMOUNT', align: TextAlign.right)),
+                            _AtiCell(child: _AtiColHeader('INVOICE BALANCE', align: TextAlign.right)),
+                            _AtiCell(child: _AtiColHeader('CREDITS APPLIED ON')),
+                            _AtiCell(child: _AtiColHeader('CREDITS TO APPLY', align: TextAlign.right)),
+                          ],
+                        ),
+                        // Data rows
+                        ...List.generate(_invoices.length, (i) {
+                          final inv = _invoices[i];
+                          return TableRow(
+                            decoration:
+                                const BoxDecoration(color: AppTheme.backgroundColor),
+                            children: [
+                              _AtiCell(
+                                child: Text(inv.invoiceNumber,
+                                    style: const TextStyle(
+                                        fontSize: 13, color: AppTheme.textPrimary)),
+                              ),
+                              _AtiCell(
+                                child: Text(inv.invoiceDate,
+                                    style: const TextStyle(
+                                        fontSize: 13, color: AppTheme.textPrimary)),
+                              ),
+                              _AtiCell(
+                                child: Text(inv.location,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                        fontSize: 13, color: AppTheme.textPrimary)),
+                              ),
+                              _AtiCell(
+                                child: Text('₹${_fmt.format(inv.invoiceAmount)}',
+                                    textAlign: TextAlign.right,
+                                    style: const TextStyle(
+                                        fontSize: 13, color: AppTheme.textPrimary)),
+                              ),
+                              _AtiCell(
+                                child: Text('₹${_fmt.format(inv.invoiceBalance)}',
+                                    textAlign: TextAlign.right,
+                                    style: const TextStyle(
+                                        fontSize: 13, color: AppTheme.textPrimary)),
+                              ),
+                              _AtiCell(
+                                child: Text(inv.creditsAppliedOn,
+                                    style: const TextStyle(
+                                        fontSize: 13, color: AppTheme.textPrimary)),
+                              ),
+                              // Credits to Apply — editable + Pay in Full link
+                              _AtiCell(
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 8, vertical: 8),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.end,
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    TextField(
+                                      controller: inv.creditsToApplyController,
+                                      textAlign: TextAlign.right,
+                                      keyboardType: const TextInputType.numberWithOptions(
+                                          decimal: true),
+                                      style: const TextStyle(fontSize: 13),
+                                      decoration: InputDecoration(
+                                        contentPadding: const EdgeInsets.symmetric(
+                                            horizontal: 10, vertical: 8),
+                                        border: OutlineInputBorder(
+                                          borderRadius: BorderRadius.circular(3),
+                                          borderSide: const BorderSide(
+                                              color: AppTheme.borderLight),
+                                        ),
+                                        enabledBorder: OutlineInputBorder(
+                                          borderRadius: BorderRadius.circular(3),
+                                          borderSide: const BorderSide(
+                                              color: AppTheme.borderLight),
+                                        ),
+                                        focusedBorder: OutlineInputBorder(
+                                          borderRadius: BorderRadius.circular(3),
+                                          borderSide: const BorderSide(
+                                              color: AppTheme.primaryBlue, width: 1.5),
+                                        ),
+                                        isDense: true,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 4),
+                                    GestureDetector(
+                                      onTap: () => _payInFull(inv),
+                                      child: const Text(
+                                        'Pay in Full',
+                                        style: TextStyle(
+                                          fontSize: 12,
+                                          color: AppTheme.primaryBlue,
+                                          decoration: TextDecoration.underline,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          );
+                        }),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 20),
+
+                  // ── Summary ──
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.end,
+                      children: [
+                        _AtiSummaryRow(
+                          label: 'Credits Applied:',
+                          value: _fmt.format(_creditsApplied),
+                        ),
+                        const SizedBox(height: 6),
+                        _AtiSummaryRow(
+                          label: 'Remaining Credits:',
+                          value: _fmt.format(_remainingCredits),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+
+            const Divider(height: 1, color: AppTheme.borderLight),
+
+            // ── Footer ──
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
+              child: Row(
+                children: [
+                  ElevatedButton(
+                    onPressed: () => Navigator.of(context).pop(),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: AppTheme.successGreen,
+                      foregroundColor: AppTheme.backgroundColor,
+                      elevation: 0,
+                      padding:
+                          const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
+                      shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(4)),
+                      textStyle: const TextStyle(
+                          fontSize: 13, fontWeight: FontWeight.w500),
+                    ),
+                    child: const Text('Save'),
+                  ),
+                  const SizedBox(width: 8),
+                  OutlinedButton(
+                    onPressed: () => Navigator.of(context).pop(),
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: AppTheme.textPrimary,
+                      side: const BorderSide(color: AppTheme.borderLight),
+                      padding:
+                          const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
+                      shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(4)),
+                      textStyle: const TextStyle(
+                          fontSize: 13, fontWeight: FontWeight.w500),
+                    ),
+                    child: const Text('Cancel'),
+                  ),
+                ],
+              ),
+            ),
+          ],
         ),
       ),
     );
   }
-
-  static TableRow _tRow(String l1, String v1, String l2, String v2) {
-    const labelStyle = TextStyle(fontSize: 8, color: Color(0xFF666666));
-    const valueStyle = TextStyle(fontSize: 8, fontWeight: FontWeight.w600, color: Color(0xFF111111));
-    return TableRow(children: [
-      Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
-        child: RichText(text: TextSpan(children: [
-          TextSpan(text: '$l1  ', style: labelStyle),
-          TextSpan(text: v1, style: valueStyle),
-        ])),
-      ),
-      Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
-        child: RichText(text: TextSpan(children: [
-          if (l2.isNotEmpty) TextSpan(text: '$l2  ', style: labelStyle),
-          if (v2.isNotEmpty) TextSpan(text: v2, style: valueStyle),
-        ])),
-      ),
-    ]);
-  }
 }
 
-class _LabelValue extends StatelessWidget {
-  const _LabelValue(this.label, this.value);
+class _AtiColHeader extends StatelessWidget {
   final String label;
-  final String value;
+  final TextAlign align;
+
+  const _AtiColHeader(this.label, {this.align = TextAlign.left});
 
   @override
   Widget build(BuildContext context) {
-    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      Text(label, style: const TextStyle(fontSize: 7, color: Color(0xFF888888))),
-      const SizedBox(height: 1),
-      Text(value, style: const TextStyle(fontSize: 9, fontWeight: FontWeight.w600, color: Color(0xFF111111))),
-    ]);
+    return Text(
+      label,
+      textAlign: align,
+      style: const TextStyle(
+        fontSize: 11,
+        fontWeight: FontWeight.w700,
+        color: AppTheme.textSecondary,
+        letterSpacing: 0.3,
+      ),
+    );
   }
 }
 
-class _SummaryLine extends StatelessWidget {
-  const _SummaryLine(this.label, this.value, {this.bold = false});
-  final String label;
-  final String value;
-  final bool bold;
+class _AtiCell extends StatelessWidget {
+  final Widget child;
+  final EdgeInsetsGeometry padding;
+
+  const _AtiCell({
+    required this.child,
+    this.padding = const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+  });
 
   @override
   Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 1.5),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-        children: [
-          Text(label, style: TextStyle(fontSize: 8, fontWeight: bold ? FontWeight.w700 : FontWeight.w400, color: const Color(0xFF333333))),
-          const SizedBox(width: 16),
-          Text(value, style: TextStyle(fontSize: 8, fontWeight: bold ? FontWeight.w700 : FontWeight.w400, color: const Color(0xFF111111))),
-        ],
+    return Padding(padding: padding, child: child);
+  }
+}
+
+class _AtiSummaryRow extends StatelessWidget {
+  final String label;
+  final String value;
+
+  const _AtiSummaryRow({required this.label, required this.value});
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        SizedBox(
+          width: 180,
+          child: Text(
+            label,
+            textAlign: TextAlign.right,
+            style: const TextStyle(fontSize: 13, color: AppTheme.textSecondary),
+          ),
+        ),
+        const SizedBox(width: 24),
+        SizedBox(
+          width: 100,
+          child: Text(
+            value,
+            textAlign: TextAlign.right,
+            style: const TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+                color: AppTheme.textPrimary),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+// ── Shared org logo widget ────────────────────────────────────────────────────
+
+class _OrgLogoBox extends StatelessWidget {
+  const _OrgLogoBox({
+    required this.orgSettings,
+    this.width = 160,
+    this.height = 64,
+  });
+
+  final OrgSettings? orgSettings;
+  final double width;
+  final double height;
+
+  @override
+  Widget build(BuildContext context) {
+    final logoUrl = orgSettings?.logoUrl;
+    if (logoUrl != null && logoUrl.trim().isNotEmpty) {
+      return Container(
+        width: width,
+        height: height,
+        padding: const EdgeInsets.all(6),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          border: Border.all(color: const Color(0xFFE2E8F0)),
+          borderRadius: BorderRadius.circular(4),
+        ),
+        child: Image.network(
+          logoUrl,
+          fit: BoxFit.contain,
+          errorBuilder: (_, __, ___) => _buildFallback(),
+        ),
+      );
+    }
+    return _buildFallback();
+  }
+
+  Widget _buildFallback() {
+    return Container(
+      width: width,
+      height: height,
+      decoration: BoxDecoration(
+        color: const Color(0xFF1A1A2E),
+        borderRadius: BorderRadius.circular(4),
+      ),
+      alignment: Alignment.center,
+      child: const Text(
+        'LOGO',
+        style: TextStyle(color: Colors.white54, fontSize: 12, letterSpacing: 0.8),
       ),
     );
   }

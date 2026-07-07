@@ -144,6 +144,7 @@ class ItemsState {
   final List<TaxRate> taxGroups;
   final List<Map<String, dynamic>> manufacturers;
   final List<Map<String, dynamic>> brands;
+  final List<Map<String, dynamic>> reps;
   final List<Map<String, dynamic>> vendors;
   final List<Map<String, dynamic>> storageLocations;
   final List<Map<String, dynamic>> racks;
@@ -156,6 +157,8 @@ class ItemsState {
   final List<Map<String, dynamic>> strengths;
   final List<Map<String, dynamic>> buyingRules;
   final List<Map<String, dynamic>> drugSchedules;
+  final List<Map<String, dynamic>> productTypes;
+  final List<Map<String, dynamic>> packSizes;
   final List<CompositeItem> compositeItems;
   final List<Map<String, dynamic>> priceLists;
   final List<Map<String, dynamic>> associatedPriceLists;
@@ -186,6 +189,7 @@ class ItemsState {
     this.taxGroups = const [],
     this.manufacturers = const [],
     this.brands = const [],
+    this.reps = const [],
     this.vendors = const [],
     this.storageLocations = const [],
     this.racks = const [],
@@ -196,6 +200,8 @@ class ItemsState {
     this.strengths = const [],
     this.buyingRules = const [],
     this.drugSchedules = const [],
+    this.productTypes = const [],
+    this.packSizes = const [],
     this.compositeItems = const [],
     this.priceLists = const [],
     this.associatedPriceLists = const [],
@@ -223,6 +229,7 @@ class ItemsState {
     List<TaxRate>? taxGroups,
     List<Map<String, dynamic>>? manufacturers,
     List<Map<String, dynamic>>? brands,
+    List<Map<String, dynamic>>? reps,
     List<Map<String, dynamic>>? vendors,
     List<Map<String, dynamic>>? storageLocations,
     List<Map<String, dynamic>>? racks,
@@ -233,6 +240,8 @@ class ItemsState {
     List<Map<String, dynamic>>? strengths,
     List<Map<String, dynamic>>? buyingRules,
     List<Map<String, dynamic>>? drugSchedules,
+    List<Map<String, dynamic>>? productTypes,
+    List<Map<String, dynamic>>? packSizes,
     List<CompositeItem>? compositeItems,
     List<Map<String, dynamic>>? priceLists,
     List<Map<String, dynamic>>? associatedPriceLists,
@@ -263,6 +272,7 @@ class ItemsState {
       taxGroups: taxGroups ?? this.taxGroups,
       manufacturers: manufacturers ?? this.manufacturers,
       brands: brands ?? this.brands,
+      reps: reps ?? this.reps,
       vendors: vendors ?? this.vendors,
       storageLocations: storageLocations ?? this.storageLocations,
       racks: racks ?? this.racks,
@@ -273,6 +283,8 @@ class ItemsState {
       strengths: strengths ?? this.strengths,
       buyingRules: buyingRules ?? this.buyingRules,
       drugSchedules: drugSchedules ?? this.drugSchedules,
+      productTypes: productTypes ?? this.productTypes,
+      packSizes: packSizes ?? this.packSizes,
       compositeItems: compositeItems ?? this.compositeItems,
       priceLists: priceLists ?? this.priceLists,
       associatedPriceLists: associatedPriceLists ?? this.associatedPriceLists,

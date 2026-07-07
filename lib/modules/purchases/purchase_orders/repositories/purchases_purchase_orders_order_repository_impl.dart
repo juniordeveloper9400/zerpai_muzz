@@ -4,6 +4,7 @@ import 'package:zerpai_erp/shared/services/api_client.dart';
 import '../models/purchases_purchase_orders_order_model.dart';
 import 'purchases_purchase_orders_order_repository.dart';
 import '../../../../core/constants/api_endpoints.dart';
+import 'package:hive/hive.dart';
 
 class PurchaseOrderRepositoryImpl implements PurchaseOrderRepository {
   final ApiClient _apiClient;
@@ -119,7 +120,11 @@ class PurchaseOrderRepositoryImpl implements PurchaseOrderRepository {
       );
       return response.data as Map<String, dynamic>;
     } catch (e) {
-      AppLogger.error('getNextPurchaseOrderNumber error', error: e, module: 'purchases');
+      AppLogger.error(
+        'getNextPurchaseOrderNumber error',
+        error: e,
+        module: 'purchases',
+      );
       return {'formatted': 'PO-00001'};
     }
   }
@@ -127,10 +132,20 @@ class PurchaseOrderRepositoryImpl implements PurchaseOrderRepository {
   @override
   Future<Map<String, dynamic>> getPurchaseOrderSettings() async {
     try {
-      final response = await _apiClient.get(ApiEndpoints.purchaseOrderSettings);
-      return response.data as Map<String, dynamic>;
+      final response = await _apiClient.get('sequences/purchase/settings');
+      final data = response.data as Map<String, dynamic>;
+      return {
+        'isAuto': data['is_active'] ?? data['isActive'] ?? true,
+        'prefix': data['prefix'] ?? 'PO-',
+        'nextNumber': data['next_number'] ?? data['nextNumber'] ?? 1,
+        'padding': data['padding'] ?? 5,
+      };
     } catch (e) {
-      AppLogger.error('getPurchaseOrderSettings error', error: e, module: 'purchases');
+      AppLogger.error(
+        'getPurchaseOrderSettings error',
+        error: e,
+        module: 'purchases',
+      );
       return {'isAuto': true, 'prefix': 'PO-', 'nextNumber': 1, 'padding': 5};
     }
   }
@@ -140,9 +155,18 @@ class PurchaseOrderRepositoryImpl implements PurchaseOrderRepository {
     Map<String, dynamic> settings,
   ) async {
     try {
-      await _apiClient.post(ApiEndpoints.purchaseOrderSettings, data: settings);
+      final payload = {
+        'prefix': settings['prefix'],
+        'nextNumber': settings['nextNumber'],
+        'padding': settings['padding'],
+      };
+      await _apiClient.patch('sequences/purchase/settings', data: payload);
     } catch (e) {
-      AppLogger.error('updatePurchaseOrderSettings error', error: e, module: 'purchases');
+      AppLogger.error(
+        'updatePurchaseOrderSettings error',
+        error: e,
+        module: 'purchases',
+      );
       throw Exception('Failed to update settings: $e');
     }
   }
@@ -164,31 +188,16 @@ class PurchaseOrderRepositoryImpl implements PurchaseOrderRepository {
 
   Future<List<WarehouseModel>> getWarehouses({String? orgId}) async {
     try {
-      AppLogger.debug('GET WAREHOUSES called', data: {'orgId': orgId}, module: 'purchases');
+      AppLogger.debug(
+        'GET WAREHOUSES called',
+        data: {'orgId': orgId},
+        module: 'purchases',
+      );
       final queryParameters = <String, dynamic>{
         if (orgId != null && orgId.isNotEmpty) 'org_id': orgId,
       };
 
       final List<WarehouseModel> allWarehouses = [];
-
-      try {
-        final settingsResponse = await _apiClient.get(
-          'outlets',
-          queryParameters: queryParameters,
-        );
-        if (settingsResponse.statusCode == 200 && settingsResponse.data != null) {
-          final List<dynamic> settingsOutlets = settingsResponse.data is List 
-              ? settingsResponse.data 
-              : (settingsResponse.data['data'] as List<dynamic>? ?? []);
-          final warehouses = settingsOutlets
-              .map((json) => WarehouseModel.fromJson(json))
-              .where((w) => w.locationType == 'warehouse')
-              .toList();
-          allWarehouses.addAll(warehouses);
-        }
-      } catch (e) {
-        AppLogger.warning('Failed to fetch from outlets endpoint, skipping...', error: e, module: 'purchases');
-      }
 
       try {
         final legacyResponse = await _apiClient.get(
@@ -200,8 +209,9 @@ class PurchaseOrderRepositoryImpl implements PurchaseOrderRepository {
           final List<dynamic> legacyWarehousesJson = legacyResponse.data is List
               ? legacyResponse.data
               : (legacyResponse.data['data'] as List<dynamic>? ?? []);
-          final legacyWarehouses =
-              legacyWarehousesJson.map((json) => WarehouseModel.fromJson(json)).toList();
+          final legacyWarehouses = legacyWarehousesJson
+              .map((json) => WarehouseModel.fromJson(json))
+              .toList();
           for (var wh in legacyWarehouses) {
             if (!allWarehouses.any((element) => element.id == wh.id)) {
               allWarehouses.add(wh);
@@ -209,11 +219,41 @@ class PurchaseOrderRepositoryImpl implements PurchaseOrderRepository {
           }
         }
       } catch (e) {
-        AppLogger.error('Failed to fetch from warehouses endpoint', error: e, module: 'purchases');
+        AppLogger.error(
+          'Failed to fetch from warehouses endpoint',
+          error: e,
+          module: 'purchases',
+        );
       }
+
+      final box = Hive.box('config');
+      final activeEntityId = (box.get('selected_entity_id') as String?)?.trim();
+
+      AppLogger.info(
+        'PO WAREHOUSE FILTER: activeEntityId=$activeEntityId, warehouses=[${allWarehouses.map((w) => '${w.name}(entityId=${w.entityId})').join(', ')}]',
+        module: 'purchases',
+      );
+
+      if (activeEntityId != null && activeEntityId.isNotEmpty) {
+        final filtered = allWarehouses.where((w) {
+          final match = w.entityId == null || w.entityId!.isEmpty || w.entityId == activeEntityId;
+          return match;
+        }).toList();
+        AppLogger.info(
+          'PO WAREHOUSE FILTER RESULT: filtered=[${filtered.map((w) => w.name).join(', ')}]',
+          module: 'purchases',
+        );
+        return filtered;
+      }
+
       return allWarehouses;
     } catch (e, st) {
-      AppLogger.error('GET WAREHOUSES error', error: e, stackTrace: st, module: 'purchases');
+      AppLogger.error(
+        'GET WAREHOUSES error',
+        error: e,
+        stackTrace: st,
+        module: 'purchases',
+      );
       return [];
     }
   }

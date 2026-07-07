@@ -122,9 +122,11 @@ final binsLookupProvider =
     query = query.eq('entity_id', entityId);
   }
 
+  query = query.eq('is_active', true);
+
   final response = await query.order('bin_code');
 
-  return (response as List).map((b) => {
+  return (response as List).map((b) => <String, String> {
         'id': b['id'].toString(),
         'bin_code': b['bin_code'].toString(),
       }).toList();

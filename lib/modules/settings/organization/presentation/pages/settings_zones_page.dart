@@ -1,5 +1,6 @@
 // ignore_for_file: unused_element, unused_field
 
+import 'package:zerpai_erp/shared/utils/org_scope_resolver.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -101,7 +102,7 @@ class _SettingsZonesPageState extends ConsumerState<SettingsZonesPage> {
     final user = ref.read(authUserProvider);
     return (user?.orgId.isNotEmpty == true)
         ? user!.orgId
-        : '00000000-0000-0000-0000-000000000002';
+        : '';
   }
 
   bool get _isWarehouseScope => (widget.warehouseId ?? '').trim().isNotEmpty;
@@ -538,8 +539,7 @@ class _SettingsZonesPageState extends ConsumerState<SettingsZonesPage> {
                     'orgSystemId':
                         GoRouterState.of(
                           context,
-                        ).pathParameters['orgSystemId'] ??
-                        '0000000000',
+                        ).pathParameters['orgSystemId'] ?? resolveOrgSystemId(context),
                   },
                 ),
                 splashRadius: 18,
@@ -575,8 +575,7 @@ class _SettingsZonesPageState extends ConsumerState<SettingsZonesPage> {
                     'orgSystemId':
                         GoRouterState.of(
                           context,
-                        ).pathParameters['orgSystemId'] ??
-                        '0000000000',
+                        ).pathParameters['orgSystemId'] ?? resolveOrgSystemId(context),
                   },
                   queryParameters: _scopeQueryParameters(),
                 ),
@@ -821,8 +820,7 @@ class _SettingsZonesPageState extends ConsumerState<SettingsZonesPage> {
                     'orgSystemId':
                         GoRouterState.of(
                           context,
-                        ).pathParameters['orgSystemId'] ??
-                        '0000000000',
+                        ).pathParameters['orgSystemId'] ?? resolveOrgSystemId(context),
                     'zoneId': zone.id,
                   },
                   queryParameters: _scopeQueryParameters(

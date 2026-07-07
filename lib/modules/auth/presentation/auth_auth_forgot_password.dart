@@ -23,6 +23,7 @@ class _AuthForgotPasswordPageState
   final _emailController = TextEditingController();
   bool _submitted = false;
   bool _isLoading = false;
+  String? _errorMessage;
 
   @override
   void dispose() {
@@ -47,6 +48,9 @@ class _AuthForgotPasswordPageState
     if (!mounted) return;
     setState(() {
       _submitted = success;
+      _errorMessage = success
+          ? null
+          : 'Could not send reset email. Check backend email config/logs and try again.';
       _isLoading = false;
     });
   }
@@ -113,6 +117,25 @@ class _AuthForgotPasswordPageState
                             'Password reset email sent to ${_emailController.text.trim()}. Open the link in that email to continue.',
                             style: AppTheme.metaHelper.copyWith(
                               color: AppTheme.infoTextDark,
+                              height: 1.45,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 16),
+                      ],
+                      if (_errorMessage != null) ...[
+                        Container(
+                          width: double.infinity,
+                          padding: const EdgeInsets.all(12),
+                          decoration: BoxDecoration(
+                            color: AppTheme.errorBg,
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(color: AppTheme.errorBgBorder),
+                          ),
+                          child: Text(
+                            _errorMessage!,
+                            style: AppTheme.metaHelper.copyWith(
+                              color: AppTheme.errorTextDark,
                               height: 1.45,
                             ),
                           ),

@@ -10,17 +10,21 @@ import 'package:zerpai_erp/modules/reports/presentation/reports_account_transact
 List<RouteBase> buildAccountantStandaloneRoutes({
   required bool Function(String moduleKey, {String action})
   hasStoredModuleAction,
-  required String fallbackRouteSystemId,
 }) {
+  String _resolveOrgHomeOrLogin(GoRouterState state) {
+    final orgSystemId = (state.pathParameters['orgSystemId'] ?? '').trim();
+    return orgSystemId.isEmpty
+        ? AppRoutes.authLogin
+        : '/$orgSystemId/home';
+  }
+
   return [
     GoRoute(
       path: 'accountant/bulk-update',
       name: AppRoutes.accountantBulkUpdate,
       redirect: (context, state) {
         if (!hasStoredModuleAction('bulk_update', action: 'view')) {
-          final orgSystemId =
-              state.pathParameters['orgSystemId'] ?? fallbackRouteSystemId;
-          return '/$orgSystemId/home';
+          return _resolveOrgHomeOrLogin(state);
         }
         return null;
       },
@@ -31,9 +35,7 @@ List<RouteBase> buildAccountantStandaloneRoutes({
       name: AppRoutes.accountantTransactionLocking,
       redirect: (context, state) {
         if (!hasStoredModuleAction('transaction_locking', action: 'view')) {
-          final orgSystemId =
-              state.pathParameters['orgSystemId'] ?? fallbackRouteSystemId;
-          return '/$orgSystemId/home';
+          return _resolveOrgHomeOrLogin(state);
         }
         return null;
       },
@@ -44,9 +46,7 @@ List<RouteBase> buildAccountantStandaloneRoutes({
       name: AppRoutes.accountantOpeningBalances,
       redirect: (context, state) {
         if (!hasStoredModuleAction('opening_balances', action: 'view')) {
-          final orgSystemId =
-              state.pathParameters['orgSystemId'] ?? fallbackRouteSystemId;
-          return '/$orgSystemId/home';
+          return _resolveOrgHomeOrLogin(state);
         }
         return null;
       },
@@ -57,9 +57,7 @@ List<RouteBase> buildAccountantStandaloneRoutes({
       name: AppRoutes.accountantOpeningBalancesUpdate,
       redirect: (context, state) {
         if (!hasStoredModuleAction('opening_balances', action: 'edit')) {
-          final orgSystemId =
-              state.pathParameters['orgSystemId'] ?? fallbackRouteSystemId;
-          return '/$orgSystemId/home';
+          return _resolveOrgHomeOrLogin(state);
         }
         return null;
       },

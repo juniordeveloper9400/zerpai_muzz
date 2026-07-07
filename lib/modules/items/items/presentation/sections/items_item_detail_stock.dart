@@ -2985,8 +2985,7 @@ extension _ItemDetailStock on _ItemDetailScreenState {
     if (!mounted || item.id == null) return;
     final id = item.id!;
     final orgSystemId =
-        GoRouterState.of(context).pathParameters['orgSystemId'] ??
-        '0000000000';
+        resolveOrgSystemId(context);
     context.goNamed(
       AppRoutes.itemsOpeningStock,
       pathParameters: {'orgSystemId': orgSystemId, 'id': id},

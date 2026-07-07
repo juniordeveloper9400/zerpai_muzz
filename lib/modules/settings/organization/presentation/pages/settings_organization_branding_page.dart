@@ -18,7 +18,6 @@ import 'package:zerpai_erp/shared/widgets/settings_search_field.dart';
 import 'package:zerpai_erp/modules/auth/controller/auth_controller.dart';
 import 'package:zerpai_erp/shared/utils/zerpai_toast.dart';
 import 'package:zerpai_erp/shared/widgets/settings_navigation_sidebar.dart';
-import 'package:skeletonizer/skeletonizer.dart';
 import 'package:zerpai_erp/shared/widgets/z_skeletons.dart';
 import 'package:zerpai_erp/shared/widgets/zerpai_layout.dart';
 
@@ -157,11 +156,11 @@ class _SettingsOrganizationBrandingPageState
   );
 
   static const List<_AccentOption> _accentOptions = <_AccentOption>[
-    _AccentOption(label: 'Green', color: Color(0xFF22A95E)),
-    _AccentOption(label: 'Blue', color: Color(0xFF3B82F6)),
+    _AccentOption(label: 'Green', color: AppTheme.successGreen),
+    _AccentOption(label: 'Blue', color: AppTheme.infoBlue),
     _AccentOption(label: 'Purple', color: Color(0xFF8B5CF6)),
-    _AccentOption(label: 'Red', color: Color(0xFFEF4444)),
-    _AccentOption(label: 'Orange', color: Color(0xFFF97316)),
+    _AccentOption(label: 'Red', color: AppTheme.errorRed),
+    _AccentOption(label: 'Orange', color: AppTheme.warningOrange),
   ];
 
   final ApiClient _apiClient = ApiClient();
@@ -181,7 +180,7 @@ class _SettingsOrganizationBrandingPageState
   String _orgId = '';
 
   String _selectedAppearance = 'dark';
-  Color _selectedAccentColor = const Color(0xFF22A95E);
+  Color _selectedAccentColor = AppTheme.successGreen;
 
   bool get _isDarkPane => _selectedAppearance != 'light';
 
@@ -492,7 +491,7 @@ class _SettingsOrganizationBrandingPageState
                             ),
                             child: const Icon(
                               LucideIcons.settings2,
-                              color: Color(0xFFF97316),
+                              color: AppTheme.warningOrange,
                               size: 22,
                             ),
                           ),
@@ -685,11 +684,10 @@ class _SettingsOrganizationBrandingPageState
   // ─── Body ─────────────────────────────────────────────────────────────────
 
   Widget _buildBody() {
-    return Skeletonizer(
-      enabled: _isLoading,
-      ignoreContainers: true,
-      child: _isLoading ? const ZFormSkeleton(rows: 20) : _buildBodyContent(),
-    );
+    if (_isLoading) {
+      return const ZFormSkeleton(rows: 20);
+    }
+    return _buildBodyContent();
   }
 
   Widget _buildBodyContent() {
@@ -1196,7 +1194,7 @@ class _SettingsOrganizationBrandingPageState
                 const Icon(
                   LucideIcons.alertTriangle,
                   size: 16,
-                  color: Color(0xFFF97316),
+                  color: AppTheme.warningOrange,
                 ),
                 const SizedBox(width: AppTheme.space8),
                 Expanded(

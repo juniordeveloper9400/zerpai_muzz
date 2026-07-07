@@ -6,6 +6,8 @@ import 'package:intl/intl.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import 'package:web/web.dart' as web;
 import 'package:zerpai_erp/core/theme/app_theme.dart';
+import 'package:zerpai_erp/core/workflow/transaction_status_normalizer.dart';
+import 'package:zerpai_erp/core/workflow/transaction_statuses.dart';
 import 'package:zerpai_erp/modules/inventory/adjustments/providers/inventory_adjustments_provider.dart';
 import 'package:zerpai_erp/modules/inventory/models/inventory_adjustment_model.dart';
 import 'package:zerpai_erp/shared/utils/zerpai_toast.dart';
@@ -133,7 +135,7 @@ class _InventoryAdjustmentsDetailPanelState
                             GoRouterState.of(
                               context,
                             ).pathParameters['orgSystemId'] ??
-                            '0000000000';
+                            '';
                         context.go(
                           '/$orgId/inventory/adjustments/edit/${adj.id}?from=inventory_adjustments&returnAdjustmentId=${adj.id}',
                           extra: <String, dynamic>{'initialAdjustment': adj},
@@ -286,7 +288,7 @@ class _InventoryAdjustmentsDetailPanelState
           onPressed: () {
             final orgId =
                 GoRouterState.of(context).pathParameters['orgSystemId'] ??
-                '0000000000';
+                '';
             context.go(
               '/$orgId/inventory/adjustments/create?clone=true&adjustmentId=${adj.id}&from=inventory_adjustments&returnAdjustmentId=${adj.id}',
               extra: <String, dynamic>{
@@ -758,14 +760,14 @@ class _InventoryAdjustmentsDetailPanelState
   }
 
   Color _ribbonColor() {
-    switch (adj.status.toLowerCase()) {
-      case 'approved':
+    switch (normalizeTransactionStatus(adj.status)) {
+      case TransactionStatuses.approved:
         return const Color(0xFF0D6EFD);
-      case 'submitted':
+      case TransactionStatuses.pendingApproval:
         return const Color(0xFFF4A100);
-      case 'rejected':
+      case TransactionStatuses.rejected:
         return AppTheme.errorRed;
-      case 'cancelled':
+      case TransactionStatuses.cancelled:
         return AppTheme.textSecondary;
       default:
         return const Color(0xFF90A4AE);
@@ -850,7 +852,8 @@ class _InventoryAdjustmentsDetailPanelState
     final approvedAt = adj.approvedAt != null
         ? DateFormat('dd-MM-yyyy').format(adj.approvedAt!)
         : submittedAt;
-    final statusLabel = adj.status.toLowerCase() == 'approved'
+    final statusLabel = normalizeTransactionStatus(adj.status) ==
+            TransactionStatuses.approved
         ? 'Approved'
         : _statusLabel(adj.status);
 
@@ -901,7 +904,8 @@ class _InventoryAdjustmentsDetailPanelState
     final approvedAt = adj.approvedAt != null
         ? DateFormat('dd-MM-yyyy').format(adj.approvedAt!)
         : submittedAt;
-    final isApproved = adj.status.toLowerCase() == 'approved';
+    final isApproved =
+        normalizeTransactionStatus(adj.status) == TransactionStatuses.approved;
     final statusLabel = isApproved ? 'APPROVED' : _statusLabel(adj.status);
     final actorWithEmailPattern = RegExp(r'^(.*)\s\(([^()]+@[^()]+)\)$');
     final approvedMatch = actorWithEmailPattern.firstMatch(approvedBy.trim());
@@ -1227,14 +1231,14 @@ class _InventoryAdjustmentsDetailPanelState
   }
 
   String _statusLabel(String status) {
-    switch (status.toLowerCase()) {
-      case 'approved':
+    switch (normalizeTransactionStatus(status)) {
+      case TransactionStatuses.approved:
         return 'ADJUSTED';
-      case 'submitted':
+      case TransactionStatuses.pendingApproval:
         return 'SUBMITTED';
-      case 'rejected':
+      case TransactionStatuses.rejected:
         return 'REJECTED';
-      case 'cancelled':
+      case TransactionStatuses.cancelled:
         return 'CANCELLED';
       default:
         return 'DRAFT';
@@ -2026,7 +2030,7 @@ class _InventoryAdjustmentsDetailPanelState
   void _openItemTransactions(String itemId) {
     if (itemId.trim().isEmpty) return;
     final orgSystemId =
-        GoRouterState.of(context).pathParameters['orgSystemId'] ?? '0000000000';
+        GoRouterState.of(context).pathParameters['orgSystemId'] ?? '';
     final targetPath =
         '/$orgSystemId/items/detail/$itemId?tab=transactions&transactionType=inventoryAdjustments';
     if (kIsWeb) {
@@ -2412,7 +2416,7 @@ class _InventoryAdjustmentsDetailPanelState
     if (preferred.isNotEmpty) return preferred;
     final fallback = (adj.approvedBy ?? '').trim();
     if (fallback.isEmpty || _isUuid(fallback)) {
-      if (adj.status.toLowerCase() == 'approved') {
+      if (normalizeTransactionStatus(adj.status) == TransactionStatuses.approved) {
         return _actorLabel();
       }
       return '-';
@@ -2433,7 +2437,7 @@ class _InventoryAdjustmentsDetailPanelState
     if (approver != '-' && approverEmail.isNotEmpty) {
       return _formatNameAndEmail(approver, approverEmail);
     }
-    if (adj.status.toLowerCase() == 'approved') {
+    if (normalizeTransactionStatus(adj.status) == TransactionStatuses.approved) {
       return _formatNameAndEmail(
         _actorLabel(),
         (adj.adjustedByEmail ?? '').trim(),

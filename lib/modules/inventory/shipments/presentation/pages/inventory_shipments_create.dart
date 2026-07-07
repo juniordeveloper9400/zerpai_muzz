@@ -20,6 +20,8 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../../../../core/providers/entity_provider.dart';
 import 'package:zerpai_erp/modules/auth/controller/auth_controller.dart';
 import 'package:zerpai_erp/shared/utils/zerpai_toast.dart';
+import 'package:zerpai_erp/shared/widgets/inputs/manage_list_dialog.dart';
+import 'package:zerpai_erp/modules/items/items/services/lookups_api_service.dart';
 import 'inventory_shipments_list.dart';
 
 // ignore: constant_identifier_names
@@ -75,7 +77,7 @@ class _InventoryShipmentsCreateScreenState
   int _nextNumber = 1;
 
 
-  final List<String> _carriers = ['SPEED AND SAFE', 'DHL', 'FedEx'];
+  List<Map<String, dynamic>> _carriersList = [];
   late final List<String> _times;
 
   String? _customerError;
@@ -215,6 +217,20 @@ class _InventoryShipmentsCreateScreenState
     );
   }
 
+  Future<void> _loadCarriers() async {
+    try {
+      final lookupsService = LookupsApiService();
+      final carriers = await lookupsService.getShipmentPreferences();
+      if (mounted) {
+        setState(() {
+          _carriersList = carriers;
+        });
+      }
+    } catch (e) {
+      debugPrint('Error loading carriers: $e');
+    }
+  }
+
   @override
   void initState() {
     super.initState();
@@ -232,6 +248,7 @@ class _InventoryShipmentsCreateScreenState
     _sendStatusNotification = true;
     _shipmentOrderCtrl.text =
         '$_shipmentPrefix${_nextNumber.toString().padLeft(5, '0')}';
+    _loadCarriers();
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _initialPackageId = GoRouterState.of(context).uri.queryParameters['packageId'];
@@ -466,52 +483,61 @@ class _InventoryShipmentsCreateScreenState
     }
   }
 
-  void _showNewCarrierDialog() {
-    final TextEditingController nameCtrl = TextEditingController();
+  void _showManageCarriersDialog() {
     showDialog(
       context: context,
-      builder: (context) {
-        return AlertDialog(
-          backgroundColor: Colors.white,
-          surfaceTintColor: Colors.white,
-          title: const Text('Add New Carrier', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
-          content: SizedBox(
-            width: 400,
-            child: TextField(
-              controller: nameCtrl,
-              decoration: const InputDecoration(
-                labelText: 'Carrier Name',
-                hintText: 'Enter carrier name',
-                isDense: true,
-              ),
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context),
-              child: const Text('Cancel', style: TextStyle(color: AppTheme.textSecondary)),
-            ),
-            ElevatedButton(
-              onPressed: () {
-                final name = nameCtrl.text.trim();
-                if (name.isNotEmpty) {
-                  setState(() {
-                    _carriers.add(name);
-                    _carrierInputCtrl.text = name;
-                  });
-                  Navigator.pop(context);
-                }
-              },
-              style: ElevatedButton.styleFrom(
-                backgroundColor: AppTheme.primaryBlue,
-                foregroundColor: Colors.white,
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(4)),
-              ),
-              child: const Text('Save'),
-            ),
-          ],
-        );
-      },
+      builder: (context) => ManageListDialog(
+        title: 'Manage Carriers',
+        singularLabel: 'Carrier',
+        headerLabel: 'Carrier',
+        items: _carriersList,
+        selectedId: _carriersList.firstWhere(
+          (c) => c['name'] == _carrierInputCtrl.text,
+          orElse: () => <String, dynamic>{},
+        )['id']?.toString(),
+        onSelect: (value) {
+          if (value is Map<String, dynamic>) {
+            setState(() {
+              _carrierInputCtrl.text = value['name'] ?? '';
+              _carrierError = null;
+            });
+          } else if (value is String) {
+            setState(() {
+              _carrierInputCtrl.text = value;
+              _carrierError = null;
+            });
+          }
+        },
+        onSave: (items) async {
+          final lookupsService = LookupsApiService();
+          final updated = await lookupsService.syncShipmentPreferences(items);
+          if (mounted) {
+            setState(() {
+              _carriersList = updated;
+            });
+          }
+          return updated;
+        },
+        onDeleteCheck: (item) async {
+          if (item['id'] == null || item['id'].toString().startsWith('new_')) {
+            return null;
+          }
+          try {
+            final lookupsService = LookupsApiService();
+            final usage = await lookupsService.checkLookupUsage(
+              'shipment-preferences',
+              item['id'].toString(),
+            );
+            if (usage['inUse'] == true) {
+              return usage['message'] ??
+                  'This carrier is in use and cannot be deleted.';
+            }
+          } catch (e) {
+            debugPrint('Error checking carrier usage: $e');
+          }
+          return null;
+        },
+      ),
     );
   }
 
@@ -1008,12 +1034,16 @@ class _InventoryShipmentsCreateScreenState
                                               value: _carrierInputCtrl.text.isEmpty ? null : _carrierInputCtrl.text,
                                               height: 32,
                                               hint: 'Type or Select Carrier',
-                                              items: _carriers,
+                                              items: _carriersList
+                                                  .map((c) => c['name']?.toString() ?? '')
+                                                  .where((n) => n.isNotEmpty)
+                                                  .toList(),
+                                              allowCustomValue: true,
                                               maxVisibleItems: 4,
                                               showSettings: true,
                                               settingsLabel: 'New Carrier',
                                               settingsIcon: Icons.add,
-                                              onSettingsTap: _showNewCarrierDialog,
+                                              onSettingsTap: _showManageCarriersDialog,
                                               displayStringForValue: (val) => val,
                                               searchStringForValue: (val) => val,
                                               onChanged: (val) {

@@ -21,10 +21,13 @@ import 'package:zerpai_erp/shared/services/api_client.dart';
 import '../../models/inventory_picklist_model.dart';
 import '../../providers/inventory_picklists_provider.dart';
 import 'package:zerpai_erp/modules/auth/providers/user_provider.dart';
+import 'package:zerpai_erp/modules/purchases/purchase_orders/presentation/widgets/po_item_details_sidebar_widget.dart';
+import 'package:zerpai_erp/modules/purchases/purchase_orders/models/purchases_purchase_orders_order_model.dart';
 import '../../../packages/presentation/inventory_packages_list.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../../../../../shared/widgets/tables/column_customizer.dart';
 import '../../../../../shared/widgets/tables/table_more_menu.dart';
+import 'package:zerpai_erp/shared/widgets/inputs/favorite_filter_dropdown.dart';
 import '../../../../../shared/models/column_config.dart';
 import '../../../../../shared/widgets/tables/table_header_menu.dart';
 import '../../../../../shared/widgets/skeleton.dart';
@@ -35,6 +38,15 @@ class _ClearPicklistSelectionIntent extends Intent {
 
 /// Performance-optimized List Screen for Inventory Picklists.
 /// Supports master-detail view when [id] is provided.
+const _picklistFilterOptions = <FavoriteFilterOption>[
+  FavoriteFilterOption(label: 'All', value: 'all'),
+  FavoriteFilterOption(label: 'Yet to Start', value: 'Yet to Start'),
+  FavoriteFilterOption(label: 'In Progress', value: 'In Progress'),
+  FavoriteFilterOption(label: 'On Hold', value: 'On Hold'),
+  FavoriteFilterOption(label: 'Completed', value: 'Completed'),
+  FavoriteFilterOption(label: 'Force Complete', value: 'Force Complete'),
+  FavoriteFilterOption(label: 'Approved', value: 'Approved'),
+];
 class InventoryPicklistsListScreen extends ConsumerStatefulWidget {
   final String? id;
 
@@ -47,7 +59,7 @@ class InventoryPicklistsListScreen extends ConsumerStatefulWidget {
 
 class _InventoryPicklistsListScreenState
     extends ConsumerState<InventoryPicklistsListScreen> {
-  String _selectedView = 'All';
+  FavoriteFilterOption _activeOption = _picklistFilterOptions.first;
   final Set<String> _selectedPicklistIds = {};
   List<ColumnConfig> _allColumns = [];
   final List<String> _visibleColumns = [];
@@ -311,13 +323,22 @@ class _InventoryPicklistsListScreenState
       color: Colors.white,
       child: Row(
         children: [
-          _buildViewSelector(),
+          FavoriteFilterDropdown(
+            moduleName: 'picklists',
+            options: _picklistFilterOptions,
+            selectedOption: _activeOption,
+            onChanged: (opt) {
+              setState(() {
+                _activeOption = opt;
+              });
+            },
+          ),
           const Spacer(),
           IconButton(
             onPressed: () {
               final orgId =
                   GoRouterState.of(context).pathParameters['orgSystemId'] ??
-                  '0000000000';
+                  '';
               context.push('/$orgId/inventory/picklists/create');
             },
             icon: const Icon(LucideIcons.plus, size: 16, color: Colors.white),
@@ -547,47 +568,24 @@ class _InventoryPicklistsListScreenState
       mainAxisSize: MainAxisSize.min,
       children: [
         SubmenuButton(
-          menuStyle: MenuStyle(
-            backgroundColor: const WidgetStatePropertyAll(
-              AppTheme.backgroundColor,
-            ),
-            surfaceTintColor: const WidgetStatePropertyAll(
-              AppTheme.backgroundColor,
-            ),
-            padding: const WidgetStatePropertyAll(EdgeInsets.zero),
-            elevation: const WidgetStatePropertyAll(8),
-          ),
-          style: ZTableMoreMenu.menuItemButtonStyle(isHeader: true),
+          style: ZTableMoreMenu.menuItemButtonStyle(),
+          menuStyle: ZTableMoreMenu.submenuMenuStyle(),
+          alignmentOffset: const Offset(4, 0),
+          leadingIcon: const Icon(LucideIcons.arrowUpDown, size: 16),
           menuChildren: [
             _buildSortMenuItem('Date'),
             _buildSortMenuItem('Picklist#'),
             _buildSortMenuItem('Created Time', isActive: true),
             _buildSortMenuItem('Last Modified Time'),
           ],
-          child: const Row(
-            children: [
-              Icon(LucideIcons.arrowUpDown, size: 16),
-              SizedBox(width: 12),
-              Text(
-                'Sort by',
-                style: TextStyle(fontSize: 14, fontWeight: FontWeight.w500),
-              ),
-              Spacer(),
-              Icon(LucideIcons.chevronRight, size: 16),
-            ],
-          ),
+          child: const Text('Sort by'),
         ),
         const Divider(height: 1, color: AppTheme.bgDisabled),
         MenuItemButton(
           onPressed: () => ref.read(picklistsProvider.notifier).refresh(),
           style: ZTableMoreMenu.menuItemButtonStyle(),
-          child: const Row(
-            children: [
-              Icon(LucideIcons.refreshCw, size: 18),
-              SizedBox(width: 15),
-              Text('Refresh List', style: TextStyle(fontSize: 14)),
-            ],
-          ),
+          leadingIcon: const Icon(LucideIcons.refreshCw, size: 16),
+          child: const Text('Refresh List'),
         ),
       ],
     );
@@ -655,7 +653,16 @@ class _InventoryPicklistsListScreenState
         children: [
           Padding(
             padding: const EdgeInsets.only(left: 20),
-            child: _buildViewSelector(),
+            child: FavoriteFilterDropdown(
+              moduleName: 'picklists',
+              options: _picklistFilterOptions,
+              selectedOption: _activeOption,
+              onChanged: (opt) {
+                setState(() {
+                  _activeOption = opt;
+                });
+              },
+            ),
           ),
           const SizedBox(width: 16),
           Expanded(
@@ -758,10 +765,20 @@ class _InventoryPicklistsListScreenState
     Color color,
     String viewName,
   ) {
-    final isSelected = _selectedView == viewName;
+    final isSelected = _activeOption.label == viewName;
     return InkWell(
-      onTap: () =>
-          setState(() => _selectedView = isSelected ? 'All' : viewName),
+      onTap: () {
+        setState(() {
+          if (isSelected) {
+            _activeOption = _picklistFilterOptions.first;
+          } else {
+            final found = _picklistFilterOptions.where((opt) => opt.label == viewName);
+            if (found.isNotEmpty) {
+              _activeOption = found.first;
+            }
+          }
+        });
+      },
       borderRadius: BorderRadius.circular(4),
       child: Container(
         height: 38,
@@ -804,113 +821,11 @@ class _InventoryPicklistsListScreenState
     );
   }
 
-  Widget _buildViewSelector() {
-    return MenuAnchor(
-      alignmentOffset: const Offset(0, 4),
-      style: MenuStyle(
-        backgroundColor: const WidgetStatePropertyAll(AppTheme.backgroundColor),
-        surfaceTintColor: const WidgetStatePropertyAll(
-          AppTheme.backgroundColor,
-        ),
-        padding: const WidgetStatePropertyAll(EdgeInsets.zero),
-        elevation: const WidgetStatePropertyAll(12),
-        shape: WidgetStatePropertyAll(
-          RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(8),
-            side: const BorderSide(color: Color(0xFFE5E7EB)),
-          ),
-        ),
-      ),
-      builder: (context, controller, child) {
-        return InkWell(
-          onTap: () {
-            if (controller.isOpen)
-              controller.close();
-            else
-              controller.open();
-          },
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(
-                _selectedView == 'All' ? 'All Picklists' : _selectedView,
-                style: const TextStyle(
-                  fontSize: 24,
-                  fontWeight: FontWeight.bold,
-                  color: AppTheme.textPrimary,
-                  fontFamily: 'Inter',
-                ),
-              ),
-              const SizedBox(width: 4),
-              const Icon(
-                LucideIcons.chevronDown,
-                size: 18,
-                color: AppTheme.primaryBlue,
-              ),
-            ],
-          ),
-        );
-      },
-      menuChildren: [
-        _buildViewMenuItem('All'),
-        _buildViewMenuItem('Yet to Start'),
-        _buildViewMenuItem('In Progress'),
-        _buildViewMenuItem('On Hold'),
-        _buildViewMenuItem('Completed'),
-        _buildViewMenuItem('Force Complete'),
-        _buildViewMenuItem('Approved'),
-        const Divider(height: 1, color: AppTheme.borderColor),
-        MenuItemButton(
-          onPressed: () {
-            setState(() {
-              _isNewCustomViewOpen = true;
-            });
-          },
-          style: ZTableMoreMenu.menuItemButtonStyle(),
-          child: Row(
-            children: [
-              const Icon(
-                LucideIcons.plusCircle,
-                size: 16,
-                color: AppTheme.primaryBlue,
-              ),
-              const SizedBox(width: 12),
-              Text(
-                'New Custom View',
-                style: AppTheme.bodyText.copyWith(
-                  color: AppTheme.primaryBlue,
-                  fontSize: 13,
-                  fontWeight: FontWeight.w500,
-                ),
-              ),
-            ],
-          ),
-        ),
-      ],
-    );
-  }
 
-  Widget _buildViewMenuItem(String label) {
-    final isActive = _selectedView == label;
-    return MenuItemButton(
-      onPressed: () => setState(() => _selectedView = label),
-      style: ZTableMoreMenu.menuItemButtonStyle(isActive: isActive),
-      child: Row(
-        children: [
-          Expanded(child: Text(label, style: const TextStyle(fontSize: 14))),
-          Icon(
-            LucideIcons.star,
-            size: 14,
-            color: isActive ? Colors.white70 : AppTheme.borderColor,
-          ),
-        ],
-      ),
-    );
-  }
 
   Widget _buildNewButton() {
     final orgId =
-        GoRouterState.of(context).pathParameters['orgSystemId'] ?? '0000000000';
+        GoRouterState.of(context).pathParameters['orgSystemId'] ?? '';
     return ZButton.primary(
       label: 'New',
       icon: LucideIcons.plus,
@@ -920,6 +835,8 @@ class _InventoryPicklistsListScreenState
 
   Widget _buildMoreMenu() {
     return ZTableMoreMenu(
+      height: 38,
+      width: 38,
       menuChildren: [_buildMoreMenuOptions()],
     );
   }
@@ -943,10 +860,10 @@ class _InventoryPicklistsListScreenState
     // Filter by selected view status and search queries
     final picklists = allPicklists.where((p) {
       // View Status Filter
-      if (_selectedView != 'All') {
+      if (_activeOption.value != 'all') {
         final statusUpper = p.status.toUpperCase().replaceAll(' ', '_');
         bool matchesView = false;
-        switch (_selectedView) {
+        switch (_activeOption.label) {
           case 'Yet to Start':
             matchesView =
                 statusUpper == 'YET_TO_START' || statusUpper == 'YET_TO_PICK';
@@ -1460,14 +1377,11 @@ class _InventoryPicklistsListScreenState
         style: AppTheme.tableCell.copyWith(
           fontSize: 13,
           color: AppTheme.textPrimary,
+          overflow: _shouldWrapText ? TextOverflow.visible : TextOverflow.ellipsis,
         ),
-        child: _shouldWrapText
-            ? content
-            : SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                physics: const NeverScrollableScrollPhysics(),
-                child: content,
-              ),
+        maxLines: _shouldWrapText ? null : 1,
+        softWrap: _shouldWrapText,
+        child: content,
       ),
     );
   }
@@ -2578,7 +2492,7 @@ class _PicklistDetailPanelState extends ConsumerState<_PicklistDetailPanel> {
                       ),
                       _buildInfoBlock(
                         'Location',
-                        p.location ?? 'ZABNIX PRIVATE LIMITED',
+                        p.location ?? (ref.watch(orgSettingsProvider).asData?.value?.name ?? 'Main Office'),
                       ),
                       _buildInfoBlock('Group', 'No Grouping'),
                     ],
@@ -2613,35 +2527,39 @@ class _PicklistDetailPanelState extends ConsumerState<_PicklistDetailPanel> {
     final soCount = uniqueSOs.length;
 
     return Container(
-      decoration: const BoxDecoration(
-        border: Border(bottom: BorderSide(color: AppTheme.borderColor)),
+      margin: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        border: Border.all(color: const Color(0xFFE5E7EB)),
+        borderRadius: BorderRadius.circular(4),
       ),
       child: Column(
         children: [
           InkWell(
             onTap: () =>
                 setState(() => _isAssociatedExpanded = !_isAssociatedExpanded),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
+            child: Container(
+              decoration: const BoxDecoration(
+                border: Border(bottom: BorderSide(color: Color(0xFFE5E7EB))),
+              ),
               child: Row(
                 children: [
-                  Text(
-                    'Associated sales orders  $soCount',
-                    style: TextStyle(
-                      color: AppTheme.primaryBlue,
-                      fontSize: 13,
-                      fontWeight: _isAssociatedExpanded
-                          ? FontWeight.w600
-                          : FontWeight.normal,
-                    ),
+                  _buildAssociatedTabOption(
+                    'Associated sales orders',
+                    soCount,
+                    true,
+                    () {},
                   ),
                   const Spacer(),
-                  Icon(
-                    _isAssociatedExpanded
-                        ? LucideIcons.chevronDown
-                        : LucideIcons.chevronRight,
-                    size: 16,
-                    color: AppTheme.textSecondary,
+                  Padding(
+                    padding: const EdgeInsets.only(right: 16),
+                    child: Icon(
+                      _isAssociatedExpanded
+                          ? LucideIcons.chevronDown
+                          : LucideIcons.chevronRight,
+                      size: 16,
+                      color: const Color(0xFF6B7280),
+                    ),
                   ),
                 ],
               ),
@@ -2649,134 +2567,204 @@ class _PicklistDetailPanelState extends ConsumerState<_PicklistDetailPanel> {
           ),
           if (_isAssociatedExpanded)
             Container(
-              padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
               color: Colors.white,
               child: soCount == 0
-                  ? const Text(
-                      'No associated sales orders',
-                      style: TextStyle(
-                        fontSize: 13,
-                        color: AppTheme.textSecondary,
-                      ),
-                    )
-                  : Column(
-                      children: [
-                        // Header
-                        Container(
-                          padding: const EdgeInsets.symmetric(vertical: 8),
-                          decoration: const BoxDecoration(
-                            border: Border(
-                              bottom: BorderSide(color: AppTheme.borderColor),
-                            ),
-                          ),
-                          child: const Row(
-                            children: [
-                              Expanded(
-                                flex: 2,
-                                child: Text(
-                                  'Date',
-                                  style: TextStyle(
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.w600,
-                                    color: AppTheme.textSecondary,
-                                  ),
-                                ),
-                              ),
-                              Expanded(
-                                flex: 3,
-                                child: Text(
-                                  'Sales Order#',
-                                  style: TextStyle(
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.w600,
-                                    color: AppTheme.textSecondary,
-                                  ),
-                                ),
-                              ),
-                              Expanded(
-                                flex: 2,
-                                child: Text(
-                                  'Status',
-                                  style: TextStyle(
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.w600,
-                                    color: AppTheme.textSecondary,
-                                  ),
-                                ),
-                              ),
-                              Expanded(
-                                flex: 3,
-                                child: Text(
-                                  'Shipment Date',
-                                  style: TextStyle(
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.w600,
-                                    color: AppTheme.textSecondary,
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                        // Rows
-                        ...uniqueSOs.entries.map((e) {
-                          return Container(
-                            padding: const EdgeInsets.symmetric(vertical: 12),
-                            decoration: const BoxDecoration(
-                              border: Border(
-                                bottom: BorderSide(color: AppTheme.borderColor),
-                              ),
-                            ),
-                            child: Row(
-                              children: [
-                                Expanded(
-                                  flex: 2,
-                                  child: Text(
-                                    p.date != null
-                                        ? DateFormat(
-                                            'dd-MM-yyyy',
-                                          ).format(p.date!)
-                                        : '23-04-2026',
-                                    style: const TextStyle(fontSize: 13),
-                                  ),
-                                ),
-                                Expanded(
-                                  flex: 3,
-                                  child: Text(
-                                    e.value,
-                                    style: const TextStyle(
-                                      fontSize: 13,
-                                      color: AppTheme.primaryBlue,
-                                    ),
-                                  ),
-                                ),
-                                Expanded(
-                                  flex: 2,
-                                  child: Text(
-                                    'CONFIRMED',
-                                    style: const TextStyle(
-                                      fontSize: 13,
-                                      color: AppTheme.primaryBlue,
-                                      fontWeight: FontWeight.w500,
-                                    ),
-                                  ),
-                                ),
-                                const Expanded(
-                                  flex: 3,
-                                  child: Text(
-                                    '',
-                                    style: TextStyle(fontSize: 13),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          );
-                        }),
-                      ],
-                    ),
+                  ? _buildEmptyState('No associated sales orders')
+                  : _buildAssociatedTable(p, uniqueSOs),
             ),
         ],
       ),
+    );
+  }
+
+  Widget _buildAssociatedTabOption(
+    String label,
+    int count,
+    bool isActive,
+    VoidCallback onTap,
+  ) {
+    return InkWell(
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.only(
+          top: 12,
+          bottom: 10,
+          left: 16,
+          right: 16,
+        ),
+        decoration: BoxDecoration(
+          border: Border(
+            bottom: BorderSide(
+              color: isActive ? const Color(0xFF0088FF) : Colors.transparent,
+              width: 2,
+            ),
+          ),
+        ),
+        child: Row(
+          children: [
+            Text(
+              label,
+              style: TextStyle(
+                fontSize: 13,
+                fontWeight: isActive ? FontWeight.w600 : FontWeight.w500,
+                color: isActive
+                    ? const Color(0xFF111827)
+                    : const Color(0xFF6B7280),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+              decoration: BoxDecoration(
+                color: const Color(0xFFEFF6FF),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Text(
+                count.toString(),
+                style: const TextStyle(
+                  fontSize: 11,
+                  color: Color(0xFF0088FF),
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildEmptyState(String message) {
+    return Container(
+      padding: const EdgeInsets.all(32),
+      alignment: Alignment.center,
+      child: Text(
+        message,
+        style: const TextStyle(
+          fontSize: 13,
+          color: Color(0xFF6B7280),
+          fontStyle: FontStyle.italic,
+        ),
+      ),
+    );
+  }
+
+  Widget _buildAssociatedTable(Picklist p, Map<String, String> uniqueSOs) {
+    final orgId = GoRouterState.of(context).pathParameters['orgSystemId']!;
+    return Column(
+      children: [
+        // Header
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+          color: const Color(0xFFF9FAFB),
+          child: Row(
+            children: const [
+              Expanded(
+                flex: 2,
+                child: Text(
+                  'Date',
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                    color: Color(0xFF6B7280),
+                  ),
+                ),
+              ),
+              Expanded(
+                flex: 3,
+                child: Text(
+                  'Sales Order#',
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                    color: Color(0xFF6B7280),
+                  ),
+                ),
+              ),
+              Expanded(
+                flex: 2,
+                child: Text(
+                  'Status',
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                    color: Color(0xFF6B7280),
+                  ),
+                ),
+              ),
+              Expanded(
+                flex: 3,
+                child: Text(
+                  'Shipment Date',
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                    color: Color(0xFF6B7280),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+        // Rows
+        ...uniqueSOs.entries.map((e) {
+          return Container(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+            decoration: const BoxDecoration(
+              border: Border(
+                top: BorderSide(color: Color(0xFFF3F4F6)),
+              ),
+            ),
+            child: Row(
+              children: [
+                Expanded(
+                  flex: 2,
+                  child: Text(
+                    p.date != null
+                        ? DateFormat('dd-MM-yyyy').format(p.date!)
+                        : '23-04-2026',
+                    style: const TextStyle(fontSize: 13),
+                  ),
+                ),
+                Expanded(
+                  flex: 3,
+                  child: InkWell(
+                    onTap: () => context.go(
+                      '/$orgId/sales/orders/${e.key}',
+                    ),
+                    child: Text(
+                      e.value,
+                      style: const TextStyle(
+                        fontSize: 13,
+                        color: AppTheme.primaryBlue,
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                  ),
+                ),
+                Expanded(
+                  flex: 2,
+                  child: Text(
+                    'CONFIRMED',
+                    style: const TextStyle(
+                      fontSize: 13,
+                      color: AppTheme.primaryBlue,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                ),
+                const Expanded(
+                  flex: 3,
+                  child: Text(
+                    '',
+                    style: TextStyle(fontSize: 13),
+                  ),
+                ),
+              ],
+            ),
+          );
+        }),
+      ],
     );
   }
 
@@ -2821,7 +2809,7 @@ class _PicklistDetailPanelState extends ConsumerState<_PicklistDetailPanel> {
             child: Row(
               children: [
                 _buildTableHeaderCell('Items', flex: 4),
-                _buildTableHeaderCell('Order#', flex: 2),
+                _buildTableHeaderCell('Sales Order#', flex: 2),
                 _buildTableHeaderCell('Quantity to pick', flex: 2),
                 _buildTableHeaderCell('Quantity Picked', flex: 2),
                 _buildTableHeaderCell('Yet To Pick', flex: 2),
@@ -2875,14 +2863,32 @@ class _PicklistDetailPanelState extends ConsumerState<_PicklistDetailPanel> {
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
-                                  Text(
-                                    item.productName ?? 'Unknown Item',
-                                    style: const TextStyle(
-                                      fontSize: 13,
-                                      color: AppTheme.primaryBlue,
-                                      fontWeight: FontWeight.w500,
+                                  Builder(
+                                    builder: (innerContext) => InkWell(
+                                      onTap: () {
+                                        if (item.productId != null && item.productId!.isNotEmpty) {
+                                          POItemDetailsSidebar.show(
+                                            innerContext,
+                                            PurchaseOrderItem(
+                                              productId: item.productId!,
+                                              productName: item.productName,
+                                              quantity: item.qtyToPick,
+                                              rate: 0.0,
+                                              amount: 0.0,
+                                            ),
+                                          );
+                                        }
+                                      },
+                                      child: Text(
+                                        item.productName ?? 'Unknown Item',
+                                        style: const TextStyle(
+                                          fontSize: 13,
+                                          color: AppTheme.primaryBlue,
+                                          fontWeight: FontWeight.w500,
+                                        ),
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
                                     ),
-                                    overflow: TextOverflow.ellipsis,
                                   ),
                                 ],
                               ),
@@ -2891,10 +2897,31 @@ class _PicklistDetailPanelState extends ConsumerState<_PicklistDetailPanel> {
                         ),
                       ),
                     ),
-                    _buildTableCell(
-                      item.salesOrderNumber ?? '-',
+                    Expanded(
                       flex: 2,
-                      isBlue: item.salesOrderNumber != null,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 12),
+                        child: InkWell(
+                          onTap: () {
+                            if (item.salesOrderId != null) {
+                              final orgId = GoRouterState.of(context).pathParameters['orgSystemId'] ?? '';
+                              context.go('/$orgId/sales/orders/${item.salesOrderId}');
+                            }
+                          },
+                          child: Text(
+                            item.salesOrderNumber ?? '-',
+                            style: TextStyle(
+                              fontSize: 13,
+                              color: item.salesOrderId != null
+                                  ? AppTheme.primaryBlue
+                                  : AppTheme.textPrimary,
+                              fontWeight: item.salesOrderId != null
+                                  ? FontWeight.w500
+                                  : FontWeight.normal,
+                            ),
+                          ),
+                        ),
+                      ),
                     ),
                     _buildTableCell('${item.qtyToPick.toInt()}\npcs', flex: 2),
                     _buildTableCell(

@@ -1,5 +1,6 @@
 // ignore_for_file: unused_element, unused_field
 
+import 'package:zerpai_erp/shared/utils/org_scope_resolver.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -127,6 +128,7 @@ class _WarehouseRow {
   final String id;
   final String name;
   final String warehouseCode;
+  final String sourceBranchId;
   final String parentBranchName;
   final String? customerId;
   final String? vendorId;
@@ -145,6 +147,7 @@ class _WarehouseRow {
     required this.id,
     required this.name,
     required this.warehouseCode,
+    required this.sourceBranchId,
     required this.parentBranchName,
     required this.customerId,
     required this.vendorId,
@@ -167,6 +170,7 @@ class _WarehouseRow {
     id: (j['id'] ?? '').toString(),
     name: (j['name'] ?? '').toString(),
     warehouseCode: (j['warehouse_code'] ?? '').toString(),
+    sourceBranchId: (j['source_branch_id'] ?? '').toString().trim(),
     parentBranchName: (j['parent_branch_name'] ?? '').toString().isNotEmpty
         ? (j['parent_branch_name'] ?? '').toString()
         : '—',
@@ -291,7 +295,11 @@ class _SettingsWarehousesListPageState
           .whereType<Map<String, dynamic>>()
           .toList();
       final List<String> branchIds = rawWarehouses
-          .map((warehouse) => (warehouse['id'] ?? '').toString().trim())
+          .map(
+            (warehouse) => (warehouse['source_branch_id'] ?? '')
+                .toString()
+                .trim(),
+          )
           .where((id) => id.isNotEmpty)
           .toList();
       final summaries = branchIds.isEmpty
@@ -304,11 +312,11 @@ class _SettingsWarehousesListPageState
       setState(() {
         _warehouses = rawWarehouses.map((j) {
           final parsed = _WarehouseRow.fromJson(j, const {});
-          final summary = summaries[parsed.id];
           return _WarehouseRow(
             id: parsed.id,
             name: parsed.name,
             warehouseCode: parsed.warehouseCode,
+            sourceBranchId: parsed.sourceBranchId,
             parentBranchName: parsed.parentBranchName,
             customerId: parsed.customerId,
             vendorId: parsed.vendorId,
@@ -319,9 +327,12 @@ class _SettingsWarehousesListPageState
             country: parsed.country,
             isActive: parsed.isActive,
             isDefault: parsed.isDefault,
-            isBinLocationsEnabled: summary?.isEnabled ?? false,
-            associatedZoneCount: summary?.zoneCount ?? 0,
-            associatedBinCount: summary?.binCount ?? 0,
+            isBinLocationsEnabled:
+                summaries[parsed.sourceBranchId]?.isEnabled ?? false,
+            associatedZoneCount:
+                summaries[parsed.sourceBranchId]?.zoneCount ?? 0,
+            associatedBinCount:
+                summaries[parsed.sourceBranchId]?.binCount ?? 0,
           );
         }).toList();
         _isLoading = false;
@@ -649,8 +660,7 @@ class _SettingsWarehousesListPageState
             AppRoutes.settingsWarehouseCreate,
             pathParameters: {
               'orgSystemId':
-                  GoRouterState.of(context).pathParameters['orgSystemId'] ??
-                  '0000000000',
+                  resolveOrgSystemId(context),
             },
           ),
           style: ElevatedButton.styleFrom(
@@ -840,8 +850,7 @@ class _SettingsWarehousesListPageState
                             'orgSystemId':
                                 GoRouterState.of(
                                   context,
-                                ).pathParameters['orgSystemId'] ??
-                                '0000000000',
+                                ).pathParameters['orgSystemId'] ?? resolveOrgSystemId(context),
                           },
                           queryParameters: {
                             'warehouseId': warehouse.id,
@@ -948,8 +957,7 @@ class _SettingsWarehousesListPageState
               AppRoutes.settingsWarehouseEdit,
               pathParameters: {
                 'orgSystemId':
-                    GoRouterState.of(context).pathParameters['orgSystemId'] ??
-                    '0000000000',
+                    resolveOrgSystemId(context),
                 'id': warehouse.id,
               },
             );
@@ -1034,7 +1042,7 @@ class _SettingsWarehousesListPageState
   }
 
   Future<void> _confirmDelete(_WarehouseRow warehouse) async {
-    final cancelled = await showZerpaiConfirmationDialog(
+    final confirmed = await showZerpaiConfirmationDialog(
       context,
       title: 'Delete Warehouse',
       message: 'Delete "${warehouse.name}"? This cannot be undone.',
@@ -1042,7 +1050,7 @@ class _SettingsWarehousesListPageState
       cancelLabel: 'Cancel',
       variant: ZerpaiConfirmationVariant.danger,
     );
-    if (cancelled || !mounted) return;
+    if (!confirmed || !mounted) return;
 
     try {
       final res = await _apiClient.delete(
@@ -1077,7 +1085,7 @@ class _SettingsWarehousesListPageState
       onConfirm: () async {
         await BinLocationsService.instance.ensureDefaultZones(
           orgId: _currentOrgId,
-          branchId: warehouse.id,
+          branchId: warehouse.sourceBranchId,
           branchName: warehouse.name,
         );
         if (!mounted) return;
@@ -1085,8 +1093,7 @@ class _SettingsWarehousesListPageState
           AppRoutes.settingsZones,
           pathParameters: {
             'orgSystemId':
-                GoRouterState.of(context).pathParameters['orgSystemId'] ??
-                '0000000000',
+                resolveOrgSystemId(context),
           },
           queryParameters: {
             'warehouseId': warehouse.id,
@@ -1113,7 +1120,7 @@ class _SettingsWarehousesListPageState
         try {
           await BinLocationsService.instance.disableBinLocations(
             orgId: _currentOrgId,
-            branchId: warehouse.id,
+            branchId: warehouse.sourceBranchId,
           );
           if (!mounted) return;
           ZerpaiToast.success(

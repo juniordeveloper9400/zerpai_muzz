@@ -95,10 +95,10 @@ extension _OverviewActions on _SalesCustomerOverviewScreenState {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          if (icon != LucideIcons.chevronDown || label.isNotEmpty)
+          if (icon != LucideIcons.chevronDown)
             Icon(icon, size: 16, color: const Color(0xFF4B5563)),
           if (!isIconOnly && label.isNotEmpty) ...[
-            const SizedBox(width: 8),
+            if (icon != LucideIcons.chevronDown) const SizedBox(width: 8),
             Text(
               label,
               style: const TextStyle(fontSize: 13, color: Color(0xFF374151)),
@@ -120,6 +120,7 @@ extension _OverviewActions on _SalesCustomerOverviewScreenState {
     return MenuItemButton(
       onPressed: () {
       },
+      style: ZTableMoreMenu.menuItemButtonStyle(),
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
         child: Text(

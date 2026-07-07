@@ -1,4 +1,6 @@
+// ignore_for_file: unused_element_parameter
 import 'package:flutter/material.dart';
+import 'package:zerpai_erp/shared/widgets/z_adaptive_menu.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:file_picker/file_picker.dart';
@@ -8,7 +10,10 @@ import 'package:lucide_icons/lucide_icons.dart';
 import 'package:zerpai_erp/modules/purchases/purchase_orders/models/purchases_purchase_orders_order_model.dart';
 import 'package:zerpai_erp/modules/purchases/purchase_orders/providers/purchases_purchase_orders_provider.dart';
 import 'package:zerpai_erp/modules/purchases/vendors/models/purchases_vendors_vendor_model.dart';
+import 'package:zerpai_erp/modules/purchases/vendors/presentation/widgets/vendor_sidebar.dart';
+import 'package:zerpai_erp/modules/purchases/purchase_orders/presentation/widgets/po_item_details_sidebar_widget.dart';
 import 'package:zerpai_erp/modules/purchases/vendors/providers/vendor_provider.dart';
+import 'package:zerpai_erp/modules/purchases/vendors/repositories/vendor_repository_impl.dart';
 import 'package:zerpai_erp/modules/purchases/vendors/presentation/purchases_vendors_vendor_create.dart';
 import 'package:zerpai_erp/shared/constants/currency_constants.dart';
 import 'package:zerpai_erp/modules/items/items/controllers/items_controller.dart';
@@ -19,6 +24,9 @@ import 'package:zerpai_erp/modules/sales/models/hsn_sac_model.dart';
 import 'package:zerpai_erp/modules/sales/sales_orders/presentation/widgets/sales_item_quick_edit_dialog.dart';
 import 'package:zerpai_erp/modules/pricelists/pricelist/models/pricelist_model.dart';
 import 'package:zerpai_erp/modules/pricelists/pricelist/providers/pricelist_provider.dart';
+import 'package:zerpai_erp/modules/pricelists/branch_pricelist/providers/branch_pricelist_provider.dart';
+import 'package:zerpai_erp/modules/pricelists/branch_pricelist/models/branch_pricelist_model.dart';
+import 'package:hive/hive.dart';
 import 'package:zerpai_erp/modules/sales/sales_orders/controllers/sales_order_controller.dart';
 import 'package:zerpai_erp/modules/sales/customers/data/models/sales_customer_model.dart';
 import 'package:zerpai_erp/modules/items/items/models/tax_rate_model.dart';
@@ -29,15 +37,22 @@ import 'package:zerpai_erp/shared/widgets/skeleton.dart';
 import 'package:zerpai_erp/shared/widgets/zerpai_layout.dart';
 import 'package:zerpai_erp/modules/items/items/services/lookups_api_service.dart';
 import 'package:zerpai_erp/shared/widgets/inputs/dropdown_input.dart';
+import 'package:zerpai_erp/shared/widgets/dialogs/advanced_vendor_search_dialog.dart';
+import 'package:zerpai_erp/modules/sales/sales_orders/presentation/widgets/advanced_customer_search_dialog.dart';
+import 'package:zerpai_erp/shared/widgets/dialogs/address_dialog.dart';
 import 'package:zerpai_erp/shared/widgets/inputs/warehouse_popover.dart';
 import 'package:zerpai_erp/shared/widgets/inputs/manage_payment_terms_dialog.dart';
+import 'package:zerpai_erp/shared/widgets/inputs/manage_list_dialog.dart';
 import 'package:zerpai_erp/shared/widgets/inputs/zerpai_date_picker.dart';
+import 'package:zerpai_erp/shared/services/lookup_service.dart';
 
+import 'package:zerpai_erp/shared/widgets/inputs/custom_text_field.dart';
 import 'package:zerpai_erp/core/logging/app_logger.dart';
 import 'package:zerpai_erp/shared/widgets/inputs/z_tooltip.dart';
+import 'package:zerpai_erp/shared/widgets/z_button.dart';
 import '../../notifiers/purchase_order_notifier.dart';
+import 'package:zerpai_erp/modules/purchases/purchase_orders/presentation/widgets/manage_tds_tcs_rates_dialog.dart';
 import 'package:zerpai_erp/modules/inventory/providers/stock_provider.dart';
-import 'package:zerpai_erp/modules/items/items/presentation/sections/items_stock_providers.dart';
 import 'package:zerpai_erp/shared/utils/zerpai_toast.dart';
 import 'package:zerpai_erp/core/theme/app_theme.dart';
 import 'dart:convert';
@@ -47,6 +62,9 @@ import 'package:zerpai_erp/core/providers/entity_provider.dart';
 import 'package:zerpai_erp/modules/auth/controller/auth_controller.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:zerpai_erp/modules/sales/sales_orders/presentation/widgets/bulk_items_dialog.dart';
+import 'package:zerpai_erp/shared/widgets/dialogs/purchase_requests_items_dialog.dart';
+import 'package:zerpai_erp/modules/items/items/presentation/sections/items_stock_providers.dart';
+import 'package:zerpai_erp/modules/items/items/models/items_stock_models.dart';
 
 // ── Zoho-style Colors ────────────────────────────────────────────────────────
 const _bgWhite = Color(0xFFFFFFFF);
@@ -70,6 +88,13 @@ class _ItemRowController {
   final TextEditingController discountCtrl = TextEditingController();
   final TextEditingController descCtrl = TextEditingController();
   final FocusNode rateFocus = FocusNode();
+  final FocusNode qtyFocus = FocusNode();
+  final FocusNode discountFocus = FocusNode();
+  Map<String, String> reportingTags = {
+    'adgf': 'None',
+    'schedule': 'None',
+    'demo_tag': 'None',
+  };
   final LayerLink nameLink = LayerLink();
   final LayerLink taxLink = LayerLink();
   final LayerLink accountLink = LayerLink();
@@ -81,6 +106,7 @@ class _ItemRowController {
   final LayerLink itemDetailsMenuLink = LayerLink();
   final LayerLink rowActionsMenuLink = LayerLink();
   final LayerLink priceListLink = LayerLink();
+  final LayerLink reportingTagsLink = LayerLink();
 
   void dispose() {
     nameCtrl.dispose();
@@ -89,6 +115,8 @@ class _ItemRowController {
     discountCtrl.dispose();
     descCtrl.dispose();
     rateFocus.dispose();
+    qtyFocus.dispose();
+    discountFocus.dispose();
   }
 }
 
@@ -112,11 +140,13 @@ class _AddrLine {
 class PurchaseOrderCreateScreen extends ConsumerStatefulWidget {
   final PurchaseOrder? initialOrder;
   final String? initialOrderId;
+  final bool isClone;
 
   const PurchaseOrderCreateScreen({
     super.key,
     this.initialOrder,
     this.initialOrderId,
+    this.isClone = false,
   });
 
   @override
@@ -139,13 +169,17 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
   final GlobalKey _deliveryDateFieldKey = GlobalKey();
 
   OverlayEntry? _gstOverlay;
+  OverlayEntry? _gstinOverlay;
   OverlayEntry? _poOverlay;
   OverlayEntry? _vendorSidebarOverlay;
-  OverlayEntry? _itemDetailsSidebarOverlay;
   OverlayEntry? _deliveryOverlay; // "Change destination" popover
   OverlayEntry? _taxOverlay;
   OverlayEntry? _accountOverlay;
   OverlayEntry? _discountOverlay;
+  int? _activeDiscountRowIndex;
+  int? _activeTaxRowIndex;
+  int? _activeAccountRowIndex;
+  int? _activeMenuRowIndex;
   OverlayEntry? _hsnOverlay;
   OverlayEntry? _addRowDropdownOverlay;
   final LayerLink _addRowDropdownLink = LayerLink();
@@ -153,29 +187,48 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
   final LayerLink _uploadLink = LayerLink();
   OverlayEntry? _itemMenuOverlay;
   final LayerLink _gstLink = LayerLink();
+  final LayerLink _gstinLink = LayerLink();
   final LayerLink _poLink = LayerLink();
   final LayerLink _deliveryChangeLink = LayerLink();
   final LayerLink _totalTaxAmountLink = LayerLink();
   final LayerLink _discountTypeLink = LayerLink();
   final LayerLink _attachmentBadgeLink = LayerLink();
+  final LayerLink _billingAddressLink = LayerLink();
+  final LayerLink _shippingAddressLink = LayerLink();
+  OverlayEntry? _addressDropdownOverlay;
   OverlayEntry? _taxAmountOverlay;
   OverlayEntry? _attachmentListOverlay;
   List<PlatformFile> _attachedFiles = [];
+  List<Map<String, dynamic>> _tdsRatesList = [];
+  bool _isLoadingTdsRates = false;
+  Future<void>? _loadTdsFuture;
+  List<Map<String, dynamic>> _tdsSectionsList = [];
+  List<Map<String, dynamic>> _tdsGroupsList = [];
+  List<Map<String, dynamic>> _tcsRatesList = [];
+  List<Map<String, dynamic>> _tcsNaturesList = [];
+  OverlayEntry? _tdsOverlay;
+  bool _isTdsOpen = false;
+  final LayerLink _tdsLink = LayerLink();
   final List<_ItemRowController> _rowControllers = [];
   final Set<int> _hiddenDetails = {};
+  final Set<int> _hoveredRows = {};
   final Map<int, TextEditingController> _headerTextControllers = {};
   bool _bulkMode = false;
   final Set<int> _selectedRows = {};
   String _stockView = 'availableForSale'; // 'stockOnHand' | 'availableForSale'
+  String _stockType = 'Physical'; // 'Physical' | 'Accounting'
   bool _showStockInfo = true;
   bool _showRecentTransactions = true;
   bool _showPriceList = true;
   String? _selectedPriceListId;
   bool _isUploadButtonHovered = false;
+  bool _isVendorSidebarLoading = false;
   OverlayEntry? _valueTooltipOverlay;
+  OverlayEntry? _reportingTagsOverlay;
   final LayerLink _priceListTooltipLink = LayerLink();
   bool _isAdjustmentLabelHovered = false;
-
+  bool _isSavingDraft = false;
+  bool _isSavingOpen = false;
   // Item table search
   bool _showSearchItemDetails = false;
   String _itemDetailsSearchQuery = '';
@@ -219,198 +272,268 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
       alignment: Alignment.topCenter,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
       insetPadding: const EdgeInsets.symmetric(horizontal: 40, vertical: 0),
-      child: Container(
-        width: 600,
-        height: 250,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            // Header
-            Padding(
-              padding: const EdgeInsets.fromLTRB(24, 16, 16, 16),
-              child: Row(
-                children: [
-                  const Text(
-                    'Select Account',
-                    style: TextStyle(
-                      fontSize: 16,
-                      fontWeight: FontWeight.w600,
-                      color: AppTheme.textPrimary,
-                      fontFamily: 'Inter',
-                    ),
-                  ),
-                  const Spacer(),
-                  IconButton(
-                    icon: const Icon(LucideIcons.x, size: 16, color: AppTheme.errorRed),
-                    padding: EdgeInsets.zero,
-                    constraints: const BoxConstraints(),
-                    onPressed: () => context.pop(),
-                  ),
-                ],
-              ),
-            ),
-            const Divider(height: 1, color: AppTheme.borderColor),
-            
-            // Content
-            Expanded(
-              child: Padding(
-                padding: const EdgeInsets.all(24),
-                child: Row(
-                  children: [
-                    const Text(
-                      'Account',
-                      style: TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w500,
-                        color: AppTheme.textPrimary,
+      child: StatefulBuilder(
+        builder: (context, dialogSetState) {
+          return Container(
+            width: 600,
+            height: 250,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                // Header
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(24, 16, 16, 16),
+                  child: Row(
+                    children: [
+                      const Text(
+                        'Select Account',
+                        style: TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.w600,
+                          color: AppTheme.textPrimary,
+                          fontFamily: 'Inter',
+                        ),
                       ),
+                      const Spacer(),
+                      IconButton(
+                        icon: const Icon(
+                          LucideIcons.x,
+                          size: 16,
+                          color: AppTheme.errorRed,
+                        ),
+                        padding: EdgeInsets.zero,
+                        constraints: const BoxConstraints(),
+                        onPressed: () => context.pop(),
+                      ),
+                    ],
+                  ),
+                ),
+                const Divider(height: 1, color: AppTheme.borderColor),
+
+                // Content
+                Expanded(
+                  child: Padding(
+                    padding: const EdgeInsets.all(24),
+                    child: Row(
+                      children: [
+                        const Text(
+                          'Account',
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w500,
+                            color: AppTheme.textPrimary,
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: FormDropdown<AccountNode>(
+                            height: 32,
+                            value: _selectedPopupAccount,
+                            items: _buildNestedAccountsList(availableAccounts),
+                            isItemEnabled: (v) => !v.id.startsWith('header_'),
+                            displayStringForValue: (v) => v.id.startsWith('header_') ? v.accountType : v.name,
+                            hint: 'Select an account',
+                            onChanged: (v) {
+                              if (v != null && v.id.startsWith('header_')) return;
+                              dialogSetState(() {
+                                _selectedPopupAccount = v;
+                              });
+                              setState(() {
+                                _selectedPopupAccount = v;
+                              });
+                            },
+                            borderRadius: BorderRadius.circular(4),
+                            border: Border.all(color: _fieldBorder),
+                            itemBuilder: (account, isSelected, isHovered) {
+                              if (account.id.startsWith('header_')) {
+                                return Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 16,
+                                    vertical: 8,
+                                  ),
+                                  child: Text(
+                                    account.accountType,
+                                    style: const TextStyle(
+                                      fontWeight: FontWeight.bold,
+                                      color: Color(0xFF111827),
+                                      fontSize: 11,
+                                      letterSpacing: 0.5,
+                                      fontFamily: 'Inter',
+                                    ),
+                                  ),
+                                );
+                              }
+                              final depth = _getAccountDepth(account, availableAccounts);
+                              final name = depth == 0
+                                  ? (account.systemAccountName.isNotEmpty
+                                      ? account.systemAccountName
+                                      : account.name)
+                                  : account.name;
+                              return _buildStandardLookupRow(
+                                name,
+                                isSelected,
+                                isHovered,
+                                indentation: 20.0 + (depth * 16.0),
+                              );
+                            },
+                          ),
+                        ),
+                      ],
                     ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: FormDropdown<AccountNode>(
-                        height: 32,
-                        value: _selectedPopupAccount,
-                        items: availableAccounts,
-                        displayStringForValue: (v) => v.name,
-                        hint: 'Select an account',
-                        onChanged: (v) {
+                  ),
+                ),
+
+                const Divider(height: 1, color: AppTheme.borderColor),
+
+                // Footer
+                Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.end,
+                    children: [
+                      ElevatedButton(
+                        onPressed: () {
+                          final notifier = ref.read(
+                            purchaseOrderFormNotifierProvider.notifier,
+                          );
+                          final poState = ref.read(
+                            purchaseOrderFormNotifierProvider,
+                          );
+                          for (int i = 0; i < poState.items.length; i++) {
+                            final item = poState.items[i];
+                            if (item.productId.isNotEmpty && !item.isHeader) {
+                              notifier.updateItem(
+                                i,
+                                item.copyWith(
+                                  accountId: _selectedPopupAccount?.id,
+                                  accountName: _selectedPopupAccount?.name,
+                                ),
+                              );
+                            }
+                          }
+                          context.pop();
                           setState(() {
-                            _selectedPopupAccount = v;
+                            _bulkMode = false;
+                            _selectedRows.clear();
+                            _selectedPopupAccount = null;
                           });
                         },
-                        borderRadius: BorderRadius.circular(4),
-                        border: Border.all(color: _fieldBorder),
-                        itemBuilder: (account, isSelected, isHovered) {
-                          return _buildStandardLookupRow(
-                            account.name,
-                            isSelected,
-                            isHovered,
-                          );
-                        },
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: const Color(0xFF28A745), // Success Green
+                          foregroundColor: Colors.white,
+                          elevation: 0,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(4),
+                          ),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 24,
+                            vertical: 12,
+                          ),
+                        ),
+                        child: const Text(
+                          'Save',
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
                       ),
-                    ),
-                  ],
+                      const SizedBox(width: 10),
+                      OutlinedButton(
+                        onPressed: () => context.pop(),
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: AppTheme.textPrimary,
+                          side: const BorderSide(color: AppTheme.borderColor),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 20,
+                            vertical: 12,
+                          ),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(4),
+                          ),
+                        ),
+                        child: const Text(
+                          'Cancel',
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
-              ),
+              ],
             ),
-            
-            const Divider(height: 1, color: AppTheme.borderColor),
-            
-            // Footer
-            Padding(
-              padding: const EdgeInsets.all(16),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.end,
-                children: [
-                  ElevatedButton(
-                    onPressed: () {
-                      final notifier = ref.read(purchaseOrderFormNotifierProvider.notifier);
-                      final poState = ref.read(purchaseOrderFormNotifierProvider);
-                      for (int i = 0; i < poState.items.length; i++) {
-                        final item = poState.items[i];
-                        if (item.productId.isNotEmpty && !item.isHeader) {
-                          notifier.updateItem(i, item.copyWith(
-                            accountId: _selectedPopupAccount?.id,
-                            accountName: _selectedPopupAccount?.name,
-                          ));
-                        }
-                      }
-                      context.pop();
-                      setState(() {
-                        _bulkMode = false;
-                        _selectedRows.clear();
-                        _selectedPopupAccount = null;
-                      });
-                    },
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: const Color(0xFF28A745), // Success Green
-                      foregroundColor: Colors.white,
-                      elevation: 0,
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(4),
-                      ),
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 24,
-                        vertical: 12,
-                      ),
-                    ),
-                    child: const Text(
-                      'Save',
-                      style: TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  OutlinedButton(
-                    onPressed: () => context.pop(),
-                    style: OutlinedButton.styleFrom(
-                      foregroundColor: AppTheme.textPrimary,
-                      side: const BorderSide(color: AppTheme.borderColor),
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 20,
-                        vertical: 12,
-                      ),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(4),
-                      ),
-                    ),
-                    child: const Text(
-                      'Cancel',
-                      style: TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
+          );
+        },
       ),
     );
   }
 
   Future<void> _showNewVendorDialog() async {
-    await showDialog(
+    final newVendor = await showDialog<Vendor>(
       context: context,
       barrierDismissible: false,
       builder: (context) => Dialog(
-        insetPadding: const EdgeInsets.only(top: 0, bottom: 24, left: 100, right: 100),
+        insetPadding: const EdgeInsets.only(
+          top: 0,
+          bottom: 24,
+          left: 40,
+          right: 40,
+        ),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
         child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 800),
+          constraints: const BoxConstraints(maxWidth: 1300),
           child: ClipRRect(
             borderRadius: BorderRadius.circular(8),
-            child: const PurchasesVendorsVendorCreateScreen(),
+            child: const PurchasesVendorsVendorCreateScreen(isDialog: true),
           ),
         ),
       ),
     );
     if (!mounted) return;
-    // ignore: unused_result
-    ref.refresh(vendorProvider);
+    if (newVendor != null) {
+      _selectVendor(newVendor, ref.read(purchaseOrderFormNotifierProvider.notifier));
+    }
   }
 
   // Lookup lists
   List<Map<String, dynamic>> _paymentTermsList = [];
+  String? _defaultPaymentTermId;
   List<Map<String, dynamic>> _shipmentPreferencesList = [];
-  List<Map<String, dynamic>> _countriesList = [];
   List<String> _sourceOfSupplyList = [];
   // ignore: unused_field
   List<String> _phoneCodesList = [];
   // ignore: unused_field
   Map<String, String> _phoneCodeToLabel = {};
+  Map<String, String> _stateIdToName = {};
+  Map<String, String> _countryIdToName = {};
 
   Future<void> _loadPaymentTerms() async {
     try {
       final lookupsService = LookupsApiService();
       final terms = await lookupsService.getPaymentTerms();
+      final dbDefaultId = await lookupsService.getDefaultPaymentTermId();
       if (mounted) {
         setState(() {
           _paymentTermsList = terms;
+          _defaultPaymentTermId = dbDefaultId;
+          
+          final notifier = ref.read(purchaseOrderFormNotifierProvider.notifier);
+          final poState = ref.read(purchaseOrderFormNotifierProvider);
+          if (poState.paymentTerms == null && terms.isNotEmpty) {
+            final hasDefault = terms.any((t) => t['id']?.toString() == dbDefaultId);
+            if (hasDefault) {
+              notifier.updateField(paymentTerms: dbDefaultId);
+            } else {
+              final net30 = terms.firstWhere(
+                (t) => t['term_name'] == 'Net 30',
+                orElse: () => terms.first,
+              );
+              notifier.updateField(paymentTerms: net30['id']?.toString());
+            }
+          }
         });
       }
     } catch (e) {
@@ -440,6 +563,43 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
     }
   }
 
+  Future<void> _loadTdsRates() async {
+    if (_isLoadingTdsRates) {
+      await _loadTdsFuture;
+      return;
+    }
+    _isLoadingTdsRates = true;
+    _loadTdsFuture = _performLoadTdsRates();
+    await _loadTdsFuture;
+    _isLoadingTdsRates = false;
+  }
+
+  Future<void> _performLoadTdsRates() async {
+    try {
+      final lookupsService = LookupsApiService();
+      final rates = await lookupsService.getTdsRates();
+      final sections = await lookupsService.getTdsSections();
+      final tcsRates = await lookupsService.getTcsRates();
+      final tcsNatures = await lookupsService.getTcsNatures();
+      final groups = await lookupsService.getTdsGroups();
+      if (mounted) {
+        setState(() {
+          _tdsRatesList = rates;
+          _tdsSectionsList = sections;
+          _tcsRatesList = tcsRates;
+          _tcsNaturesList = tcsNatures;
+          _tdsGroupsList = groups;
+        });
+      }
+    } catch (e) {
+      AppLogger.error(
+        'Error loading TDS/TCS rates',
+        error: e,
+        module: 'purchases',
+      );
+    }
+  }
+
   Future<void> _handleSave(
     PurchaseOrderState poState, {
     String status = 'Draft',
@@ -452,15 +612,54 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
       return;
     }
 
-    final validItems = poState.items.where((i) => i.productId.isNotEmpty).toList();
+    final vendorsState = ref.read(vendorProvider);
+    final vendor = vendorsState.vendors.firstWhere(
+      (v) => v.id == poState.vendorId,
+      orElse: () => Vendor(id: '', displayName: ''),
+    );
+
+    String? billingAddressId;
+    final currentAddr = vendor.billingAddress;
+    if (currentAddr != null) {
+      if (currentAddr['id'] != null) {
+        billingAddressId = currentAddr['id'].toString();
+      } else if (vendor.vendorAddresses != null) {
+        for (final addr in vendor.vendorAddresses!) {
+          if (_areAddressesEqual(addr, currentAddr)) {
+            billingAddressId = addr['id']?.toString();
+            break;
+          }
+        }
+      }
+    }
+
+    if (billingAddressId == null || billingAddressId.isEmpty) {
+      ZerpaiToast.error(context, 'Billing address is mandatory');
+      return;
+    }
+
+    final validItems = poState.items
+        .where((i) => (i.productId.isNotEmpty && i.productId != '__header__') || i.isHeader)
+        .toList();
     if (validItems.isEmpty) {
       ZerpaiToast.error(context, 'Please add at least one item');
       return;
     }
 
-    // New validations for HSN Code and Account
+    // New validations for HSN Code, Account, and Quantity
     for (int i = 0; i < validItems.length; i++) {
       final item = validItems[i];
+      if (item.isHeader) {
+        if (item.headerText == null || item.headerText!.trim().isEmpty) {
+          ZerpaiToast.error(context, 'Please enter a value for header at row ${i + 1}');
+          return;
+        }
+        continue;
+      }
+      if (item.quantity <= 0) {
+        ZerpaiToast.error(context, 'Please enter a valid quantity for item ${i + 1}');
+        return;
+      }
       if (item.hsnCode == null || item.hsnCode!.isEmpty) {
         ZerpaiToast.error(context, 'Please select HSN Code for item ${i + 1}');
         return;
@@ -479,8 +678,15 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
       return;
     }
 
+    setState(() {
+      if (status == 'Draft') {
+        _isSavingDraft = true;
+      } else {
+        _isSavingOpen = true;
+      }
+    });
     notifier.updateField(isSaving: true);
-    
+
     // Save to repository and get the saved object with its ID
     PurchaseOrder? savedPo;
 
@@ -488,7 +694,12 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
       final lookupsService = LookupsApiService();
 
       // 1. Sync Shipment Preference if it's new
-      if (poState.shipmentPreference != null &&
+      final isExistingId = _shipmentPreferencesList.any(
+        (p) => p['id']?.toString() == poState.shipmentPreference,
+      );
+
+      if (!isExistingId &&
+          poState.shipmentPreference != null &&
           poState.shipmentPreference!.isNotEmpty) {
         final exists = _shipmentPreferencesList.any(
           (p) =>
@@ -512,7 +723,8 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
       // 2. Prepare PO Model
       // Find shipment preference ID if it's a name
       String? shipmentPreferenceId = poState.shipmentPreference;
-      if (poState.shipmentPreference != null &&
+      if (!isExistingId &&
+          poState.shipmentPreference != null &&
           poState.shipmentPreference!.isNotEmpty) {
         final selectedPref = _shipmentPreferencesList.firstWhere(
           (p) => p['name'] == poState.shipmentPreference,
@@ -523,17 +735,42 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
         }
       }
 
-      final activePriceLists = ref.read(activePriceListsProvider);
+      final activePriceLists = _getCombinedPriceLists();
 
       final updatedItems = poState.items
-          .where((i) => i.productId.isNotEmpty)
+          .where((i) => i.productId.isNotEmpty && !i.isHeader)
           .map((item) {
-            final pl = activePriceLists.where((p) => p.id == item.priceListId).firstOrNull;
-            return item.copyWith(
-              pricelist: pl?.name,
-            );
+            final pl = activePriceLists
+                .where((p) => p.id == item.priceListId)
+                .firstOrNull;
+            return item.copyWith(pricelist: pl?.name);
           })
           .toList();
+
+      final double totalQty = updatedItems.fold<double>(0.0, (sum, item) => sum + item.quantity);
+      final double calculatedTdsTcsAmount = poState.tdsTcsAmount;
+
+      final vendorsState = ref.read(vendorProvider);
+      final vendor = vendorsState.vendors.firstWhere(
+        (v) => v.id == poState.vendorId,
+        orElse: () => Vendor(id: '', displayName: ''),
+      );
+
+      String? findAddressId(Map<String, dynamic>? currentAddr) {
+        if (currentAddr == null) return null;
+        if (currentAddr['id'] != null) return currentAddr['id'].toString();
+        if (vendor.vendorAddresses != null) {
+          for (final addr in vendor.vendorAddresses!) {
+            if (_areAddressesEqual(addr, currentAddr)) {
+              return addr['id']?.toString();
+            }
+          }
+        }
+        return null;
+      }
+
+      final billingAddressId = findAddressId(vendor.billingAddress);
+      final shippingAddressId = findAddressId(vendor.shippingAddress);
 
       final po = PurchaseOrder(
         id: _editingOrderId,
@@ -554,6 +791,7 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
         discountType: poState.discountType,
         tdsTcsType: poState.tdsTcsType ?? 'none',
         tdsTcsId: poState.tdsTcsId,
+        tdsTcsAmount: calculatedTdsTcsAmount,
         adjustment: poState.adjustment,
         total: poState.total,
         status: status,
@@ -562,8 +800,14 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
         isReverseCharge: poState.isReverseCharge,
         discountLevel: poState.discountLevel,
         discountAccountId: poState.discountAccountId,
+        taxType: poState.taxType,
         isDelete: false,
+        totalQuantity: totalQty,
         items: updatedItems,
+        sourceOfSupply: vendor.sourceOfSupply,
+        destinationToSupply: poState.destinationOfSupply.isNotEmpty ? poState.destinationOfSupply : '[KL] - Kerala',
+        shippingAddressId: shippingAddressId,
+        billingAddressId: billingAddressId,
       );
 
       // 3. Save to Backend
@@ -580,17 +824,36 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
       }
 
       if (mounted) {
-        // Invalidate cached list so the PO list page refetches fresh data
+        final targetId = savedPo?.id ?? _editingOrderId;
+        if (targetId != null) {
+          ref.invalidate(purchaseOrderProvider(targetId));
+        }
         ref.invalidate(purchaseOrdersProvider);
+        ref.invalidate(purchaseOrdersProvider(PurchaseOrderFilter(limit: 500)));
 
         ZerpaiToast.success(
           context,
-          _isEditMode ? 'Purchase Order updated successfully' : 'Purchase Order saved successfully',
+          _isEditMode
+              ? 'Purchase Order updated successfully'
+              : 'Purchase Order saved successfully',
         );
-        if (savedPo != null && savedPo.id != null) {
-          context.go('/purchases/purchase-orders/${savedPo.id}/email');
+        if (_isEditMode) {
+          final id = savedPo?.id ?? _editingOrderId;
+          if (status == 'Draft') {
+            context.go('/purchases/purchase-orders/$id');
+          } else if (savedPo != null && savedPo.id != null) {
+            context.go('/purchases/purchase-orders/${savedPo.id}/email');
+          } else {
+            context.go('/purchases/purchase-orders/$id');
+          }
         } else {
-          context.go('/purchases/purchase-orders');
+          if (status == 'Draft') {
+            context.go('/purchases/purchase-orders');
+          } else if (savedPo != null && savedPo.id != null) {
+            context.go('/purchases/purchase-orders/${savedPo.id}/email');
+          } else {
+            context.go('/purchases/purchase-orders');
+          }
         }
       }
     } catch (e) {
@@ -604,6 +867,12 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
       }
     } finally {
       notifier.updateField(isSaving: false);
+      if (mounted) {
+        setState(() {
+          _isSavingDraft = false;
+          _isSavingOpen = false;
+        });
+      }
     }
   }
 
@@ -620,21 +889,28 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
 
       for (var file in _attachedFiles) {
         if (file.bytes == null) {
-          AppLogger.warning('Skipping file ${file.name} because bytes are null', module: 'purchases');
+          AppLogger.warning(
+            'Skipping file ${file.name} because bytes are null',
+            module: 'purchases',
+          );
           continue;
         }
 
         final base64Data = base64Encode(file.bytes!);
 
         // Upload to Cloudflare R2 via backend
-        final response = await apiClient.post('/lookups/uploads', data: {
-          'fileName': file.name,
-          'fileData': base64Data,
-          'mimeType': 'application/octet-stream',
-          'prefix': 'purchase_orders',
-        });
+        final response = await apiClient.post(
+          '/lookups/uploads',
+          data: {
+            'fileName': file.name,
+            'fileData': base64Data,
+            'mimeType': 'application/octet-stream',
+            'prefix': 'purchase_orders',
+          },
+        );
 
-        final fileKey = response.data['fileKey'] ?? 'purchase_orders/${file.name}';
+        final fileKey =
+            response.data['fileKey'] ?? 'purchase_orders/${file.name}';
 
         final double sizeInKb = file.size / 1024;
         final String formattedSize = sizeInKb >= 1024
@@ -650,11 +926,177 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
         });
       }
     } catch (e) {
-      AppLogger.error('Error saving attachments', error: e, module: 'purchases');
+      AppLogger.error(
+        'Error saving attachments',
+        error: e,
+        module: 'purchases',
+      );
       if (mounted) {
         ZerpaiToast.error(context, 'Failed to save attachments: $e');
       }
     }
+  }
+
+  void _showManageShipmentPreferencesDialog() {
+    showDialog(
+      context: context,
+      builder: (context) => ManageListDialog(
+        title: 'Manage Carriers',
+        singularLabel: 'Carrier',
+        headerLabel: 'Carrier',
+        items: _shipmentPreferencesList,
+        selectedId: ref.read(purchaseOrderFormNotifierProvider).shipmentPreference,
+        onSelect: (value) {
+          final notifier = ref.read(purchaseOrderFormNotifierProvider.notifier);
+          if (value is Map<String, dynamic>) {
+            notifier.updateField(shipmentPreference: value['id']);
+          } else {
+            notifier.updateField(shipmentPreference: value.toString());
+          }
+        },
+        onSave: (items) async {
+          final lookupsService = LookupsApiService();
+          final updated = await lookupsService.syncShipmentPreferences(items);
+          if (mounted) {
+            setState(() {
+              _shipmentPreferencesList = updated;
+            });
+          }
+          return updated;
+        },
+        onDeleteCheck: (item) async {
+          if (item['id'] == null || item['id'].toString().startsWith('new_')) {
+            return null;
+          }
+          try {
+            final lookupsService = LookupsApiService();
+            final usage = await lookupsService.checkLookupUsage(
+              'shipment-preferences',
+              item['id'].toString(),
+            );
+            if (usage['inUse'] == true) {
+              return usage['message'] ??
+                  'This carrier is in use and cannot be deleted.';
+            }
+          } catch (e) {
+            AppLogger.error(
+              'Error checking carrier usage',
+              error: e,
+              module: 'purchases',
+            );
+          }
+          return null;
+        },
+      ),
+    );
+  }
+
+  void _showManageTdsRatesDialog() async {
+    await showDialog(
+      context: context,
+      builder: (context) => ManageTdsTcsRatesDialog(
+        title: 'Manage TDS Rates',
+        isTcs: false,
+        items: _tdsRatesList,
+        sections: _tdsSectionsList,
+        selectedId: ref.read(purchaseOrderFormNotifierProvider).tdsTcsId,
+        onSelect: (value) {
+          final notifier = ref.read(purchaseOrderFormNotifierProvider.notifier);
+          notifier.updateField(
+            tdsTcsId: value['id']?.toString() ?? '',
+            tdsTcsRate: double.tryParse(value['base_rate']?.toString() ?? '0') ?? 0.0,
+          );
+        },
+        onSave: (items) async {
+          final lookupsService = LookupsApiService();
+          final updated = await lookupsService.syncTdsRates(items);
+          if (mounted) {
+            setState(() {
+              _tdsRatesList = updated;
+            });
+          }
+          return updated;
+        },
+        onDeleteCheck: (item) async {
+          if (item['id'] == null || item['id'].toString().startsWith('new_')) {
+            return null;
+          }
+          try {
+            final lookupsService = LookupsApiService();
+            final usage = await lookupsService.checkLookupUsage(
+              'tds-rates',
+              item['id'].toString(),
+            );
+            if (usage['inUse'] == true) {
+              return usage['message'] ??
+                  'This TDS rate is in use and cannot be deleted.';
+            }
+          } catch (e) {
+            AppLogger.error(
+              'Error checking TDS rate usage',
+              error: e,
+              module: 'purchases',
+            );
+          }
+          return null;
+        },
+      ),
+    );
+    await _performLoadTdsRates();
+  }
+
+  void _showManageTcsRatesDialog() async {
+    await showDialog(
+      context: context,
+      builder: (context) => ManageTdsTcsRatesDialog(
+        title: 'Manage TCS Rates',
+        isTcs: true,
+        items: _tcsRatesList,
+        sections: _tcsNaturesList,
+        selectedId: ref.read(purchaseOrderFormNotifierProvider).tdsTcsId,
+        onSelect: (value) {
+          final notifier = ref.read(purchaseOrderFormNotifierProvider.notifier);
+          notifier.updateField(
+            tdsTcsId: value['id']?.toString() ?? '',
+            tdsTcsRate: double.tryParse(value['rate']?.toString() ?? '0') ?? 0.0,
+          );
+        },
+        onSave: (items) async {
+          final lookupsService = LookupsApiService();
+          final updated = await lookupsService.syncTdsRates(items);
+          if (mounted) {
+            setState(() {
+              _tcsRatesList = updated;
+            });
+          }
+          return updated;
+        },
+        onDeleteCheck: (item) async {
+          if (item['id'] == null || item['id'].toString().startsWith('new_')) {
+            return null;
+          }
+          try {
+            final lookupsService = LookupsApiService();
+            final usage = await lookupsService.checkLookupUsage(
+              'tcs-rates',
+              item['id'].toString(),
+            );
+            if (usage['inUse'] == true) {
+              return usage['message'] ??
+                  'This TCS rate is in use and cannot be deleted.';
+            }
+          } catch (e) {
+            AppLogger.error(
+              'Error checking TCS rate usage',
+              error: e,
+              module: 'purchases',
+            );
+          }
+          return null;
+        },
+      ),
+    );
+    await _performLoadTdsRates();
   }
 
   Future<void> _showConfigurePaymentTermsDialog(
@@ -712,10 +1154,12 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
   bool _isHydratingInitialOrder = false;
 
   bool get _isEditMode =>
-      widget.initialOrder != null ||
-      (widget.initialOrderId != null && widget.initialOrderId!.isNotEmpty);
+      !widget.isClone &&
+      (widget.initialOrder != null ||
+       (widget.initialOrderId != null && widget.initialOrderId!.isNotEmpty));
 
   String? get _editingOrderId {
+    if (widget.isClone) return null;
     final directId = widget.initialOrder?.id;
     if (directId != null && directId.isNotEmpty) {
       return directId;
@@ -727,10 +1171,18 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
     return null;
   }
 
-  void _hydrateFromInitialOrder(PurchaseOrder order) {
-    ref.read(purchaseOrderFormNotifierProvider.notifier).hydrate(order);
+  void _hydrateFromInitialOrder(PurchaseOrder order, {bool isClone = false}) {
+    ref.read(purchaseOrderFormNotifierProvider.notifier).hydrate(order, isClone: isClone);
+    final firstItemWithPriceList = order.items.firstWhere(
+      (item) => item.priceListId != null && item.priceListId!.isNotEmpty,
+      orElse: () => PurchaseOrderItem(productId: '', quantity: 0, rate: 0, amount: 0),
+    );
+    if (firstItemWithPriceList.priceListId != null) {
+      _selectedPriceListId = firstItemWithPriceList.priceListId;
+    }
     // Hydrate row controllers
     _rowControllers.clear();
+    _headerTextControllers.clear();
     for (final item in order.items) {
       _addRowController(
         initialName: item.productName,
@@ -741,11 +1193,20 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
       );
     }
     // Hydrate controllers
-    _poNumberCtrl.text = order.orderNumber;
-    _refCtrl.text = order.referenceNumber ?? '';
-    _orderDateCtrl.text = DateFormat('dd-MM-yyyy').format(order.orderDate);
-    if (order.expectedDeliveryDate != null) {
-      _deliveryDateCtrl.text = DateFormat('dd-MM-yyyy').format(order.expectedDeliveryDate!);
+    if (isClone) {
+      _poNumberCtrl.text = '';
+      _refCtrl.text = '';
+      _orderDateCtrl.text = DateFormat('dd-MM-yyyy').format(DateTime.now());
+      _deliveryDateCtrl.text = '';
+    } else {
+      _poNumberCtrl.text = order.orderNumber;
+      _refCtrl.text = order.referenceNumber ?? '';
+      _orderDateCtrl.text = DateFormat('dd-MM-yyyy').format(order.orderDate);
+      if (order.expectedDeliveryDate != null) {
+        _deliveryDateCtrl.text = DateFormat(
+          'dd-MM-yyyy',
+        ).format(order.expectedDeliveryDate!);
+      }
     }
     _notesCtrl.text = order.notes ?? '';
     _termsCtrl.text = order.termsAndConditions ?? '';
@@ -768,7 +1229,7 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
           .eq('purchase_order_id', orderId);
 
       if (order != null && mounted) {
-        _hydrateFromInitialOrder(order);
+        _hydrateFromInitialOrder(order, isClone: widget.isClone);
         setState(() {
           _attachedFiles = (attachmentsData as List).map<PlatformFile>((row) {
             final sizeVal = row['file_size'];
@@ -776,12 +1237,10 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
             if (sizeVal is int) {
               parsedSize = sizeVal;
             } else if (sizeVal is String) {
-              parsedSize = int.tryParse(sizeVal.replaceAll(RegExp(r'[^0-9]'), '')) ?? 0;
+              parsedSize =
+                  int.tryParse(sizeVal.replaceAll(RegExp(r'[^0-9]'), '')) ?? 0;
             }
-            return PlatformFile(
-              name: row['file_name'] ?? '',
-              size: parsedSize,
-            );
+            return PlatformFile(name: row['file_name'] ?? '', size: parsedSize);
           }).toList();
         });
       }
@@ -811,12 +1270,10 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
             if (sizeVal is int) {
               parsedSize = sizeVal;
             } else if (sizeVal is String) {
-              parsedSize = int.tryParse(sizeVal.replaceAll(RegExp(r'[^0-9]'), '')) ?? 0;
+              parsedSize =
+                  int.tryParse(sizeVal.replaceAll(RegExp(r'[^0-9]'), '')) ?? 0;
             }
-            return PlatformFile(
-              name: row['file_name'] ?? '',
-              size: parsedSize,
-            );
+            return PlatformFile(name: row['file_name'] ?? '', size: parsedSize);
           }).toList();
         });
       }
@@ -830,6 +1287,10 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
     super.initState();
     _adjustmentLabelFocusNode.addListener(_onAdjustmentLabelFocusChanged);
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      ref.invalidate(warehousesProvider);
+      ref.invalidate(vendorProvider);
+      ref.invalidate(priceListNotifierProvider);
+      ref.invalidate(branchPriceListNotifierProvider);
       // Load vendors on init
       ref.read(vendorProvider.notifier).loadVendors();
       ref.read(itemsControllerProvider.notifier).loadLookupData();
@@ -838,16 +1299,19 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
       _loadSourceOfSupply();
       _loadPaymentTerms();
       _loadShipmentPreferences();
-      
+      _loadTdsRates();
+
       if (widget.initialOrder != null) {
-        _hydrateFromInitialOrder(widget.initialOrder!);
-        if (widget.initialOrder!.id != null) {
+        _hydrateFromInitialOrder(widget.initialOrder!, isClone: widget.isClone);
+        if (widget.initialOrder!.id != null && !widget.isClone) {
           _loadAttachmentsForOrder(widget.initialOrder!.id!);
         }
-      } else if (widget.initialOrderId != null && widget.initialOrderId!.isNotEmpty) {
+      } else if (widget.initialOrderId != null &&
+          widget.initialOrderId!.isNotEmpty) {
         _loadInitialOrder(widget.initialOrderId!);
       } else {
         ref.read(purchaseOrderFormNotifierProvider.notifier).reset();
+        setState(() => _selectedPriceListId = null);
         final s = ref.read(purchaseOrderFormNotifierProvider);
         _rowControllers.clear();
         for (int i = 0; i < s.items.length; i++) {
@@ -883,10 +1347,12 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
     final ctrl = _ItemRowController();
     if (initialName != null) ctrl.nameCtrl.text = initialName;
     if (initialDesc != null) ctrl.descCtrl.text = initialDesc;
-    if (initialQty != null) {
+    if (initialQty != null && initialQty != 0) {
       ctrl.qtyCtrl.text = initialQty.toStringAsFixed(
         initialQty % 1 == 0 ? 0 : 2,
       );
+    } else {
+      ctrl.qtyCtrl.text = '';
     }
     if (initialRate != null && initialRate != 0) {
       ctrl.rateCtrl.text = initialRate % 1 == 0
@@ -982,7 +1448,9 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
     _closePoOverlay();
     _closeVendorSidebar();
     _closeDeliveryOverlay();
+    _closeAddressDropdownOverlay();
     _uploadOverlay?.remove();
+    POItemDetailsSidebar.hide();
     super.dispose();
   }
 
@@ -1066,6 +1534,16 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
     Overlay.of(context).insert(_addRowDropdownOverlay!);
   }
 
+  void _closeItemMenu() {
+    _itemMenuOverlay?.remove();
+    _itemMenuOverlay = null;
+    if (mounted) {
+      setState(() {
+        _activeMenuRowIndex = null;
+      });
+    }
+  }
+
   void _showItemMenu(
     BuildContext context,
     int index,
@@ -1073,156 +1551,228 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
     LayerLink link,
     List<Item> allItems,
   ) {
-    _itemMenuOverlay?.remove();
-    _itemMenuOverlay = null;
+    _closeItemMenu();
 
-    _itemMenuOverlay = OverlayEntry(
+    if (mounted) {
+      setState(() {
+        _activeMenuRowIndex = index;
+      });
+    }
+
+    _itemMenuOverlay = ZAdaptiveMenu.show(
+      context: context,
+      link: link,
+      onClose: _closeItemMenu,
       builder: (ctx) {
-        String? hoveredItem;
-        return Stack(
-          children: [
-          Positioned.fill(
-            child: GestureDetector(
-              onTap: () {
-                _itemMenuOverlay?.remove();
-                _itemMenuOverlay = null;
-              },
-              behavior: HitTestBehavior.translucent,
-              child: const ColoredBox(color: Colors.transparent),
-            ),
-          ),
-          CompositedTransformFollower(
-            link: link,
-            showWhenUnlinked: false,
-            targetAnchor: Alignment.bottomRight,
-            followerAnchor: Alignment.topRight,
-            offset: const Offset(0, 4),
-            child: Material(
-              color: Colors.transparent,
-              child: Container(
-                width: 180,
-                decoration: BoxDecoration(
-                  color: Colors.white,
-                  borderRadius: BorderRadius.circular(6),
-                  border: Border.all(color: _borderCol),
-                  boxShadow: [
-                    BoxShadow(
-                      color: Colors.black.withValues(alpha: 0.1),
-                      blurRadius: 10,
-                      offset: const Offset(0, 4),
-                    ),
-                  ],
-                ),
-                child: Padding(
-                  padding: const EdgeInsets.all(8),
-                  child: StatefulBuilder(
-                    builder: (context, setOverlayState) {
-                      final isHidden = _hiddenDetails.contains(index);
-                      final notifier = ref.read(purchaseOrderFormNotifierProvider.notifier);
-                      return Column(
-                        mainAxisSize: MainAxisSize.min,
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          _buildSettingsOverlayItem(
-                            label: isHidden ? 'Show Additional Information' : 'Hide Additional Information',
-                            showHighlight: hoveredItem == 'toggle_info',
-                            onHover: (v) => setOverlayState(() => hoveredItem = v ? 'toggle_info' : null),
-                            onTap: () {
-                              setState(() {
-                                if (_hiddenDetails.contains(index)) {
-                                  _hiddenDetails.remove(index);
-                                } else {
-                                  _hiddenDetails.add(index);
-                                }
-                              });
-                              _itemMenuOverlay?.remove();
-                              _itemMenuOverlay = null;
-                            },
-                          ),
-                          const SizedBox(height: 4),
-                          _buildSettingsOverlayItem(
-                            label: 'Clone',
-                            showHighlight: hoveredItem == 'clone',
-                            onHover: (v) => setOverlayState(() => hoveredItem = v ? 'clone' : null),
-                            onTap: () {
-                              notifier.addItemRow(
-                                index: index + 1,
-                                item: item.copyWith(),
-                              );
-                              _itemMenuOverlay?.remove();
-                              _itemMenuOverlay = null;
-                            },
-                          ),
-                          const SizedBox(height: 4),
-                          _buildSettingsOverlayItem(
-                            label: 'Insert New Row',
-                            showHighlight: hoveredItem == 'insert_row',
-                            onHover: (v) => setOverlayState(() => hoveredItem = v ? 'insert_row' : null),
-                            onTap: () {
-                              notifier.addItemRow(index: index + 1);
-                              _itemMenuOverlay?.remove();
-                              _itemMenuOverlay = null;
-                            },
-                          ),
-                          const SizedBox(height: 4),
-                          _buildSettingsOverlayItem(
-                            label: 'Insert Items in Bulk',
-                            showHighlight: hoveredItem == 'bulk',
-                            onHover: (v) => setOverlayState(() => hoveredItem = v ? 'bulk' : null),
-                            onTap: () {
-                              _itemMenuOverlay?.remove();
-                              _itemMenuOverlay = null;
-                              showDialog(
-                                context: context,
-                                builder: (context) => BulkItemsDialog(
-                                  products: allItems,
-                                  onItemsSelected: (selectedItems) {
-                                    final List<PurchaseOrderItem> newItems = [];
-                                    selectedItems.forEach((item, quantity) {
-                                      newItems.add(
-                                        PurchaseOrderItem(
-                                          productId: item.id ?? '',
-                                          productName: item.productName,
-                                          quantity: quantity.toDouble(),
-                                          rate: item.costPrice ?? 0.0,
-                                          amount: (item.costPrice ?? 0.0) * quantity,
-                                        ),
-                                      );
-                                    });
-                                    notifier.addItemsInBulk(newItems);
-                                  },
-                                ),
-                              );
-                            },
-                          ),
-                          const SizedBox(height: 4),
-                          _buildSettingsOverlayItem(
-                            label: 'Insert New Header',
-                            showHighlight: hoveredItem == 'insert_header',
-                            onHover: (v) => setOverlayState(() => hoveredItem = v ? 'insert_header' : null),
-                            onTap: () {
-                              notifier.addHeaderRow(index: index + 1);
-                              _itemMenuOverlay?.remove();
-                              _itemMenuOverlay = null;
-                            },
-                          ),
-                        ],
-                      );
-                    },
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ],
-      );
-    });
-    Overlay.of(context).insert(_itemMenuOverlay!);
+        return StatefulBuilder(
+          builder: (context, setOverlayState) {
+            String? hoveredItem;
+            final isHidden = _hiddenDetails.contains(index);
+            final notifier = ref.read(
+              purchaseOrderFormNotifierProvider.notifier,
+            );
+            return Column(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            _buildSettingsOverlayItem(
+                              label: isHidden
+                                  ? 'Show Additional Information'
+                                  : 'Hide Additional Information',
+                              showHighlight: hoveredItem == 'toggle_info',
+                              onHover: (v) => setOverlayState(
+                                () => hoveredItem = v ? 'toggle_info' : null,
+                              ),
+                              onTap: () {
+                                setState(() {
+                                  if (_hiddenDetails.contains(index)) {
+                                    _hiddenDetails.remove(index);
+                                  } else {
+                                    _hiddenDetails.add(index);
+                                  }
+                                });
+                                _closeItemMenu();
+                              },
+                            ),
+                            const SizedBox(height: 4),
+                            _buildSettingsOverlayItem(
+                              label: 'Clone',
+                              showHighlight: hoveredItem == 'clone',
+                              onHover: (v) => setOverlayState(
+                                () => hoveredItem = v ? 'clone' : null,
+                              ),
+                              onTap: () {
+                                notifier.addItemRow(
+                                  index: index + 1,
+                                  item: item.copyWith(),
+                                );
+                                _closeItemMenu();
+                              },
+                            ),
+                            const SizedBox(height: 4),
+                            _buildSettingsOverlayItem(
+                              label: 'Insert New Row',
+                              showHighlight: hoveredItem == 'insert_row',
+                              onHover: (v) => setOverlayState(
+                                () => hoveredItem = v ? 'insert_row' : null,
+                              ),
+                              onTap: () {
+                                notifier.addItemRow(index: index + 1);
+                                _closeItemMenu();
+                              },
+                            ),
+                            const SizedBox(height: 4),
+                            _buildSettingsOverlayItem(
+                              label: 'Insert Items in Bulk',
+                              showHighlight: hoveredItem == 'bulk',
+                              onHover: (v) => setOverlayState(
+                                () => hoveredItem = v ? 'bulk' : null,
+                              ),
+                              onTap: () {
+                                _closeItemMenu();
+                                showDialog(
+                                  context: context,
+                                  builder: (context) => BulkItemsDialog(
+                                    products: allItems,
+                                    onItemsSelected: (selectedItems) {
+                                      final List<PurchaseOrderItem> newItems =
+                                          [];
+                                      PriceList? pl;
+                                      if (_selectedPriceListId != null) {
+                                        try {
+                                          final activePriceLists = _getCombinedPriceLists();
+                                          pl = activePriceLists.firstWhere((p) => p.id == _selectedPriceListId);
+                                        } catch (_) {}
+                                      }
+                                      selectedItems.forEach((item, quantity) {
+                                        double rate = item.costPrice ?? 0.0;
+                                        double discountVal = 0.0;
+                                        String? plId;
+
+                                        if (pl != null) {
+                                          rate = pl.calculatePrice(
+                                            item.id ?? '',
+                                            item.costPrice ?? 0.0,
+                                            quantity: quantity.toDouble(),
+                                          );
+                                          plId = pl.id;
+                                          
+                                          final override = pl.itemRates?.firstWhere(
+                                            (r) => r.itemId == item.id,
+                                            orElse: () => const PriceListItemRate(itemId: ''),
+                                          );
+                                          if (override != null && override.itemId.isNotEmpty) {
+                                            if (override.discountPercentage != null) {
+                                              discountVal = override.discountPercentage!;
+                                            }
+                                          }
+                                        }
+                                        newItems.add(
+                                          PurchaseOrderItem(
+                                            productId: item.id ?? '',
+                                            productName: item.productName,
+                                            quantity: quantity.toDouble(),
+                                            rate: rate,
+                                            discount: discountVal,
+                                            discountType: 'percentage',
+                                            priceListId: plId,
+                                            amount: rate * quantity,
+                                          ),
+                                        );
+                                      });
+                                      notifier.addItemsInBulk(newItems);
+                                    },
+                                  ),
+                                );
+                              },
+                            ),
+                            const SizedBox(height: 4),
+                            _buildSettingsOverlayItem(
+                              label: 'Insert New Header',
+                              showHighlight: hoveredItem == 'insert_header',
+                              onHover: (v) => setOverlayState(
+                                () => hoveredItem = v ? 'insert_header' : null,
+                              ),
+                              onTap: () {
+                                notifier.addHeaderRow(index: index + 1);
+                                _closeItemMenu();
+                              },
+                            ),
+                            const SizedBox(height: 4),
+                            _buildSettingsOverlayItem(
+                              label: 'Insert Items From Purchase Requests',
+                              showHighlight: hoveredItem == 'insert_pr_items',
+                              onHover: (v) => setOverlayState(
+                                () => hoveredItem = v ? 'insert_pr_items' : null,
+                              ),
+                              onTap: () {
+                                _closeItemMenu();
+                                showDialog(
+                                  context: context,
+                                  builder: (context) => PurchaseRequestsItemsDialog(
+                                    onItemsSelected: (selectedPrItems) {
+                                      final List<PurchaseOrderItem> newItems = [];
+                                      PriceList? pl;
+                                      if (_selectedPriceListId != null) {
+                                        try {
+                                          final activePriceLists = _getCombinedPriceLists();
+                                          pl = activePriceLists.firstWhere((p) => p.id == _selectedPriceListId);
+                                        } catch (_) {}
+                                      }
+                                      for (var prItem in selectedPrItems) {
+                                        double rate = prItem.rate;
+                                        double discountVal = 0.0;
+                                        String? plId;
+
+                                        if (pl != null) {
+                                          rate = pl.calculatePrice(
+                                            prItem.productId,
+                                            prItem.rate,
+                                            quantity: prItem.quantity,
+                                          );
+                                          plId = pl.id;
+
+                                          final override = pl.itemRates?.firstWhere(
+                                            (r) => r.itemId == prItem.productId,
+                                            orElse: () => const PriceListItemRate(itemId: ''),
+                                          );
+                                          if (override != null && override.itemId.isNotEmpty) {
+                                            if (override.discountPercentage != null) {
+                                              discountVal = override.discountPercentage!;
+                                            }
+                                          }
+                                        }
+                                        newItems.add(
+                                          PurchaseOrderItem(
+                                            productId: prItem.productId,
+                                            productName: prItem.productName,
+                                            quantity: prItem.quantity,
+                                            rate: rate,
+                                            discount: discountVal,
+                                            discountType: 'percentage',
+                                            priceListId: plId,
+                                            amount: prItem.quantity * rate,
+                                          ),
+                                        );
+                                      }
+                                      notifier.addItemsInBulk(newItems);
+                                    },
+                                  ),
+                                );
+                               },
+                            ),
+                          ],
+                        );
+                      },
+                    );
+                  },
+                );
   }
 
   void _closeGstOverlay() {
     _gstOverlay?.remove();
     _gstOverlay = null;
+    _closeGstinOverlay();
   }
 
   void _closePoOverlay() {
@@ -1235,12 +1785,10 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
     _vendorSidebarOverlay = null;
   }
 
-  void _showItemDetailsSidebar(PurchaseOrderItem row, {int initialTabIndex = 0}) {
-    if (_itemDetailsSidebarOverlay != null) {
-      _itemDetailsSidebarOverlay!.remove();
-      _itemDetailsSidebarOverlay = null;
-    }
-
+  void _showItemDetailsSidebar(
+    PurchaseOrderItem row, {
+    int initialTabIndex = 0,
+  }) {
     final poState = ref.read(purchaseOrderFormNotifierProvider);
     final vendorState = ref.read(vendorProvider);
     final selectedVendor = vendorState.vendors.firstWhere(
@@ -1248,37 +1796,14 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
       orElse: () => Vendor(id: '', displayName: ''),
     );
 
-    _itemDetailsSidebarOverlay = OverlayEntry(
-      builder: (context) => Stack(
-        children: [
-          GestureDetector(
-            onTap: () {
-              _itemDetailsSidebarOverlay?.remove();
-              _itemDetailsSidebarOverlay = null;
-            },
-            child: Container(color: Colors.black.withValues(alpha: 0.3)),
-          ),
-          Positioned(
-            right: 0,
-            top: 0,
-            bottom: 0,
-            child: Material(
-              color: Colors.transparent,
-              child: _ItemDetailsSidebar(
-                row: row,
-                initialTabIndex: initialTabIndex,
-                vendorName: selectedVendor.id.isNotEmpty ? selectedVendor.displayName : null,
-                onClose: () {
-                  _itemDetailsSidebarOverlay?.remove();
-                  _itemDetailsSidebarOverlay = null;
-                },
-              ),
-            ),
-          ),
-        ],
-      ),
+    POItemDetailsSidebar.show(
+      context,
+      row,
+      initialTabIndex: initialTabIndex,
+      vendorName: selectedVendor.id.isNotEmpty
+          ? selectedVendor.displayName
+          : null,
     );
-    Overlay.of(context).insert(_itemDetailsSidebarOverlay!);
   }
 
   void _closeDeliveryOverlay() {
@@ -1311,7 +1836,6 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
             if (b['name'] == 'India') return 1;
             return (a['name'] as String).compareTo(b['name'] as String);
           });
-          _countriesList = countries;
           final codes = countries
               .map((c) => c['phone_code']?.toString())
               .where((c) => c != null && c.isNotEmpty)
@@ -1337,6 +1861,13 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
             }
           }
           _phoneCodeToLabel = labels;
+          for (var c in countries) {
+            final id = c['id']?.toString();
+            final name = c['name']?.toString();
+            if (id != null && name != null) {
+              _countryIdToName[id] = name;
+            }
+          }
         });
       }
     } catch (e) {
@@ -1359,6 +1890,13 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
             final name = s['name']?.toString() ?? '';
             return '[$code] - $name';
           }).toList();
+          for (var s in states) {
+            final id = s['id']?.toString();
+            final name = s['name']?.toString();
+            if (id != null && name != null) {
+              _stateIdToName[id] = name;
+            }
+          }
         });
       }
     } catch (e) {
@@ -1410,20 +1948,158 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
   }
 
   // ═══════════════════════════════════════════════════════════════════════════
+  List<PriceList> _getCombinedPriceListsForBranch(String selectedBranchId) {
+    final globalPriceLists = ref.read(activePriceListsProvider);
+    final branchPriceLists = ref.read(branchPriceListNotifierProvider).valueOrNull ?? <BranchPriceList>[];
+
+    final globalPurchaseLists = globalPriceLists
+        .where((pl) => pl.transactionType.toLowerCase() == 'purchase')
+        .toList();
+
+    final filteredBranchLists = branchPriceLists
+        .where((pl) =>
+            pl.status == 'active' &&
+            pl.transactionType.toLowerCase() == 'purchase' &&
+            (pl.associatedBranches?.contains(selectedBranchId) ?? false))
+        .map((b) => PriceList(
+              id: b.id,
+              name: b.name,
+              description: b.description,
+              currency: b.currency,
+              pricingScheme: b.pricingScheme,
+              priceListType: b.priceListType,
+              details: b.details,
+              roundOffPreference: b.roundOffPreference,
+              status: b.status,
+              transactionType: b.transactionType,
+              isDiscountEnabled: b.isDiscountEnabled,
+              percentageType: b.percentageType,
+              percentageValue: b.percentageValue,
+              itemRates: b.itemRates
+                  ?.map((r) => PriceListItemRate(
+                        itemId: r.itemId,
+                        itemName: r.itemName,
+                        sku: r.sku,
+                        salesRate: r.salesRate,
+                        customRate: r.customRate,
+                        discountPercentage: r.discountPercentage,
+                        volumeRanges: r.volumeRanges
+                            ?.map((vr) => PriceListVolumeRange(
+                                  startQuantity: vr.startQuantity,
+                                  endQuantity: vr.endQuantity,
+                                  customRate: vr.customRate,
+                                  discountPercentage: vr.discountPercentage,
+                                ))
+                            .toList(),
+                      ))
+                  .toList(),
+              createdAt: b.createdAt,
+              updatedAt: b.updatedAt,
+            ))
+        .toList();
+
+    return <PriceList>[
+      ...globalPurchaseLists,
+      ...filteredBranchLists,
+    ];
+  }
+
+  List<PriceList> _getCombinedPriceLists() {
+    final warehouseList = ref.read(warehousesProvider).valueOrNull ?? <WarehouseModel>[];
+    final poState = ref.read(purchaseOrderFormNotifierProvider);
+    final selectedWh = warehouseList.firstWhere(
+      (w) => w.id == poState.deliveryWarehouseId,
+      orElse: () => warehouseList.isNotEmpty ? warehouseList.first : WarehouseModel(id: '', name: '', countryRegion: ''),
+    );
+    final activeEntityId = (Hive.box('config').get('selected_entity_id') as String?)?.trim();
+    final selectedBranchId = selectedWh.entityId ?? selectedWh.parentBranchId ?? activeEntityId ?? '';
+    return _getCombinedPriceListsForBranch(selectedBranchId);
+  }
+
+  List<PriceList> _watchCombinedPriceLists() {
+    final globalPriceLists = ref.watch(activePriceListsProvider)
+        .where((pl) => pl.transactionType.toLowerCase() == 'purchase')
+        .toList();
+    final branchPriceListsAsync = ref.watch(branchPriceListNotifierProvider);
+    final branchPriceLists = branchPriceListsAsync.valueOrNull ?? <BranchPriceList>[];
+
+    final warehouseList = ref.watch(warehousesProvider).valueOrNull ?? <WarehouseModel>[];
+    final poState = ref.watch(purchaseOrderFormNotifierProvider);
+    final selectedWh = warehouseList.firstWhere(
+      (w) => w.id == poState.deliveryWarehouseId,
+      orElse: () => warehouseList.isNotEmpty ? warehouseList.first : WarehouseModel(id: '', name: '', countryRegion: ''),
+    );
+    final activeEntityId = (Hive.box('config').get('selected_entity_id') as String?)?.trim();
+    final selectedBranchId = selectedWh.entityId ?? selectedWh.parentBranchId ?? activeEntityId ?? '';
+
+    final filteredBranchLists = branchPriceLists
+        .where((pl) =>
+            pl.status == 'active' &&
+            pl.transactionType.toLowerCase() == 'purchase' &&
+            (pl.associatedBranches?.contains(selectedBranchId) ?? false))
+        .map((b) => PriceList(
+              id: b.id,
+              name: b.name,
+              description: b.description,
+              currency: b.currency,
+              pricingScheme: b.pricingScheme,
+              priceListType: b.priceListType,
+              details: b.details,
+              roundOffPreference: b.roundOffPreference,
+              status: b.status,
+              transactionType: b.transactionType,
+              isDiscountEnabled: b.isDiscountEnabled,
+              percentageType: b.percentageType,
+              percentageValue: b.percentageValue,
+              itemRates: b.itemRates
+                  ?.map((r) => PriceListItemRate(
+                        itemId: r.itemId,
+                        itemName: r.itemName,
+                        sku: r.sku,
+                        salesRate: r.salesRate,
+                        customRate: r.customRate,
+                        discountPercentage: r.discountPercentage,
+                        volumeRanges: r.volumeRanges
+                            ?.map((vr) => PriceListVolumeRange(
+                                  startQuantity: vr.startQuantity,
+                                  endQuantity: vr.endQuantity,
+                                  customRate: vr.customRate,
+                                  discountPercentage: vr.discountPercentage,
+                                ))
+                            .toList(),
+                      ))
+                  .toList(),
+              createdAt: b.createdAt,
+              updatedAt: b.updatedAt,
+            ))
+        .toList();
+
+    return <PriceList>[
+      ...globalPriceLists,
+      ...filteredBranchLists,
+    ];
+  }
+
   @override
   Widget build(BuildContext context) {
     final poState = ref.watch(purchaseOrderFormNotifierProvider);
     final notifier = ref.read(purchaseOrderFormNotifierProvider.notifier);
     final vendorState = ref.watch(vendorProvider);
     final vendors = vendorState.vendors;
+    final selectedVendor = vendors.firstWhere(
+      (v) => v.id == poState.vendorId,
+      orElse: () => Vendor(id: '', displayName: ''),
+    );
+    final isUnregistered = selectedVendor.id.isNotEmpty &&
+        (selectedVendor.gstTreatment == null ||
+            selectedVendor.gstTreatment!.toLowerCase().contains('unregistered') ||
+            selectedVendor.gstTreatment! == 'Unregistered Business');
     final customers = ref.watch(salesCustomersProvider).value ?? [];
-    final warehouses = ref.watch(warehousesProvider).value ?? [];
+    final warehouses = ref.watch(warehousesProvider).valueOrNull ?? [];
     final itemsState = ref.watch(itemsControllerProvider);
     final allItems = itemsState.items;
 
-    final activePriceLists = ref.watch(activePriceListsProvider)
-        .where((pl) => pl.transactionType.toLowerCase() == 'purchase')
-        .toList();
+    final activePriceLists = _watchCombinedPriceLists();
 
     final accountsState = ref.watch(chartOfAccountsProvider);
     final List<AccountNode> availableAccounts = [];
@@ -1465,22 +2141,48 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
       prev,
       next,
     ) {
-      if (next.hasValue && next.value!.isNotEmpty) {
+      if (next.hasValue && next.valueOrNull!.isNotEmpty) {
         final currentPoState = ref.read(purchaseOrderFormNotifierProvider);
+        final defaultWh = next.valueOrNull!.firstWhere(
+          (w) => w.isDefaultForBranch,
+          orElse: () => next.valueOrNull!.first,
+        );
+        
+        final hasCurrentWh = next.valueOrNull!.any((w) => w.id == currentPoState.warehouseId);
+        final hasCurrentDeliveryWh = next.valueOrNull!.any((w) => w.id == currentPoState.deliveryWarehouseId);
+
+        String? updatedWhId;
+        String? updatedDelWhId;
+        String? updatedDelWhName;
+        bool shouldUpdate = false;
+
+        if (currentPoState.warehouseId == null ||
+            currentPoState.warehouseId!.isEmpty ||
+            !hasCurrentWh) {
+          updatedWhId = defaultWh.id;
+          shouldUpdate = true;
+        }
+
         if (currentPoState.deliveryType == 'warehouse' &&
             (currentPoState.deliveryWarehouseId == null ||
-                currentPoState.deliveryWarehouseId!.isEmpty)) {
-          final firstWh = next.value!.first;
-          ref
-              .read(purchaseOrderFormNotifierProvider.notifier)
-              .updateField(
-                deliveryWarehouseId: firstWh.id,
-                deliveryAddressName: firstWh.name,
-              );
-          // Small delay to ensure controller is available if needed
-          Future.microtask(() {
-            _deliveryNameCtrl.text = firstWh.name;
-          });
+                currentPoState.deliveryWarehouseId!.isEmpty ||
+                !hasCurrentDeliveryWh)) {
+          updatedDelWhId = defaultWh.id;
+          updatedDelWhName = defaultWh.name;
+          shouldUpdate = true;
+        }
+
+        if (shouldUpdate) {
+          ref.read(purchaseOrderFormNotifierProvider.notifier).updateField(
+            warehouseId: updatedWhId ?? currentPoState.warehouseId,
+            deliveryWarehouseId: updatedDelWhId ?? currentPoState.deliveryWarehouseId,
+            deliveryAddressName: updatedDelWhName ?? currentPoState.deliveryAddressName,
+          );
+          if (updatedDelWhName != null) {
+            Future.microtask(() {
+              _deliveryNameCtrl.text = updatedDelWhName ?? '';
+            });
+          }
         }
       }
     });
@@ -1489,30 +2191,59 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
     final warehouseState = ref.watch(warehousesProvider);
     if (!warehouseState.isLoading &&
         !warehouseState.hasError &&
-        warehouseState.value != null &&
-        warehouseState.value!.isNotEmpty) {
+        warehouseState.valueOrNull != null &&
+        warehouseState.valueOrNull!.isNotEmpty) {
       final currentPoState = ref.read(purchaseOrderFormNotifierProvider);
+      final defaultWh = warehouseState.valueOrNull!.firstWhere(
+        (w) => w.isDefaultForBranch,
+        orElse: () => warehouseState.valueOrNull!.first,
+      );
+      
+      final hasCurrentWh = warehouseState.valueOrNull!.any((w) => w.id == currentPoState.warehouseId);
+      final hasCurrentDeliveryWh = warehouseState.valueOrNull!.any((w) => w.id == currentPoState.deliveryWarehouseId);
+
+      bool needsUpdate = false;
+      String? newWarehouseId;
+      String? newDeliveryWarehouseId;
+      String? newDeliveryAddressName;
+      
+      if (currentPoState.warehouseId == null ||
+          currentPoState.warehouseId!.isEmpty ||
+          !hasCurrentWh) {
+        needsUpdate = true;
+        newWarehouseId = defaultWh.id;
+      }
+      
       if (currentPoState.deliveryType == 'warehouse' &&
           (currentPoState.deliveryWarehouseId == null ||
-              currentPoState.deliveryWarehouseId!.isEmpty)) {
-        final firstWh = warehouseState.value!.first;
-        // We shouldn't do side effects directly in build, so we'll use a post-frame callback
+              currentPoState.deliveryWarehouseId!.isEmpty ||
+              !hasCurrentDeliveryWh)) {
+        needsUpdate = true;
+        newDeliveryWarehouseId = defaultWh.id;
+        newDeliveryAddressName = defaultWh.name;
+      }
+      
+      if (needsUpdate) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (mounted) {
-            ref
-                .read(purchaseOrderFormNotifierProvider.notifier)
-                .updateField(
-                  deliveryWarehouseId: firstWh.id,
-                  deliveryAddressName: firstWh.name,
-                );
-            _deliveryNameCtrl.text = firstWh.name;
+            ref.read(purchaseOrderFormNotifierProvider.notifier).updateField(
+              warehouseId: newWarehouseId ?? currentPoState.warehouseId,
+              deliveryWarehouseId: newDeliveryWarehouseId ?? currentPoState.deliveryWarehouseId,
+              deliveryAddressName: newDeliveryAddressName ?? currentPoState.deliveryAddressName,
+            );
+            if (newDeliveryAddressName != null) {
+              _deliveryNameCtrl.text = newDeliveryAddressName;
+            }
           }
         });
       }
     }
 
     if (_isHydratingInitialOrder) {
-      return const Scaffold(backgroundColor: Colors.white, body: FormSkeleton());
+      return const Scaffold(
+        backgroundColor: Colors.white,
+        body: FormSkeleton(),
+      );
     }
 
     return ZerpaiLayout(
@@ -1521,7 +2252,7 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
       useHorizontalPadding: false,
       useTopPadding: false,
       footer: _stickyFooter(poState),
-      
+
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -1534,246 +2265,328 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                // ── WAREHOUSE ──
-                _zFormRow(
-                  label: 'Warehouse',
-                  maxWidth: 1000,
+                const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 8),
+                  child: Divider(height: 1, color: Color(0xFFE5E7EB)),
+                ),
+                // ── WAREHOUSE  ──
+                Container(
+                  width: double.infinity,
+                  constraints: const BoxConstraints(maxWidth: 1300),
                   child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.center,
                     children: [
-                      SizedBox(
-                        width: 320,
-                        child: FormDropdown<String>(
-                          height: 32,
-                          value: poState.warehouseId,
-                          items: warehouses.map((w) => w.id).toList(),
-                          displayStringForValue: (id) => warehouses
-                              .firstWhere(
-                                (w) => w.id == id,
-                                orElse: () => WarehouseModel(
-                                  id: '',
-                                  name: 'Not selected',
-                                  countryRegion: '',
-                                ),
-                              )
-                              .name,
-                          hint: 'Select Warehouse',
-                          onChanged: (id) => notifier.updateField(warehouseId: id),
-                          borderRadius: BorderRadius.circular(4),
-                          border: Border.all(color: _fieldBorder),
-                          itemBuilder: (id, isSelected, isHovered) =>
-                              _buildStandardLookupRow(
-                                warehouses
-                                    .firstWhere(
-                                      (w) => w.id == id,
-                                      orElse: () => WarehouseModel(
-                                        id: '',
-                                        name: '',
-                                        countryRegion: '',
+                      RichText(
+                        text: const TextSpan(
+                          children: [
+                            TextSpan(
+                              text: 'Warehouse',
+                              style: TextStyle(
+                                fontSize: 13,
+                                color: _labelColor,
+                                fontWeight: FontWeight.w500,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: SingleChildScrollView(
+                          scrollDirection: Axis.horizontal,
+                          clipBehavior: Clip.none,
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              // 1. Warehouse
+                              SizedBox(
+                                width: 240,
+                                child: FormDropdown<String>(
+                                  height: 36,
+                                  value: poState.warehouseId,
+                                  textStyle: TextStyle(
+                                    fontSize: 13,
+                                    fontWeight: poState.warehouseId != null && poState.warehouseId!.isNotEmpty
+                                        ? FontWeight.bold
+                                        : FontWeight.normal,
+                                    color: poState.warehouseId != null && poState.warehouseId!.isNotEmpty
+                                        ? _textPrimary
+                                        : _hintColor,
+                                  ),
+                                  items: warehouses.map((w) => w.id).toList(),
+                                  displayStringForValue: (id) => warehouses
+                                      .firstWhere(
+                                        (w) => w.id == id,
+                                        orElse: () => WarehouseModel(
+                                          id: '',
+                                          name: 'Not selected',
+                                          countryRegion: '',
+                                        ),
+                                      )
+                                      .name,
+                                  hint: 'Select Warehouse',
+                                  onChanged: (id) =>
+                                      notifier.updateField(warehouseId: id),
+                                  borderRadius: BorderRadius.circular(6),
+                                  hideBorderDefault: true,
+                                  itemBuilder: (id, isSelected, isHovered) =>
+                                      _buildStandardLookupRow(
+                                        warehouses
+                                            .firstWhere(
+                                              (w) => w.id == id,
+                                              orElse: () => WarehouseModel(
+                                                id: '',
+                                                name: '',
+                                                countryRegion: '',
+                                              ),
+                                            )
+                                            .name,
+                                        isSelected,
+                                        isHovered,
                                       ),
-                                    )
-                                    .name,
-                                isSelected,
-                                isHovered,
+                                ),
                               ),
-                        ),
-                      ),
-                      const SizedBox(width: 32),
-                      const SizedBox(
-                        width: 100,
-                        child: Text(
-                          'Price List',
-                          style: TextStyle(
-                            fontSize: 13,
-                            fontWeight: FontWeight.w500,
-                            color: Color(0xFF6B7280),
-                          ),
-                        ),
-                      ),
-                      CompositedTransformTarget(
-                        link: _priceListTooltipLink,
-                        child: MouseRegion(
-                          onEnter: (_) {
-                            final pl = activePriceLists.where((pl) => pl.id == _selectedPriceListId).firstOrNull;
-                            if (pl != null) {
-                              _showValueTooltip(context, pl.name, _priceListTooltipLink);
-                            }
-                          },
-                          onExit: (_) => _hideValueTooltip(),
-                          child: SizedBox(
-                            width: 320,
-                            child: FormDropdown<PriceList>(
-                              height: 32,
-                              hint: 'Select Price List',
-                              value: activePriceLists.where((pl) => pl.id == _selectedPriceListId).firstOrNull,
-                              items: activePriceLists,
-                              displayStringForValue: (pl) => pl.name,
-                              onChanged: (pl) {
-                                if (pl != null) {
-                                  setState(() => _selectedPriceListId = pl.id);
-                                  final notifier = ref.read(purchaseOrderFormNotifierProvider.notifier);
-                                  final state = ref.read(purchaseOrderFormNotifierProvider);
-                                  for (int i = 0; i < state.items.length; i++) {
-                                    final item = state.items[i];
-                                    if (!item.isHeader) {
-                                      final newRate = pl.calculatePrice(item.productId, item.rate, quantity: item.quantity);
-                                      notifier.updateItem(i, item.copyWith(rate: newRate, priceListId: pl.id));
-                                    }
-                                  }
-                                }
-                              },
-                              borderRadius: BorderRadius.circular(4),
-                              border: Border.all(color: _fieldBorder),
-                              itemBuilder: (pl, isSelected, isHovered) =>
-                                  _buildStandardLookupRow(
-                                    pl.name,
-                                    isSelected,
-                                    isHovered,
+
+                              // 2. Tax Preference (only if not unregistered)
+                              if (!isUnregistered) ...[
+                                const SizedBox(width: 8),
+                                Container(width: 1, height: 20, color: const Color(0xFFE5E7EB)),
+                                const SizedBox(width: 8),
+                                SizedBox(
+                                  width: 180,
+                                  child: FormDropdown<String>(
+                                    height: 36,
+                                    itemHeight: 44,
+                                    value: poState.taxType == 'inclusive'
+                                        ? 'Tax Inclusive'
+                                        : 'Tax Exclusive',
+                                    textStyle: const TextStyle(
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.bold,
+                                      color: _textPrimary,
+                                    ),
+                                    items: const ['Tax Exclusive', 'Tax Inclusive'],
+                                    onChanged: (v) {
+                                      if (v != null) {
+                                        notifier.updateField(
+                                          taxType: v == 'Tax Inclusive'
+                                              ? 'inclusive'
+                                              : 'exclusive',
+                                        );
+                                      }
+                                    },
+                                    displayStringForValue: (v) => v,
+                                    borderRadius: BorderRadius.circular(6),
+                                    hideBorderDefault: true,
+                                    prefixWidget: const Icon(
+                                      LucideIcons.shoppingBag,
+                                      size: 16,
+                                      color: Color(0xFF6B7280),
+                                    ),
+                                    itemBuilder: (item, isSelected, isHovered) {
+                                      Color bgColor = Colors.white;
+                                      Color textColor = _textPrimary;
+
+                                      if (isHovered) {
+                                        bgColor = _linkBlue;
+                                        textColor = Colors.white;
+                                      } else if (isSelected) {
+                                        bgColor = Colors.transparent;
+                                        textColor = _textPrimary; // black text
+                                      }
+
+                                      return Container(
+                                        height: 44,
+                                        padding: const EdgeInsets.symmetric(horizontal: 16),
+                                        alignment: Alignment.centerLeft,
+                                        color: bgColor,
+                                        child: Text(
+                                          item,
+                                          style: TextStyle(
+                                            fontSize: 13,
+                                            fontWeight: isSelected
+                                                ? FontWeight.w600
+                                                : FontWeight.normal,
+                                            color: textColor,
+                                          ),
+                                        ),
+                                      );
+                                    },
                                   ),
+                                ),
+                              ],
+
+                              const SizedBox(width: 8),
+                              Container(width: 1, height: 20, color: const Color(0xFFE5E7EB)),
+                              const SizedBox(width: 8),
+                              // 3. Discount Level
+                              SizedBox(
+                                width: 220,
+                                child: FormDropdown<String>(
+                                  height: 36,
+                                  value: poState.discountLevel,
+                                  textStyle: const TextStyle(
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.bold,
+                                    color: _textPrimary,
+                                  ),
+                                  items: const ['transaction', 'item'],
+                                  displayStringForValue: (v) => v == 'transaction'
+                                      ? 'At Transaction Level'
+                                      : 'At Line Item Level',
+                                  onChanged: (v) =>
+                                      notifier.updateField(discountLevel: v),
+                                  borderRadius: BorderRadius.circular(6),
+                                  hideBorderDefault: true,
+                                  prefixWidget: const Icon(
+                                    LucideIcons.percent,
+                                    size: 16,
+                                    color: Color(0xFF6B7280),
+                                  ),
+                                  itemBuilder: (id, isSelected, isHovered) =>
+                                      _buildStandardLookupRow(
+                                        id == 'transaction'
+                                            ? 'At Transaction Level'
+                                            : 'At Line Item Level',
+                                        isSelected,
+                                        isHovered,
+                                      ),
+                                ),
+                              ),
+
+                              // 5. Price List
+                              const SizedBox(width: 8),
+                              Container(width: 1, height: 20, color: const Color(0xFFE5E7EB)),
+                              const SizedBox(width: 8),
+                              SizedBox(
+                                width: 200,
+                                child: CompositedTransformTarget(
+                                  link: _priceListTooltipLink,
+                                  child: MouseRegion(
+                                    onEnter: (_) {
+                                      final pl = activePriceLists
+                                          .where((pl) => pl.id == _selectedPriceListId)
+                                          .firstOrNull;
+                                      if (pl != null) {
+                                        _showValueTooltip(
+                                          context,
+                                          pl.name,
+                                          _priceListTooltipLink,
+                                        );
+                                      }
+                                    },
+                                    onExit: (_) => _hideValueTooltip(),
+                                    child: FormDropdown<PriceList>(
+                                      height: 36,
+                                      hint: 'Select Price List',
+                                      value: activePriceLists
+                                          .where((pl) => pl.id == _selectedPriceListId)
+                                          .firstOrNull,
+                                      textStyle: TextStyle(
+                                        fontSize: 13,
+                                        fontWeight: _selectedPriceListId != null
+                                            ? FontWeight.bold
+                                            : FontWeight.normal,
+                                        color: _selectedPriceListId != null
+                                            ? _textPrimary
+                                            : _hintColor,
+                                      ),
+                                      items: activePriceLists,
+                                      displayStringForValue: (pl) => pl.name,
+                                      onChanged: (pl) {
+                                        if (pl != null) {
+                                          setState(() => _selectedPriceListId = pl.id);
+                                          final notifier = ref.read(
+                                            purchaseOrderFormNotifierProvider.notifier,
+                                          );
+                                          final state = ref.read(
+                                            purchaseOrderFormNotifierProvider,
+                                          );
+                                          final itemsState = ref.read(itemsControllerProvider);
+                                          for (int i = 0; i < state.items.length; i++) {
+                                            final item = state.items[i];
+                                            if (!item.isHeader && item.productId.isNotEmpty) {
+                                              double baseRate = item.rate;
+                                              try {
+                                                final prod = itemsState.items.firstWhere((p) => p.id == item.productId);
+                                                baseRate = prod.costPrice ?? 0.0;
+                                              } catch (_) {}
+                                              final newRate = pl.calculatePrice(
+                                                item.productId,
+                                                baseRate,
+                                                quantity: item.quantity,
+                                              );
+                                              
+                                              double discountVal = 0.0;
+                                              final override = pl.itemRates?.firstWhere(
+                                                (r) => r.itemId == item.productId,
+                                                orElse: () => const PriceListItemRate(itemId: ''),
+                                              );
+                                              if (override != null && override.itemId.isNotEmpty) {
+                                                if (override.discountPercentage != null) {
+                                                  discountVal = override.discountPercentage!;
+                                                }
+                                              }
+                                              
+                                              if (state.discountLevel == 'item' && i < _rowControllers.length) {
+                                                _rowControllers[i].discountCtrl.text = discountVal.toStringAsFixed(2);
+                                              }
+                                              
+                                              notifier.updateItem(
+                                                i,
+                                                item.copyWith(
+                                                  rate: newRate,
+                                                  priceListId: pl.id,
+                                                  discount: discountVal,
+                                                  discountType: 'percentage',
+                                                ),
+                                              );
+                                            }
+                                          }
+                                        }
+                                      },
+                                      borderRadius: BorderRadius.circular(6),
+                                      hideBorderDefault: true,
+                                      prefixWidget: const Icon(
+                                        LucideIcons.clipboard,
+                                        size: 16,
+                                        color: Color(0xFF6B7280),
+                                      ),
+                                itemBuilder: (pl, isSelected, isHovered) =>
+                                    _buildStandardLookupRow(
+                                      pl.name,
+                                      isSelected,
+                                      isHovered,
+                                    ),
+                              ),
                             ),
                           ),
                         ),
-                      ),
-                    ],
-                  ),
-                ),
-                const Padding(
-                  padding: EdgeInsets.symmetric(vertical: 8),
-                  child: Divider(height: 1, color: Color(0xFFE5E7EB)),
-                ),
-                // ── DISCOUNT TYPE SELECTION ──
-                _zFormRow(
-                  label: 'Discount',
-                  maxWidth: 900,
-                  child: Row(
-                    children: [
-                      SizedBox(
-                        width: 180,
-                        child: FormDropdown<String>(
-                          height: 32,
-                          value: poState.discountLevel,
-                          items: const ['transaction', 'item'],
-                          displayStringForValue: (v) => v == 'transaction'
-                              ? 'At Transaction Level'
-                              : 'At Line Item Level',
-                          onChanged: (v) =>
-                              notifier.updateField(discountLevel: v),
-                          borderRadius: BorderRadius.circular(4),
-                          border: Border.all(color: _fieldBorder),
-                          itemBuilder: (id, isSelected, isHovered) =>
-                              _buildStandardLookupRow(
-                                id == 'transaction'
-                                    ? 'At Transaction Level'
-                                    : 'At Line Item Level',
-                                isSelected,
-                                isHovered,
-                              ),
-                        ),
-                      ),
-
-                      if (poState.discountLevel == 'item') ...[
-                        const SizedBox(width: 12),
-                        Container(width: 1, height: 24, color: _borderCol),
-                        const SizedBox(width: 12),
-                        SizedBox(
-                          width: 250,
-                          child: FormDropdown<AccountNode>(
-                            height: 32,
-                            value: availableAccounts.firstWhere(
-                              (a) => a.id == poState.discountAccountId,
-                              orElse: () => const AccountNode(
-                                id: '',
-                                systemAccountName: '',
-                                userAccountName: '',
-                                name: '',
-                                accountGroup: '',
-                                accountType: '',
-                                isSystem: false,
-                                isDeletable: true,
-                                isActive: true,
-                              ),
-                            ),
-                            items: () {
-                              final expenseAccounts = availableAccounts.where((node) {
-                                final group = node.accountGroup.toLowerCase();
-                                return group.contains('expense');
-                              }).toList();
-
-                              // Group by accountType
-                              final Map<String, List<AccountNode>> grouped = {};
-                              for (final acc in expenseAccounts) {
-                                grouped.putIfAbsent(acc.accountType, () => []).add(acc);
-                              }
-
-                              // Flatten with headers
-                              final List<AccountNode> flattened = [];
-                              grouped.forEach((type, list) {
-                                // Add a header dummy node
-                                flattened.add(AccountNode(
-                                  id: 'header_$type',
-                                  systemAccountName: type,
-                                  userAccountName: type,
-                                  name: type,
-                                  accountGroup: 'Expenses',
-                                  accountType: type,
-                                  isSystem: false,
-                                  isDeletable: false,
-                                  isActive: false,
-                                ));
-                                flattened.addAll(list);
-                              });
-                              return flattened;
-                            }(),
-                            displayStringForValue: (a) => a.name.isEmpty
-                                ? 'Select Discount Account'
-                                : (a.id.startsWith('header_') ? a.accountType : a.name),
-                            onChanged: (v) {
-                              if (v != null && !v.id.startsWith('header_')) {
-                                notifier.updateField(discountAccountId: v.id);
-                              }
-                            },
-                            borderRadius: BorderRadius.circular(4),
-                            border: Border.all(color: _fieldBorder),
-                            itemBuilder: (account, isSelected, isHovered) {
-                              if (account.id.startsWith('header_')) {
-                                return Padding(
-                                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                                  child: Text(
-                                    account.accountType,
-                                    style: const TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF6B7280), fontSize: 12),
-                                  ),
-                                );
-                              }
-                              final name = account.userAccountName.isNotEmpty
-                                  ? account.userAccountName
-                                  : account.systemAccountName;
-                              return _buildStandardLookupRow(
-                                name,
-                                isSelected,
-                                isHovered,
-                                indentation: 16,
-                              );
-                            },
-                          ),
-                        ),
+                        const SizedBox(width: 4),
                       ],
-                    ],
+                    ),
                   ),
                 ),
-                const Padding(
-                  padding: EdgeInsets.symmetric(vertical: 8),
-                  child: Divider(height: 1, color: Color(0xFFE5E7EB)),
-                ),
-                const SizedBox(height: 16),
+              ],
+            ),
+          ),
+          const SizedBox(height: 16),
                 // ── ITEM TABLE ──
                 Align(
                   alignment: Alignment.centerLeft,
                   child: ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 1320),
+                    constraints: const BoxConstraints(maxWidth: 1400),
                     child: SingleChildScrollView(
                       scrollDirection: Axis.horizontal,
                       child: SizedBox(
-                        width: poState.discountLevel == 'item' ? 1365.0 : 1190.0,
-                        child: _itemTableSection(allItems, availableAccounts, poState),
+                        width: poState.discountLevel == 'item'
+                            ? 1400.0
+                            : 1270.0,
+                        child: _itemTableSection(
+                          allItems,
+                          availableAccounts,
+                          poState,
+                        ),
                       ),
                     ),
                   ),
@@ -1921,18 +2734,26 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
                         readOnly: poState.isNumberingAuto || _isEditMode,
                         onChanged: (poState.isNumberingAuto || _isEditMode)
                             ? null
-                            : (value) => notifier.updateField(orderNumber: value),
-                        suffixIcon: IconButton(
-                          padding: EdgeInsets.zero,
-                          constraints: const BoxConstraints(),
-                          icon: Icon(
-                            Icons.settings_outlined,
-                            size: 16,
-                            color: _isEditMode ? _hintColor : _linkBlue,
+                            : (value) =>
+                                  notifier.updateField(orderNumber: value),
+                        suffixIcon: MouseRegion(
+                          cursor: SystemMouseCursors.click,
+                          child: GestureDetector(
+                            onTap: _isEditMode
+                                ? null
+                                : () => _showNumberingPreferences(
+                                      poState,
+                                      notifier,
+                                    ),
+                            child: Padding(
+                              padding: const EdgeInsets.only(right: 8.0),
+                              child: Icon(
+                                Icons.settings_outlined,
+                                size: 16,
+                                color: _isEditMode ? _hintColor : _linkBlue,
+                              ),
+                            ),
                           ),
-                          onPressed: _isEditMode
-                              ? null
-                              : () => _showNumberingPreferences(poState, notifier),
                         ),
                       ),
                     ),
@@ -1941,10 +2762,7 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
               ),
               const SizedBox(height: 16),
               // ── Reference ──
-              _zFormRow(
-                label: 'Reference#',
-                child: _zField(_refCtrl),
-              ),
+              _zFormRow(label: 'Reference#', child: _zField(_refCtrl)),
               const SizedBox(height: 16),
               // ── Date ──
               _zFormRow(
@@ -1955,6 +2773,7 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
                   targetKey: _orderDateFieldKey,
                   value: poState.orderDate,
                   onSelected: (date) => notifier.updateField(orderDate: date),
+                  firstDate: DateTime(2000),
                 ),
               ),
               const SizedBox(height: 16),
@@ -1968,6 +2787,7 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
                   hint: 'dd-MM-yyyy',
                   onSelected: (date) =>
                       notifier.updateField(expectedDeliveryDate: date),
+                  firstDate: DateTime(DateTime.now().year, DateTime.now().month, DateTime.now().day),
                 ),
               ),
               const SizedBox(height: 16),
@@ -2023,17 +2843,49 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
                   height: 32,
                   value: poState.shipmentPreference,
                   items: _shipmentPreferencesList
-                      .map((p) => p['name'] as String)
+                      .map((p) => p['id']?.toString() ?? '')
+                      .where((id) => id.isNotEmpty)
                       .toList(),
-                  hint: 'Choose the shipment preference or type to add',
+                  hint: 'Choose the shipment preference',
                   allowCustomValue: true,
-                  iconSize: 12,
-                  onChanged: (v) =>
-                      notifier.updateField(shipmentPreference: v),
+                  showSettings: true,
+                  settingsLabel: 'New Carrier',
+                  settingsIcon: Icons.add,
+                  onSettingsTap: _showManageShipmentPreferencesDialog,
+                  displayStringForValue: (v) {
+                    final pref = _shipmentPreferencesList.firstWhere(
+                      (p) => p['id'] == v,
+                      orElse: () => <String, dynamic>{},
+                    );
+                    if (pref.containsKey('name')) {
+                      return pref['name'] as String;
+                    }
+                    return v;
+                  },
+                  searchStringForValue: (v) {
+                    final pref = _shipmentPreferencesList.firstWhere(
+                      (p) => p['id'] == v,
+                      orElse: () => <String, dynamic>{},
+                    );
+                    if (pref.containsKey('name')) {
+                      return pref['name'] as String;
+                    }
+                    return v;
+                  },
+                  onChanged: (v) => notifier.updateField(shipmentPreference: v),
                   borderRadius: BorderRadius.circular(4),
                   border: Border.all(color: _fieldBorder),
-                  itemBuilder: (item, isSelected, isHovered) =>
-                      _buildStandardLookupRow(item, isSelected, isHovered),
+                  itemBuilder: (id, isSelected, isHovered) {
+                    final pref = _shipmentPreferencesList.firstWhere(
+                      (p) => p['id'] == id,
+                      orElse: () => <String, dynamic>{},
+                    );
+                    return _buildStandardLookupRow(
+                      pref['name'] ?? '',
+                      isSelected,
+                      isHovered,
+                    );
+                  },
                 ),
               ),
               const SizedBox(height: 8),
@@ -2056,8 +2908,16 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
       builder: (ctx) {
         bool isAuto = poState.isNumberingAuto;
         final prefixCtrl = TextEditingController(text: poState.poPrefix);
+        int displayNextNumber = poState.poNextNumber;
+        if (poState.orderNumber.startsWith(poState.poPrefix)) {
+          final suffixStr = poState.orderNumber.substring(poState.poPrefix.length);
+          final parsed = int.tryParse(suffixStr);
+          if (parsed != null) {
+            displayNextNumber = parsed;
+          }
+        }
         final nextNumCtrl = TextEditingController(
-          text: poState.poNextNumber.toString().padLeft(poState.poPadding, '0'),
+          text: displayNextNumber.toString().padLeft(poState.poPadding, '0'),
         );
         bool restartMonthly = false;
 
@@ -2346,13 +3206,17 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
                     height: 32,
                     enabled: !_isEditMode,
                     value: selectedVendor.id.isEmpty ? null : selectedVendor,
+                    textStyle: TextStyle(
+                      fontSize: 13,
+                      fontWeight: selectedVendor.id.isNotEmpty ? FontWeight.bold : FontWeight.normal,
+                      color: selectedVendor.id.isNotEmpty ? _textPrimary : _hintColor,
+                    ),
                     items: vendors,
                     hint: 'Select a Vendor',
                     showSearch: true,
                     allowClear: hasVendor && !_isEditMode,
-                    menuWidth: 480,
-                    onChanged: (v) =>
-                        notifier.updateField(vendorId: v?.id ?? ''),
+                    menuWidth: 550,
+                    onChanged: (v) => _selectVendor(v, notifier),
                     showSettings: !_isEditMode,
                     settingsLabel: 'New Vendor',
                     settingsIcon: LucideIcons.plus,
@@ -2471,14 +3335,99 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
   ) {
     showDialog(
       context: context,
-      builder: (ctx) => _AdvancedVendorSearchDialog(
+      builder: (ctx) => AdvancedVendorSearchDialog(
         vendors: vendors,
-        onSelect: (v) {
-          notifier.updateField(vendorId: v.id);
-          Navigator.pop(ctx);
-        },
+        onSelect: (v) => _selectVendor(v, notifier),
       ),
     );
+  }
+
+  void _selectVendor(Vendor? v, PurchaseOrderNotifier notifier) {
+    double rateVal = 0.0;
+    if (v?.tdsRateId != null && v!.tdsRateId!.isNotEmpty) {
+      final matchedRate = _tdsRatesList.firstWhere(
+        (r) => r['id']?.toString() == v.tdsRateId,
+        orElse: () => <String, dynamic>{},
+      );
+      if (matchedRate.isNotEmpty) {
+        rateVal = double.tryParse(matchedRate['base_rate']?.toString() ?? '0') ?? 0.0;
+      }
+    }
+
+    String? resolvedPaymentTerms = _defaultPaymentTermId;
+    if (v?.paymentTerms != null && v!.paymentTerms!.isNotEmpty) {
+      final matchingTerm = _paymentTermsList.firstWhere(
+        (t) => t['term_name'] == v.paymentTerms || t['id'] == v.paymentTerms,
+        orElse: () => <String, dynamic>{},
+      );
+      if (matchingTerm.isNotEmpty) {
+        resolvedPaymentTerms = matchingTerm['id']?.toString();
+      }
+    }
+    if (resolvedPaymentTerms == null && _paymentTermsList.isNotEmpty) {
+      final net30 = _paymentTermsList.firstWhere(
+        (t) => t['term_name'] == 'Net 30',
+        orElse: () => _paymentTermsList.first,
+      );
+      resolvedPaymentTerms = net30['id']?.toString();
+    }
+
+    notifier.updateField(
+      vendorId: v?.id ?? '',
+      destinationOfSupply: (v?.sourceOfSupply != null && v!.sourceOfSupply!.isNotEmpty)
+          ? v.sourceOfSupply!
+          : '',
+      tdsTcsType: (v?.tdsRateId != null && v!.tdsRateId!.isNotEmpty) ? 'tds' : 'none',
+      tdsTcsId: (v?.tdsRateId != null && v!.tdsRateId!.isNotEmpty) ? v.tdsRateId : '',
+      tdsTcsRate: rateVal,
+      paymentTerms: resolvedPaymentTerms,
+    );
+  }
+
+  void _toggleGstinOverlay(Vendor vendor, String activeGstin) {
+    if (_gstinOverlay != null) {
+      _closeGstinOverlay();
+      return;
+    }
+
+    final overlay = Overlay.of(context);
+    _gstinOverlay = OverlayEntry(
+      builder: (ctx) => Stack(
+        children: [
+          Positioned.fill(
+            child: GestureDetector(
+              onTap: _closeGstinOverlay,
+              child: Container(color: Colors.transparent),
+            ),
+          ),
+          CompositedTransformFollower(
+            link: _gstinLink,
+            showWhenUnlinked: false,
+            offset: const Offset(-30, 20), // Align properly above/below the GSTIN pencil
+            child: Material(
+              color: Colors.transparent,
+              child: _GstinPopover(
+                gstin: activeGstin,
+                onUpdate: (newGstin) {
+                  final updatedVendor = vendor.copyWith(gstin: newGstin);
+                  ref
+                      .read(vendorProvider.notifier)
+                      .updateVendor(vendor.id, updatedVendor);
+                  _closeGstinOverlay();
+                },
+                onCancel: _closeGstinOverlay,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+    overlay.insert(_gstinOverlay!);
+  }
+
+  void _closeGstinOverlay() {
+    _gstinOverlay?.remove();
+    _gstinOverlay = null;
   }
 
   void _showTaxPreferencesDialog(Vendor vendor) {
@@ -2502,11 +3451,19 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
               child: _ConfigureTaxPreferencesDialog(
                 initialTreatment:
                     vendor.gstTreatment ?? 'Unregistered Business',
-                onUpdate: (val, isPermanent) {
-                  final updatedVendor = vendor.copyWith(gstTreatment: val);
-                  ref
+                initialGstin: vendor.gstin ?? '',
+                onUpdate: (val, gstinVal, isPermanent) async {
+                  final updatedVendor = vendor.copyWith(
+                    gstTreatment: val,
+                    gstin: gstinVal,
+                  );
+                  // Always save to database vendors table
+                  await ref
                       .read(vendorProvider.notifier)
                       .updateVendor(vendor.id, updatedVendor);
+                  ref
+                      .read(purchaseOrderFormNotifierProvider.notifier)
+                      .updateField(forceRecalculateTaxes: true);
                   _closeGstOverlay();
                 },
                 onCancel: _closeGstOverlay,
@@ -2535,10 +3492,38 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
             link: _poLink,
             showWhenUnlinked: false,
             offset: const Offset(-20, 20),
-            child: const Material(
+            child: Material(
               color: Colors.transparent,
-              child: _OpenPurchaseOrdersPopover(
-                orders: [], // Empty state
+              child: Consumer(
+                builder: (context, ref, child) {
+                  final poState = ref.read(purchaseOrderFormNotifierProvider);
+                  if (poState.vendorId == null || poState.vendorId!.isEmpty) {
+                    return const _OpenPurchaseOrdersPopover(orders: []);
+                  }
+                  final purchaseOrdersAsync = ref.watch(
+                    purchaseOrdersProvider(
+                      PurchaseOrderFilter(vendorId: poState.vendorId),
+                    ),
+                  );
+                  return purchaseOrdersAsync.when(
+                    data: (ordersList) {
+                      final mappedOrders = ordersList.map((po) {
+                        return {
+                          'po': po.orderNumber,
+                          'date': DateFormat('dd-MM-yyyy').format(po.orderDate),
+                          'amount': NumberFormat.currency(
+                            locale: 'en_IN',
+                            symbol: '₹',
+                          ).format(po.total),
+                          'status': po.status,
+                        };
+                      }).toList();
+                      return _OpenPurchaseOrdersPopover(orders: mappedOrders);
+                    },
+                    loading: () => const _OpenPurchaseOrdersPopover(orders: []),
+                    error: (err, stack) => const _OpenPurchaseOrdersPopover(orders: []),
+                  );
+                },
               ),
             ),
           ),
@@ -2548,12 +3533,37 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
     overlay.insert(_poOverlay!);
   }
 
-  void _showVendorSidebar(Vendor vendor) {
+  void _showVendorSidebar(Vendor vendor) async {
+    if (_isVendorSidebarLoading) return;
+    if (_vendorSidebarOverlay != null) {
+      _closeVendorSidebar();
+      return;
+    }
+    _isVendorSidebarLoading = true;
     _closeVendorSidebar();
+    
+    Vendor displayVendor = vendor;
+    try {
+      final repo = ref.read(vendorRepositoryProvider);
+      final fetched = await repo.getVendorById(vendor.id);
+      if (fetched != null) {
+        displayVendor = fetched;
+      }
+    } catch (e) {
+      debugPrint('Error fetching full vendor details: $e');
+    } finally {
+      _isVendorSidebarLoading = false;
+    }
+
+    if (!mounted) return;
+
     final overlay = Overlay.of(context);
     _vendorSidebarOverlay = OverlayEntry(
-      builder: (ctx) =>
-          _VendorSidebar(vendor: vendor, onClose: _closeVendorSidebar),
+      builder: (ctx) => VendorSidebar(
+        vendor: displayVendor,
+        onClose: _closeVendorSidebar,
+        paymentTermsList: _paymentTermsList,
+      ),
     );
     overlay.insert(_vendorSidebarOverlay!);
   }
@@ -2566,13 +3576,19 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
     PurchaseOrderState poState,
     PurchaseOrderNotifier notifier,
   ) {
+    final hasAddressesInDb = (vendor.billingAddress != null && vendor.billingAddress!.isNotEmpty) ||
+        (vendor.shippingAddress != null && vendor.shippingAddress!.isNotEmpty) ||
+        (vendor.vendorAddresses != null && vendor.vendorAddresses!.isNotEmpty);
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         const SizedBox(height: 16),
         // Indented section for addresses and GST
         Padding(
-          padding: const EdgeInsets.only(left: 32 + 180 + 24), // Align with input fields
+          padding: const EdgeInsets.only(
+            left: 32 + 180 + 24,
+          ), // Align with input fields
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -2610,19 +3626,37 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
                   _buildAddressBlock(
                     title: 'BILLING ADDRESS',
                     address: vendor.billingAddress,
-                    onEdit: () =>
-                        _showAddressModal(vendor: vendor, isBilling: true),
-                    onNewAddress: () =>
-                        _showAddressModal(vendor: vendor, isBilling: true),
+                    showPencil: hasAddressesInDb,
+                    link: _billingAddressLink,
+                    onEdit: () => _showAddressDropdownList(
+                      vendor: vendor,
+                      isBilling: true,
+                      link: _billingAddressLink,
+                    ),
+                    onNewAddress: () => _showAddressModal(
+                      vendor: vendor,
+                      isBilling: true,
+                      customTitle: hasAddressesInDb ? 'Additional Address' : 'New Billing Address',
+                      isNewAddress: true,
+                    ),
                   ),
                   const SizedBox(width: 64),
                   _buildAddressBlock(
                     title: 'SHIPPING ADDRESS',
                     address: vendor.shippingAddress,
-                    onEdit: () =>
-                        _showAddressModal(vendor: vendor, isBilling: false),
-                    onNewAddress: () =>
-                        _showAddressModal(vendor: vendor, isBilling: false),
+                    showPencil: hasAddressesInDb,
+                    link: _shippingAddressLink,
+                    onEdit: () => _showAddressDropdownList(
+                      vendor: vendor,
+                      isBilling: false,
+                      link: _shippingAddressLink,
+                    ),
+                    onNewAddress: () => _showAddressModal(
+                      vendor: vendor,
+                      isBilling: false,
+                      customTitle: hasAddressesInDb ? 'Additional Address' : 'New Shipping Address',
+                      isNewAddress: true,
+                    ),
                   ),
                 ],
               ),
@@ -2644,6 +3678,7 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
                 child: SizedBox(
                   width: 320,
                   child: FormDropdown<String>(
+                    height: 36,
                     value:
                         vendor.sourceOfSupply != null &&
                             vendor.sourceOfSupply!.isNotEmpty
@@ -2651,6 +3686,11 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
                         : (_sourceOfSupplyList.isNotEmpty
                               ? _sourceOfSupplyList.first
                               : ''),
+                    textStyle: const TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.bold,
+                      color: _textPrimary,
+                    ),
                     items: _sourceOfSupplyList,
                     showSearch: true,
                     onChanged: (val) {
@@ -2672,10 +3712,15 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
                 child: SizedBox(
                   width: 320,
                   child: FormDropdown<String>(
-                    height: 32,
+                    height: 36,
                     value: poState.destinationOfSupply.isNotEmpty
                         ? poState.destinationOfSupply
                         : '[KL] - Kerala',
+                    textStyle: const TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.bold,
+                      color: _textPrimary,
+                    ),
                     items: _sourceOfSupplyList,
                     showSearch: true,
                     onChanged: (val) =>
@@ -2697,33 +3742,44 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
     required Map<String, dynamic>? address,
     required VoidCallback onEdit,
     required VoidCallback onNewAddress,
+    required bool showPencil,
+    required LayerLink link,
   }) {
     final hasAddress = address != null && address.isNotEmpty;
     final lines = <String>[];
     if (hasAddress) {
-      if (address['attention'] != null &&
-          (address['attention'] as String).isNotEmpty)
-        lines.add(address['attention']);
-      if (address['street1'] != null &&
-          (address['street1'] as String).isNotEmpty)
-        lines.add(address['street1']);
-      if (address['street2'] != null &&
-          (address['street2'] as String).isNotEmpty)
-        lines.add(address['street2']);
-      if (address['city'] != null && (address['city'] as String).isNotEmpty)
-        lines.add(address['city']);
+      final attention = address['attention'] as String? ?? '';
+      final street1 = address['street1'] as String? ?? 
+                      address['street'] as String? ?? 
+                      address['address_street'] as String? ?? 
+                      address['addressStreet'] as String? ?? '';
+      final street2 = address['street2'] as String? ?? 
+                      address['place'] as String? ?? 
+                      address['address_place'] as String? ?? 
+                      address['addressPlace'] as String? ?? '';
+      final city = address['city'] as String? ?? '';
+      final state = address['state'] as String? ?? '';
+      final zip = address['zip'] as String? ?? 
+                  address['pincode'] as String? ?? 
+                  address['zipCode'] as String? ?? '';
+      final country = address['country'] as String? ?? 
+                      address['countryRegion'] as String? ?? 
+                      address['country_region'] as String? ?? '';
+      final phone = address['phone'] as String? ?? '';
+      final fax = address['fax'] as String? ?? '';
+
+      if (attention.isNotEmpty) lines.add(attention);
+      if (street1.isNotEmpty) lines.add(street1);
+      if (street2.isNotEmpty) lines.add(street2);
+      if (city.isNotEmpty) lines.add(city);
       final stateZip = [
-        address['state'],
-        address['zip'],
-      ].where((s) => s != null && s.toString().isNotEmpty).join(' ');
+        state,
+        zip,
+      ].where((s) => s.isNotEmpty).join(' ');
       if (stateZip.isNotEmpty) lines.add(stateZip);
-      if (address['country'] != null &&
-          (address['country'] as String).isNotEmpty)
-        lines.add(address['country']);
-      if (address['phone'] != null && (address['phone'] as String).isNotEmpty)
-        lines.add('Phone: ${address['phone']}');
-      if (address['fax'] != null && (address['fax'] as String).isNotEmpty)
-        lines.add('Fax Number: ${address['fax']}');
+      if (country.isNotEmpty) lines.add(country);
+      if (phone.isNotEmpty) lines.add('Phone: $phone');
+      if (fax.isNotEmpty) lines.add('Fax Number: $fax');
     }
 
     return SizedBox(
@@ -2743,15 +3799,20 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
                   letterSpacing: 0.5,
                 ),
               ),
-              const SizedBox(width: 4),
-              InkWell(
-                onTap: onEdit,
-                child: const Icon(
-                  LucideIcons.pencil,
-                  size: 11,
-                  color: Color(0xFF9CA3AF),
+              if (showPencil) ...[
+                const SizedBox(width: 4),
+                CompositedTransformTarget(
+                  link: link,
+                  child: InkWell(
+                    onTap: onEdit,
+                    child: const Icon(
+                      LucideIcons.pencil,
+                      size: 11,
+                      color: Color(0xFF9CA3AF),
+                    ),
+                  ),
                 ),
-              ),
+              ],
             ],
           ),
           const SizedBox(height: 6),
@@ -2805,6 +3866,513 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
     );
   }
 
+  void _showAddressDropdownList({
+    required Vendor vendor,
+    required bool isBilling,
+    required LayerLink link,
+  }) {
+    _closeAddressDropdownOverlay();
+    final allAddresses = _getAllVendorAddresses(vendor);
+    
+    _addressDropdownOverlay = OverlayEntry(
+      builder: (ctx) {
+        return GestureDetector(
+          behavior: HitTestBehavior.translucent,
+          onTap: _closeAddressDropdownOverlay,
+          child: Stack(
+            children: [
+              const Positioned.fill(
+                child: SizedBox.expand(),
+              ),
+              CompositedTransformFollower(
+                link: link,
+                showWhenUnlinked: false,
+                targetAnchor: Alignment.bottomLeft,
+                followerAnchor: Alignment.topLeft,
+                offset: const Offset(0, 4),
+                child: GestureDetector(
+                  onTap: () {},
+                  child: Material(
+                    elevation: 8,
+                    borderRadius: BorderRadius.circular(6),
+                    color: Colors.white,
+                    child: Container(
+                      width: 340,
+                      constraints: const BoxConstraints(maxHeight: 320),
+                      decoration: BoxDecoration(
+                        border: Border.all(color: const Color(0xFFE5E7EB)),
+                        borderRadius: BorderRadius.circular(6),
+                        color: Colors.white,
+                      ),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Flexible(
+                            child: ListView.separated(
+                              shrinkWrap: true,
+                              padding: const EdgeInsets.all(8),
+                              itemCount: allAddresses.length,
+                              separatorBuilder: (_, __) => const SizedBox(height: 8),
+                              itemBuilder: (ctx, i) {
+                                final addr = allAddresses[i];
+                                return _buildAddressDropdownItem(
+                                  vendor: vendor,
+                                  address: addr,
+                                  isBilling: isBilling,
+                                );
+                              },
+                            ),
+                          ),
+                          const Divider(height: 1, color: Color(0xFFE5E7EB)),
+                          InkWell(
+                            onTap: () {
+                              _closeAddressDropdownOverlay();
+                              _showAddressModal(
+                                vendor: vendor,
+                                isBilling: isBilling,
+                                customTitle: isBilling ? 'Billing Address' : 'Shipping Address',
+                                isNewAddress: true,
+                              );
+                            },
+                            child: Container(
+                              height: 40,
+                              alignment: Alignment.center,
+                              color: Colors.white,
+                              child: const Row(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
+                                  Icon(LucideIcons.plus, size: 14, color: Color(0xFF2563EB)),
+                                  SizedBox(width: 6),
+                                  Text(
+                                    'Add New Address',
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      color: Color(0xFF2563EB),
+                                      fontWeight: FontWeight.w500,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+    Overlay.of(context).insert(_addressDropdownOverlay!);
+  }
+
+  void _closeAddressDropdownOverlay() {
+    _addressDropdownOverlay?.remove();
+    _addressDropdownOverlay = null;
+  }
+
+  Map<String, dynamic> _normalizeAddress(Map<String, dynamic> address) {
+    return {
+      'attention': address['attention']?.toString() ?? '',
+      'street1': (address['street1'] ?? address['street'] ?? address['address_street'] ?? address['addressStreet'] ?? '').toString(),
+      'street2': (address['street2'] ?? address['place'] ?? address['address_place'] ?? address['addressPlace'] ?? '').toString(),
+      'city': address['city']?.toString() ?? '',
+      'state': address['state']?.toString() ?? '',
+      'zip': (address['zip'] ?? address['pincode'] ?? address['zipCode'] ?? '').toString(),
+      'country': (address['country'] ?? address['countryRegion'] ?? address['country_region'] ?? '').toString(),
+      'phone': address['phone']?.toString() ?? '',
+      'fax': address['fax']?.toString() ?? '',
+      if (address['id'] != null) 'id': address['id'].toString(),
+    };
+  }
+
+  bool _areAddressesEqual(Map<String, dynamic> a, Map<String, dynamic> b) {
+    String norm(dynamic val) => (val?.toString() ?? '').trim().toLowerCase();
+    
+    final streetA = norm(a['street1'] ?? a['street'] ?? a['address_street']);
+    final streetB = norm(b['street1'] ?? b['street'] ?? b['address_street']);
+    if (streetA != streetB) return false;
+    
+    final placeA = norm(a['street2'] ?? a['place'] ?? a['address_place'] ?? a['street_2']);
+    final placeB = norm(b['street2'] ?? b['place'] ?? b['address_place'] ?? b['street_2']);
+    if (placeA != placeB) return false;
+    
+    if (norm(a['city']) != norm(b['city'])) return false;
+    if (norm(a['state']) != norm(b['state'])) return false;
+    
+    final zipA = norm(a['zip'] ?? a['pincode']);
+    final zipB = norm(b['zip'] ?? b['pincode']);
+    if (zipA != zipB) return false;
+    
+    final countryA = norm(a['country'] ?? a['countryRegion'] ?? a['country_region']);
+    final countryB = norm(b['country'] ?? b['countryRegion'] ?? b['country_region']);
+    if (countryA != countryB) return false;
+    
+    if (norm(a['phone']) != norm(b['phone'])) return false;
+    if (norm(a['attention']) != norm(b['attention'])) return false;
+    
+    return true;
+  }
+
+  Widget _buildAddressDropdownItem({
+    required Vendor vendor,
+    required Map<String, dynamic> address,
+    required bool isBilling,
+  }) {
+    final attention = address['attention'] as String? ?? '';
+    final street1 = address['street1'] as String? ?? 
+                    address['street'] as String? ?? 
+                    address['address_street'] as String? ?? 
+                    address['addressStreet'] as String? ?? '';
+    final street2 = address['street2'] as String? ?? 
+                    address['place'] as String? ?? 
+                    address['address_place'] as String? ?? 
+                    address['addressPlace'] as String? ?? '';
+    final city = address['city'] as String? ?? '';
+    final state = address['state'] as String? ?? '';
+    final zip = address['zip'] as String? ?? 
+                address['pincode'] as String? ?? 
+                address['zipCode'] as String? ?? '';
+    final country = address['country'] as String? ?? 
+                    address['countryRegion'] as String? ?? 
+                    address['country_region'] as String? ?? '';
+    final phone = address['phone'] as String? ?? '';
+
+    final activeAddress = isBilling ? vendor.billingAddress : vendor.shippingAddress;
+    final isSelected = activeAddress != null && _areAddressesEqual(activeAddress, address);
+
+    final lines = <String>[
+      if (street1.isNotEmpty) street1,
+      if (street2.isNotEmpty) street2,
+      [city, state, zip].where((s) => s.isNotEmpty).join(', '),
+      if (country.isNotEmpty) country,
+      if (phone.isNotEmpty) 'Phone: $phone',
+    ];
+
+    final bool isAddrBilling = address['is_default_billing'] == true ||
+        address['isDefaultBilling'] == true ||
+        address['address_type'] == 'billing' ||
+        address['addressType'] == 'billing';
+    final bool isAddrShipping = address['is_default_shipping'] == true ||
+        address['isDefaultShipping'] == true ||
+        address['address_type'] == 'shipping' ||
+        address['addressType'] == 'shipping';
+
+    bool canEdit = true;
+    if (isBilling) {
+      if (isAddrShipping && !isAddrBilling) {
+        canEdit = false;
+      }
+    } else {
+      if (isAddrBilling && !isAddrShipping) {
+        canEdit = false;
+      }
+    }
+
+    bool isHovered = false;
+    return StatefulBuilder(
+      builder: (ctx, setSt) {
+        return MouseRegion(
+          onEnter: (_) => setSt(() => isHovered = true),
+          onExit: (_) => setSt(() => isHovered = false),
+          child: GestureDetector(
+            onTap: () async {
+              _closeAddressDropdownOverlay();
+              final updatedAddresses = _updateVendorAddressesDefaultFlags(
+                vendor: vendor,
+                selectedAddr: address,
+                isBilling: isBilling,
+              );
+              final normalizedAddr = _normalizeAddress(address);
+              final updated = isBilling
+                  ? vendor.copyWith(
+                      billingAddress: normalizedAddr,
+                      vendorAddresses: updatedAddresses,
+                    )
+                  : vendor.copyWith(
+                      shippingAddress: normalizedAddr,
+                      vendorAddresses: updatedAddresses,
+                    );
+              try {
+                ref
+                    .read(vendorProvider.notifier)
+                    .updateVendorLocally(vendor.id, updated);
+                await ref
+                    .read(vendorProvider.notifier)
+                    .updateVendor(vendor.id, updated);
+                if (mounted) {
+                  ZerpaiToast.success(context, 'Vendor address updated');
+                }
+              } catch (e) {
+                ref
+                    .read(vendorProvider.notifier)
+                    .updateVendorLocally(vendor.id, vendor);
+                if (mounted) {
+                  ZerpaiToast.error(context, 'Failed to update address: $e');
+                }
+              }
+            },
+            child: Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: isHovered
+                    ? const Color(0xFF3B82F6)
+                    : (isSelected ? const Color(0xFFEFF6FF) : Colors.white),
+                border: Border.all(
+                  color: isHovered
+                      ? const Color(0xFF3B82F6)
+                      : (isSelected ? const Color(0xFF3B82F6) : const Color(0xFFE5E7EB)),
+                ),
+                borderRadius: BorderRadius.circular(6),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Expanded(
+                        child: Text(
+                          attention.isNotEmpty
+                              ? attention
+                              : (isBilling ? 'Billing Address' : 'Shipping Address'),
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            color: isHovered ? Colors.white : (isSelected ? const Color(0xFF2563EB) : const Color(0xFF1F2937)),
+                          ),
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          if (isHovered && canEdit)
+                            GestureDetector(
+                              onTap: () {
+                                _closeAddressDropdownOverlay();
+                                _showAddressModal(
+                                  vendor: vendor,
+                                  isBilling: isBilling,
+                                  initialAddress: address,
+                                  customTitle: isBilling ? 'Billing Address' : 'Shipping Address',
+                                );
+                              },
+                              child: Icon(
+                                LucideIcons.pencil,
+                                size: 13,
+                                color: isHovered ? Colors.white : const Color(0xFF6B7280),
+                              ),
+                            ),
+                            // Selection indicator checkCircle removed per user request
+                        ],
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  ...lines.map(
+                    (l) => Text(
+                      l,
+                      style: TextStyle(
+                        fontSize: 11,
+                        color: isHovered ? Colors.white.withValues(alpha: 0.9) : const Color(0xFF4B5563),
+                        height: 1.4,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  List<Map<String, dynamic>> _updateVendorAddressesDefaultFlags({
+    required Vendor vendor,
+    required Map<String, dynamic> selectedAddr,
+    required bool isBilling,
+  }) {
+    final currentList = vendor.vendorAddresses ?? [];
+    bool found = false;
+    final newList = currentList.map((addr) {
+      final isMatch = _areAddressesEqual(addr, selectedAddr);
+      final updatedAddr = Map<String, dynamic>.from(addr);
+      
+      // 1. Update default flags
+      if (isMatch) {
+        found = true;
+        if (isBilling) {
+          updatedAddr['is_default_billing'] = true;
+          updatedAddr['isDefaultBilling'] = true;
+        } else {
+          updatedAddr['is_default_shipping'] = true;
+          updatedAddr['isDefaultShipping'] = true;
+        }
+      } else {
+        if (isBilling) {
+          updatedAddr['is_default_billing'] = false;
+          updatedAddr['isDefaultBilling'] = false;
+        } else {
+          updatedAddr['is_default_shipping'] = false;
+          updatedAddr['isDefaultShipping'] = false;
+        }
+      }
+
+      // 2. Resolve address_type based on the final default flags
+      final billingFlag = updatedAddr['is_default_billing'] == true || updatedAddr['isDefaultBilling'] == true;
+      final shippingFlag = updatedAddr['is_default_shipping'] == true || updatedAddr['isDefaultShipping'] == true;
+      if (billingFlag && shippingFlag) {
+        updatedAddr['address_type'] = isBilling ? 'billing' : 'shipping';
+        updatedAddr['addressType'] = isBilling ? 'billing' : 'shipping';
+      } else if (billingFlag) {
+        updatedAddr['address_type'] = 'billing';
+        updatedAddr['addressType'] = 'billing';
+      } else if (shippingFlag) {
+        updatedAddr['address_type'] = 'shipping';
+        updatedAddr['addressType'] = 'shipping';
+      } else {
+        updatedAddr['address_type'] = 'additional';
+        updatedAddr['addressType'] = 'additional';
+      }
+
+      return updatedAddr;
+    }).toList();
+
+    if (!found) {
+      final newAddr = {
+        ...selectedAddr,
+        'is_default_billing': isBilling,
+        'isDefaultBilling': isBilling,
+        'is_default_shipping': !isBilling,
+        'isDefaultShipping': !isBilling,
+        'address_type': isBilling ? 'billing' : 'shipping',
+        'addressType': isBilling ? 'billing' : 'shipping',
+      };
+      newList.add(newAddr);
+    }
+    return newList;
+  }
+
+  List<AccountNode> _buildNestedAccountsList(List<AccountNode> accounts) {
+    final List<AccountNode> nested = [];
+    final Map<String, List<AccountNode>> grouped = {};
+    for (var acc in accounts) {
+      grouped.putIfAbsent(acc.accountType, () => []).add(acc);
+    }
+
+    for (var entry in grouped.entries) {
+      final type = entry.key;
+      final typeAccounts = entry.value;
+      nested.add(AccountNode(
+        id: 'header_$type',
+        systemAccountName: type,
+        userAccountName: type,
+        name: type,
+        accountGroup: 'Expenses',
+        accountType: type,
+        isSystem: false,
+        isDeletable: false,
+        isActive: false,
+        parentId: null,
+      ));
+
+      final accountMap = {for (var a in typeAccounts) a.id: a};
+      final rootNodes = typeAccounts
+          .where((a) => a.parentId == null || !accountMap.containsKey(a.parentId))
+          .toList();
+
+      void addNode(AccountNode node) {
+        nested.add(node);
+        final children = typeAccounts.where((a) => a.parentId == node.id).toList();
+        for (var child in children) {
+          addNode(child);
+        }
+      }
+
+      for (var root in rootNodes) {
+        addNode(root);
+      }
+    }
+    return nested;
+  }
+
+  int _getAccountDepth(AccountNode node, List<AccountNode> accounts) {
+    int depth = 0;
+    AccountNode? current = node;
+    final accountMap = {for (var a in accounts) a.id: a};
+    while (current?.parentId != null && accountMap.containsKey(current!.parentId)) {
+      depth++;
+      current = accountMap[current.parentId];
+    }
+    return depth;
+  }
+
+  List<Map<String, dynamic>> _getAllVendorAddresses(Vendor vendor) {
+    final list = <Map<String, dynamic>>[];
+    if (vendor.vendorAddresses != null && vendor.vendorAddresses!.isNotEmpty) {
+      for (final addr in vendor.vendorAddresses!) {
+        final mapped = Map<String, dynamic>.from(addr);
+        if (mapped['is_default_billing'] == null && mapped['isDefaultBilling'] != null) {
+          mapped['is_default_billing'] = mapped['isDefaultBilling'];
+        }
+        if (mapped['is_default_shipping'] == null && mapped['isDefaultShipping'] != null) {
+          mapped['is_default_shipping'] = mapped['isDefaultShipping'];
+        }
+        if (mapped['isDefaultBilling'] == null && mapped['is_default_billing'] != null) {
+          mapped['isDefaultBilling'] = mapped['is_default_billing'];
+        }
+        if (mapped['isDefaultShipping'] == null && mapped['is_default_shipping'] != null) {
+          mapped['isDefaultShipping'] = mapped['is_default_shipping'];
+        }
+        list.add(mapped);
+      }
+    } else {
+      if (vendor.billingAddress != null && vendor.billingAddress!.isNotEmpty) {
+        final Map<String, dynamic> billing = Map<String, dynamic>.from(vendor.billingAddress!);
+        billing['is_default_billing'] = true;
+        billing['isDefaultBilling'] = true;
+        billing['address_type'] = 'billing';
+        list.add(billing);
+      }
+      if (vendor.shippingAddress != null && vendor.shippingAddress!.isNotEmpty) {
+        final Map<String, dynamic> shipping = Map<String, dynamic>.from(vendor.shippingAddress!);
+        shipping['is_default_shipping'] = true;
+        shipping['isDefaultShipping'] = true;
+        shipping['address_type'] = 'shipping';
+        list.add(shipping);
+      }
+    }
+
+    final uniqueList = <Map<String, dynamic>>[];
+    for (final addr in list) {
+      bool exists = false;
+      for (final existing in uniqueList) {
+        if (_areAddressesEqual(addr, existing)) {
+          exists = true;
+          if (addr['is_default_billing'] == true || addr['isDefaultBilling'] == true) {
+            existing['is_default_billing'] = true;
+            existing['isDefaultBilling'] = true;
+          }
+          if (addr['is_default_shipping'] == true || addr['isDefaultShipping'] == true) {
+            existing['is_default_shipping'] = true;
+            existing['isDefaultShipping'] = true;
+          }
+          break;
+        }
+      }
+      if (!exists) {
+        uniqueList.add(addr);
+      }
+    }
+    return uniqueList;
+  }
+
   Widget _buildGstRow(Vendor vendor) {
     final gstTreatment = vendor.gstTreatment ?? 'Unregistered Business';
     return Column(
@@ -2855,10 +4423,16 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
                 ),
               ),
               const SizedBox(width: 6),
-              const Icon(
-                LucideIcons.pencil,
-                size: 11,
-                color: Color(0xFF2563EB),
+              CompositedTransformTarget(
+                link: _gstinLink,
+                child: InkWell(
+                  onTap: () => _toggleGstinOverlay(vendor, vendor.gstin!),
+                  child: const Icon(
+                    LucideIcons.pencil,
+                    size: 11,
+                    color: Color(0xFF2563EB),
+                  ),
+                ),
               ),
             ],
           ),
@@ -2904,47 +4478,49 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
                   ),
                 )
               : warehouseAsync.hasError
-                  ? Container(
-                      height: 32,
-                      decoration: BoxDecoration(
-                        border: Border.all(
-                          color: Colors.red.withValues(alpha: 0.3),
-                        ),
-                        borderRadius: BorderRadius.circular(3),
-                        color: Colors.red.withValues(alpha: 0.05),
-                      ),
-                      alignment: Alignment.centerLeft,
-                      padding: const EdgeInsets.symmetric(horizontal: 10),
-                      child: Text(
-                        'Error loading data: ${warehouseAsync.error}',
-                        style: const TextStyle(fontSize: 12, color: Colors.red),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    )
-                  : FormDropdown<WarehouseModel>(
-                      height: 32,
-                      value: wh.id.isEmpty ? null : wh,
-                      items: liveWarehouses,
-                      hint: liveWarehouses.isEmpty
-                          ? 'No warehouses found'
-                          : 'Select Warehouse',
-                      showSearch: true,
-                      displayStringForValue: (w) => w.name,
-                      searchStringForValue: (w) =>
-                          '${w.name} ${w.city ?? ''} ${w.state ?? ''} ${w.addressStreet1 ?? ''}',
-                      itemBuilder: (w, isSelected, isHovered) =>
-                          _buildWarehouseDropdownItem(w, isSelected, isHovered),
-                      onChanged: (w) {
-                        notifier.updateField(
-                          deliveryWarehouseId: w?.id ?? '',
-                          deliveryAddressName: w?.name ?? '',
-                        );
-                        _deliveryNameCtrl.text = w?.name ?? '';
-                      },
-                      borderRadius: BorderRadius.circular(4),
-                      border: Border.all(color: _fieldBorder),
+              ? Container(
+                  height: 32,
+                  decoration: BoxDecoration(
+                    border: Border.all(
+                      color: Colors.red.withValues(alpha: 0.3),
                     ),
+                    borderRadius: BorderRadius.circular(3),
+                    color: Colors.red.withValues(alpha: 0.05),
+                  ),
+                  alignment: Alignment.centerLeft,
+                  padding: const EdgeInsets.symmetric(horizontal: 10),
+                  child: Text(
+                    'Error loading data: ${warehouseAsync.error}',
+                    style: const TextStyle(fontSize: 12, color: Colors.red),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                )
+              : FormDropdown<WarehouseModel>(
+                  height: 32,
+                  itemHeight: 56.0,
+                  itemEstimatedHeight: 56.0,
+                  value: wh.id.isEmpty ? null : wh,
+                  items: liveWarehouses,
+                  hint: liveWarehouses.isEmpty
+                      ? 'No warehouses found'
+                      : 'Select Warehouse',
+                  showSearch: true,
+                  displayStringForValue: (w) => w.name,
+                  searchStringForValue: (w) =>
+                      '${w.name} ${w.city ?? ''} ${w.state ?? ''} ${w.addressStreet1 ?? ''}',
+                  itemBuilder: (w, isSelected, isHovered) =>
+                      _buildWarehouseDropdownItem(w, isSelected, isHovered),
+                  onChanged: (w) {
+                    notifier.updateField(
+                      deliveryWarehouseId: w?.id ?? '',
+                      deliveryAddressName: w?.name ?? '',
+                    );
+                    _deliveryNameCtrl.text = w?.name ?? '';
+                  },
+                  borderRadius: BorderRadius.circular(4),
+                  border: Border.all(color: _fieldBorder),
+                ),
           if (wh.id.isNotEmpty) ...[
             const SizedBox(height: 14),
             _warehouseAddressCard(wh, notifier, liveWarehouses, poState),
@@ -2959,19 +4535,62 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          FormDropdown<SalesCustomer>(
-            value: cust.id.isEmpty ? null : cust,
-            items: customers,
-            hint: 'Select Customer',
-            showSearch: true,
-            displayStringForValue: (c) => c.displayName,
-            onChanged: (c) =>
-                notifier.updateField(deliveryCustomerId: c?.id ?? ''),
+          Row(
+            children: [
+              SizedBox(
+                width: 320,
+                child: FormDropdown<SalesCustomer>(
+                  height: 32,
+                  value: cust.id.isEmpty ? null : cust,
+                  items: customers,
+                  hint: 'Select Customer',
+                  showSearch: true,
+                  displayStringForValue: (c) => c.displayName,
+                  onChanged: (c) =>
+                      notifier.updateField(deliveryCustomerId: c?.id ?? ''),
+                  borderRadius: const BorderRadius.only(
+                    topLeft: Radius.circular(4),
+                    bottomLeft: Radius.circular(4),
+                  ),
+                  showRightBorder: false,
+                  border: Border.all(color: _fieldBorder),
+                ),
+              ),
+              Container(
+                height: 32,
+                width: 32,
+                decoration: const BoxDecoration(
+                  color: Color(0xFF10B981),
+                  borderRadius: BorderRadius.only(
+                    topRight: Radius.circular(4),
+                    bottomRight: Radius.circular(4),
+                  ),
+                ),
+                child: IconButton(
+                  padding: EdgeInsets.zero,
+                  icon: const Icon(
+                    LucideIcons.search,
+                    color: Colors.white,
+                    size: 18,
+                  ),
+                  onPressed: () => _showAdvancedCustomerSearch(customers),
+                ),
+              ),
+            ],
           ),
           if (cust.id.isNotEmpty) ...[
             const SizedBox(height: 10),
             _customerAddressCard(cust, notifier, liveWarehouses, poState),
           ],
+          const SizedBox(height: 16),
+          const Text(
+            'Stock on Hand will not be affected only in case of dropshipments. Selecting the Customer option in the Deliver To field of a normal purchase order will have an effect on your stock level',
+            style: TextStyle(
+              fontSize: 13,
+              color: Color(0xFF6B7280), // grey-500
+              height: 1.4,
+            ),
+          ),
         ],
       );
     }
@@ -2996,7 +4615,7 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
 
     final lines = <_AddrLine>[
       if (wh.city != null && wh.city!.isNotEmpty)
-        _AddrLine(wh.city!, isBold: true),
+        _AddrLine(wh.city!, isBold: false),
       if ((wh.addressStreet1 ?? '').isNotEmpty || (wh.state ?? '').isNotEmpty)
         _AddrLine(
           [
@@ -3022,8 +4641,8 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
             onChanged: (v) => notifier.updateField(deliveryAddressName: v),
             style: const TextStyle(
               fontSize: 13,
-              fontWeight: FontWeight.bold,
               color: _textPrimary,
+              fontWeight: FontWeight.bold,
             ),
             decoration: InputDecoration(
               isDense: true,
@@ -3084,6 +4703,23 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
     );
   }
 
+  void _showAdvancedCustomerSearch(List<SalesCustomer> customers) {
+    showGeneralDialog(
+      context: context,
+      barrierDismissible: true,
+      barrierLabel: 'Advanced Customer Search',
+      barrierColor: Colors.black.withValues(alpha: 0.4),
+      transitionDuration: const Duration(milliseconds: 200),
+      pageBuilder: (ctx, _, __) => AdvancedCustomerSearchDialog(
+        customers: customers,
+        onSelect: (c) {
+          final notifier = ref.read(purchaseOrderFormNotifierProvider.notifier);
+          notifier.updateField(deliveryCustomerId: c.id);
+        },
+      ),
+    );
+  }
+
   // ─── Customer address card ──────────────────────────────────────────────────
   Widget _customerAddressCard(
     SalesCustomer cust,
@@ -3091,81 +4727,163 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
     List<WarehouseModel> allWarehouses,
     PurchaseOrderState poState,
   ) {
-    const addrColor = Color(0xFF1A73C8);
-    const addrDark = Color(0xFF1A3A5C);
+    final countries = ref.watch(countriesProvider(null)).valueOrNull ?? [];
+
+    // Resolve shipping country
+    final shippingCountryMap = countries.firstWhere(
+      (item) =>
+          item['id'] == cust.shippingAddressCountryId ||
+          item['shortCode'] == cust.shippingAddressCountryId,
+      orElse: () => <String, String>{},
+    );
+    final shippingCountryName =
+        shippingCountryMap['name'] ?? cust.shippingAddressCountryId;
+
+    // Resolve shipping state
+    final shippingStates =
+        (cust.shippingAddressCountryId != null &&
+            cust.shippingAddressCountryId!.isNotEmpty)
+        ? (ref.watch(statesProvider(cust.shippingAddressCountryId!)).valueOrNull ?? [])
+        : [];
+    final shippingStateMap = shippingStates
+        .where(
+          (item) =>
+              item['id'] == cust.shippingAddressStateId ||
+              item['code'] == cust.shippingAddressStateId,
+        )
+        .firstOrNull;
+    final shippingStateName = shippingStateMap != null
+        ? shippingStateMap['name']
+        : cust.shippingAddressStateId;
+
     final lines = <_AddrLine>[
+      if ((cust.displayName).isNotEmpty)
+        _AddrLine(cust.displayName, isBold: true),
       if ((cust.shippingAddressStreet1 ?? '').isNotEmpty)
-        _AddrLine(cust.shippingAddressStreet1!, isBold: true),
+        _AddrLine(cust.shippingAddressStreet1!),
+      if ((cust.shippingAddressStreet2 ?? '').isNotEmpty)
+        _AddrLine(cust.shippingAddressStreet2!),
       if ((cust.shippingAddressCity ?? '').isNotEmpty)
         _AddrLine(cust.shippingAddressCity!),
-      if ((cust.shippingAddressStateId ?? '').isNotEmpty)
-        _AddrLine(cust.shippingAddressStateId!),
+      if ((shippingStateName ?? '').isNotEmpty)
+        _AddrLine(shippingStateName!),
       if ((cust.shippingAddressZip ?? '').isNotEmpty)
         _AddrLine(cust.shippingAddressZip!),
-      if ((cust.phone ?? '').isNotEmpty) _AddrLine(cust.phone!, isPhone: true),
+      if ((shippingCountryName ?? '').isNotEmpty)
+        _AddrLine(shippingCountryName!),
+      if ((cust.phone ?? '').isNotEmpty)
+        _AddrLine('Phone: ${cust.phone!}', isPhone: true),
     ];
+
+    // Find the currently selected warehouse location in the dropdown
+    final selectedWh = allWarehouses.firstWhere(
+      (w) => w.id == poState.deliveryWarehouseId,
+      orElse: () => allWarehouses.isNotEmpty
+          ? allWarehouses.first
+          : WarehouseModel(id: '', name: 'Not selected', countryRegion: ''),
+    );
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        _HoverableField(
-          builder: (isHovered) => TextFormField(
-            initialValue: cust.displayName,
-            style: const TextStyle(
-              fontSize: 13,
-              fontWeight: FontWeight.bold,
-              color: _textPrimary,
+        const SizedBox(height: 8),
+        Row(
+          children: [
+            const Text(
+              'SHIPPING ADDRESS',
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+                color: Color(0xFF4B5563), // grey-600
+                letterSpacing: 0.5,
+              ),
             ),
-            decoration: InputDecoration(
-              isDense: true,
-              contentPadding: const EdgeInsets.symmetric(
-                horizontal: 10,
-                vertical: 9,
+            const SizedBox(width: 6),
+            GestureDetector(
+              onTap: () {
+                _showAddressModal(cust: cust, isBilling: false);
+              },
+              child: const Icon(
+                Icons.edit_outlined,
+                size: 14,
+                color: Color(0xFF6B7280), // grey-500
               ),
-              enabledBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(3),
-                borderSide: BorderSide(
-                  color: isHovered ? _linkBlue : _fieldBorder,
-                ),
-              ),
-              focusedBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(3),
-                borderSide: const BorderSide(color: _linkBlue, width: 1.5),
-              ),
-              fillColor: _bgWhite,
-              filled: true,
             ),
-          ),
+          ],
         ),
-        const SizedBox(height: 10),
+        const SizedBox(height: 8),
         ...lines.map(
           (line) => Padding(
-            padding: const EdgeInsets.only(bottom: 3),
+            padding: const EdgeInsets.only(bottom: 4),
             child: Text(
               line.text,
               style: TextStyle(
                 fontSize: 13,
-                height: 1.5,
-                color: line.isPhone
-                    ? _labelColor
-                    : (line.isBold ? addrDark : addrColor),
-                fontWeight: line.isBold ? FontWeight.w600 : FontWeight.normal,
+                height: 1.4,
+                color: line.isBold ? const Color(0xFF111827) : const Color(0xFF374151),
+                fontWeight: line.isBold ? FontWeight.bold : FontWeight.normal,
               ),
             ),
           ),
         ),
-        const SizedBox(height: 12),
-        CompositedTransformTarget(
-          link: _deliveryChangeLink,
-          child: GestureDetector(
-            onTap: () => _showDeliveryPopover(allWarehouses, poState, notifier),
-            child: const Text(
-              'Change destination to deliver',
-              style: TextStyle(
-                color: _linkBlue,
-                fontSize: 13,
-                fontWeight: FontWeight.w500,
-              ),
-            ),
+        const SizedBox(height: 18),
+        const Text(
+          'Select the location to be updated',
+          style: TextStyle(
+            fontSize: 13,
+            fontWeight: FontWeight.w500,
+            color: Color(0xFF374151),
+          ),
+        ),
+        const SizedBox(height: 6),
+        SizedBox(
+          width: 320,
+          child: FormDropdown<WarehouseModel>(
+            height: 32,
+            value: selectedWh.id.isEmpty ? null : selectedWh,
+            items: allWarehouses,
+            hint: 'Select the location to be updated',
+            displayStringForValue: (w) => '${w.name} (warehouse)',
+            menuWidth: 320,
+            itemBuilder: (w, isSelected, isHovered) {
+              Color bg = Colors.transparent;
+              Color textColor = const Color(0xFF111827); // black text
+              if (isHovered) {
+                bg = const Color(0xFF0052CC); // blue background
+                textColor = Colors.white; // white text
+              } else if (isSelected) {
+                bg = Colors.transparent;
+                textColor = const Color(0xFF111827); // black text
+              }
+              return Container(
+                height: 40,
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+                color: bg,
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        '${w.name} (warehouse)',
+                        style: TextStyle(
+                          fontSize: 13,
+                          color: textColor,
+                          fontWeight: isSelected ? FontWeight.w500 : FontWeight.normal,
+                        ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  ],
+                ),
+              );
+            },
+            onChanged: (w) {
+              notifier.updateField(
+                deliveryWarehouseId: w?.id ?? '',
+              );
+            },
+            borderRadius: BorderRadius.circular(4),
+            border: Border.all(color: _fieldBorder),
           ),
         ),
       ],
@@ -3193,12 +4911,12 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
           child: Stack(
             children: [
               const SizedBox.expand(),
-          CompositedTransformFollower(
-            link: _deliveryChangeLink,
-            showWhenUnlinked: false,
-            targetAnchor: Alignment.bottomLeft,
-            followerAnchor: Alignment.topLeft,
-            offset: const Offset(0, 4),
+              CompositedTransformFollower(
+                link: _deliveryChangeLink,
+                showWhenUnlinked: false,
+                targetAnchor: Alignment.bottomLeft,
+                followerAnchor: Alignment.topLeft,
+                offset: const Offset(0, 4),
                 child: GestureDetector(
                   onTap: () {},
                   child: Material(
@@ -3308,38 +5026,6 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
                               },
                             ),
                           ),
-                          const Divider(height: 1, color: Color(0xFFE0E0E0)),
-                          // + New Address
-                          Padding(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 10,
-                              vertical: 8,
-                            ),
-                            child: GestureDetector(
-                              onTap: () {
-                                _closeDeliveryOverlay();
-                                _showAddressModal();
-                              },
-                              child: Row(
-                                children: const [
-                                  Icon(
-                                    Icons.add_circle_outline,
-                                    size: 15,
-                                    color: _linkBlue,
-                                  ),
-                                  SizedBox(width: 4),
-                                  Text(
-                                    'New Address',
-                                    style: TextStyle(
-                                      color: _linkBlue,
-                                      fontSize: 13,
-                                      fontWeight: FontWeight.w500,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ),
                         ],
                       ),
                     ),
@@ -3424,8 +5110,10 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
                                 color: hov
                                     ? Colors.white
                                     : (isSelected
-                                        ? Colors.black
-                                        : (line.isBold ? primaryCol : secondaryCol)),
+                                          ? Colors.black
+                                          : (line.isBold
+                                                ? primaryCol
+                                                : secondaryCol)),
                                 fontWeight: line.isBold
                                     ? FontWeight.w700
                                     : FontWeight.normal,
@@ -3435,33 +5123,7 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
                           .toList(),
                     ),
                   ),
-                  if (!isSelected) ...[
-                    GestureDetector(
-                      onTap: () {
-                        _closeDeliveryOverlay();
-                        _showAddressModal(wh: w);
-                      },
-                      child: const Padding(
-                        padding: EdgeInsets.only(left: 6),
-                        child: Icon(
-                          Icons.edit_outlined,
-                          size: 14,
-                          color: Color(0xFF666666),
-                        ),
-                      ),
-                    ),
-                    GestureDetector(
-                      onTap: () {},
-                      child: const Padding(
-                        padding: EdgeInsets.only(left: 4),
-                        child: Icon(
-                          Icons.delete_outline,
-                          size: 14,
-                          color: Color(0xFF666666),
-                        ),
-                      ),
-                    ),
-                  ],
+                  // Edit and delete icons removed
                 ],
               ),
             ),
@@ -3528,7 +5190,10 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
             children: [
               Expanded(
                 child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 8,
+                  ),
                   decoration: BoxDecoration(
                     color: const Color(0xFFF9FAFB),
                     borderRadius: const BorderRadius.only(
@@ -3589,15 +5254,26 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
                           ),
                           onSelected: (val) {
                             setState(() {
-                              if (val == 'stock') _showStockInfo = !_showStockInfo;
-                              if (val == 'recent') _showRecentTransactions = !_showRecentTransactions;
-                              if (val == 'pricelist') _showPriceList = !_showPriceList;
+                              if (val == 'stock')
+                                _showStockInfo = !_showStockInfo;
+                              if (val == 'recent')
+                                _showRecentTransactions =
+                                    !_showRecentTransactions;
+                              if (val == 'pricelist')
+                                _showPriceList = !_showPriceList;
                               if (val == 'hide_all') {
-                                final allHidden = poState.items.asMap().keys.every((i) => _hiddenDetails.contains(i));
+                                final allHidden = poState.items
+                                    .asMap()
+                                    .keys
+                                    .every((i) => _hiddenDetails.contains(i));
                                 if (allHidden) {
                                   _hiddenDetails.clear();
                                 } else {
-                                  for (int i = 0; i < poState.items.length; i++) {
+                                  for (
+                                    int i = 0;
+                                    i < poState.items.length;
+                                    i++
+                                  ) {
                                     _hiddenDetails.add(i);
                                   }
                                 }
@@ -3605,14 +5281,18 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
                             });
                           },
                           itemBuilder: (_) {
-                            final allHidden = poState.items.asMap().keys.every((i) => _hiddenDetails.contains(i));
+                            final allHidden = poState.items.asMap().keys.every(
+                              (i) => _hiddenDetails.contains(i),
+                            );
                             return [
                               PopupMenuItem(
                                 value: 'stock',
                                 padding: EdgeInsets.zero,
                                 height: 40,
                                 child: _HoverableToggleMenuItem(
-                                  _showStockInfo ? 'Hide Available Stock' : 'Show Available Stock',
+                                  _showStockInfo
+                                      ? 'Hide Available Stock'
+                                      : 'Show Available Stock',
                                   _showStockInfo,
                                 ),
                               ),
@@ -3621,7 +5301,9 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
                                 padding: EdgeInsets.zero,
                                 height: 40,
                                 child: _HoverableToggleMenuItem(
-                                  _showRecentTransactions ? 'Hide Recent Transactions' : 'Show Recent Transactions',
+                                  _showRecentTransactions
+                                      ? 'Hide Recent Transactions'
+                                      : 'Show Recent Transactions',
                                   _showRecentTransactions,
                                 ),
                               ),
@@ -3630,7 +5312,9 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
                                 padding: EdgeInsets.zero,
                                 height: 40,
                                 child: _HoverableToggleMenuItem(
-                                  _showPriceList ? 'Hide Price List' : 'Show Price List',
+                                  _showPriceList
+                                      ? 'Hide Price List'
+                                      : 'Show Price List',
                                   _showPriceList,
                                 ),
                               ),
@@ -3639,14 +5323,19 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
                                 padding: EdgeInsets.zero,
                                 height: 40,
                                 child: _HoverableToggleMenuItem(
-                                  allHidden ? 'Show All Additional Information' : 'Hide All Additional Information',
+                                  allHidden
+                                      ? 'Show All Additional Information'
+                                      : 'Hide All Additional Information',
                                   !allHidden,
                                 ),
                               ),
                             ];
                           },
                           child: Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 4,
+                              vertical: 4,
+                            ),
                             decoration: BoxDecoration(
                               color: const Color(0xFFF3F4F6),
                               borderRadius: BorderRadius.circular(4),
@@ -3655,8 +5344,16 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
                             child: const Row(
                               mainAxisSize: MainAxisSize.min,
                               children: [
-                                Icon(LucideIcons.settings, size: 16, color: Color(0xFF4B5563)),
-                                Icon(Icons.arrow_drop_down, size: 16, color: Color(0xFF4B5563)),
+                                Icon(
+                                  LucideIcons.settings,
+                                  size: 16,
+                                  color: Color(0xFF4B5563),
+                                ),
+                                Icon(
+                                  Icons.arrow_drop_down,
+                                  size: 16,
+                                  color: Color(0xFF4B5563),
+                                ),
                               ],
                             ),
                           ),
@@ -3675,7 +5372,10 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
             children: [
               Expanded(
                 child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 12,
+                  ),
                   decoration: BoxDecoration(
                     color: Colors.blue.shade50.withValues(alpha: 0.4),
                     borderRadius: const BorderRadius.only(
@@ -3693,17 +5393,8 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
                         onTap: () {
                           showDialog(
                             context: context,
-                            builder: (context) => _buildUpdateAccountDialog(availableAccounts),
-                          );
-                        },
-                      ),
-                      const SizedBox(width: 10),
-                      _buildBulkButton(
-                        'Update Discount',
-                        onTap: () {
-                          showDialog(
-                            context: context,
-                            builder: (context) => _buildUpdateDiscountDialog(),
+                            builder: (context) =>
+                                _buildUpdateAccountDialog(availableAccounts),
                           );
                         },
                       ),
@@ -3751,11 +5442,18 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
                             child: Transform.scale(
                               scale: 0.85,
                               child: Checkbox(
-                                value: _selectedRows.length == poState.items.length && poState.items.isNotEmpty,
+                                value:
+                                    _selectedRows.length ==
+                                        poState.items.length &&
+                                    poState.items.isNotEmpty,
                                 onChanged: (v) {
                                   setState(() {
                                     if (v == true) {
-                                      for (int i = 0; i < poState.items.length; i++) {
+                                      for (
+                                        int i = 0;
+                                        i < poState.items.length;
+                                        i++
+                                      ) {
                                         _selectedRows.add(i);
                                       }
                                     } else {
@@ -3763,8 +5461,12 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
                                     }
                                   });
                                 },
-                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(4)),
-                                side: const BorderSide(color: Color(0xFFD1D5DB)),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(4),
+                                ),
+                                side: const BorderSide(
+                                  color: Color(0xFFD1D5DB),
+                                ),
                                 activeColor: const Color(0xFF2563EB),
                               ),
                             ),
@@ -3789,7 +5491,8 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
                             isSearchVisible: _showSearchItemDetails,
                             onToggle: () {
                               setState(() {
-                                _showSearchItemDetails = !_showSearchItemDetails;
+                                _showSearchItemDetails =
+                                    !_showSearchItemDetails;
                                 if (!_showSearchItemDetails) {
                                   _itemDetailsSearchCtrl.clear();
                                   _itemDetailsSearchQuery = '';
@@ -3803,7 +5506,10 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
                       Expanded(
                         flex: 5,
                         child: Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 10,
+                          ),
                           child: const Text(
                             'ACCOUNT',
                             style: TextStyle(
@@ -3818,7 +5524,10 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
                       Expanded(
                         flex: 5,
                         child: Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 10,
+                          ),
                           child: const Text(
                             'QUANTITY',
                             textAlign: TextAlign.right,
@@ -3834,7 +5543,10 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
                       Expanded(
                         flex: 5,
                         child: Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 10,
+                          ),
                           child: Row(
                             mainAxisAlignment: MainAxisAlignment.end,
                             children: [
@@ -3848,12 +5560,16 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
                               ),
                               const SizedBox(width: 4),
                               ZTooltip(
-                                message: 'You can perform basic calculations directly in this field using parentheses ( ) and arithmetic operators: + - / *',
+                                message:
+                                    'You can perform basic calculations directly in this field using parentheses ( ) and arithmetic operators: + - / *',
                                 child: SvgPicture.string(
                                   '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="16" height="20" x="4" y="2" rx="2"/><line x1="8" x2="16" y1="6" y2="6"/><line x1="16" x2="16" y1="14" y2="18"/><path d="M16 10h.01"/><path d="M12 10h.01"/><path d="M8 10h.01"/><path d="M12 14h.01"/><path d="M8 14h.01"/><path d="M12 18h.01"/><path d="M8 18h.01"/></svg>',
                                   width: 13,
                                   height: 13,
-                                  colorFilter: const ColorFilter.mode(Color(0xFF0088FF), BlendMode.srcIn),
+                                  colorFilter: const ColorFilter.mode(
+                                    Color(0xFF0088FF),
+                                    BlendMode.srcIn,
+                                  ),
                                 ),
                               ),
                             ],
@@ -3865,7 +5581,10 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
                         Expanded(
                           flex: 5,
                           child: Padding(
-                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 10,
+                            ),
                             child: Row(
                               mainAxisAlignment: MainAxisAlignment.end,
                               children: [
@@ -3877,8 +5596,6 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
                                     color: Color(0xFF6B7280),
                                   ),
                                 ),
-                                const SizedBox(width: 4),
-                                Icon(Icons.info_outline, size: 12, color: _hintColor.withValues(alpha: 0.7)),
                               ],
                             ),
                           ),
@@ -3886,24 +5603,38 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
                       ],
                       _vLine(),
                       Expanded(
-                        flex: 5,
+                        flex: 6,
                         child: Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 10,
+                          ),
                           child: Row(
-                            mainAxisAlignment: MainAxisAlignment.end,
+                            mainAxisAlignment: MainAxisAlignment.start,
                             children: [
-                              const Text(
-                                'TAX',
-                                style: TextStyle(
-                                  fontSize: 11,
-                                  fontWeight: FontWeight.w700,
-                                  color: Color(0xFF6B7280),
+                              Flexible(
+                                child: Text(
+                                  poState.isReverseCharge
+                                      ? 'TAX ( REVERSE CHARGE )'
+                                      : 'TAX',
+                                  overflow: TextOverflow.ellipsis,
+                                  maxLines: 1,
+                                  style: const TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w700,
+                                    color: Color(0xFF6B7280),
+                                  ),
                                 ),
                               ),
                               const SizedBox(width: 4),
                               ZTooltip(
-                                message: 'Applicable tax for the items. You can select a tax rate from the list.',
-                                child: const Icon(LucideIcons.helpCircle, size: 14, color: Color(0xFF9CA3AF)),
+                                message:
+                                    'Applicable tax for the items. You can select a tax rate from the list.',
+                                child: const Icon(
+                                  LucideIcons.helpCircle,
+                                  size: 14,
+                                  color: Color(0xFF9CA3AF),
+                                ),
                               ),
                             ],
                           ),
@@ -3913,7 +5644,10 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
                       Expanded(
                         flex: 4,
                         child: Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 10,
+                          ),
                           child: const Text(
                             'AMOUNT',
                             textAlign: TextAlign.right,
@@ -3949,7 +5683,8 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
               if (newIndex > oldIndex) newIndex -= 1;
               notifier.reorderItems(oldIndex, newIndex);
               setState(() {
-                if (oldIndex < _rowControllers.length && newIndex <= _rowControllers.length) {
+                if (oldIndex < _rowControllers.length &&
+                    newIndex <= _rowControllers.length) {
                   final ctrl = _rowControllers.removeAt(oldIndex);
                   _rowControllers.insert(newIndex, ctrl);
                 }
@@ -4016,7 +5751,11 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
                   children: [
                     GestureDetector(
                       onTap: () {
-                        _addRowController(initialQty: 1.0, initialRate: 0.0, initialDiscount: 0.0);
+                        _addRowController(
+                          initialQty: 1.0,
+                          initialRate: 0.0,
+                          initialDiscount: 0.0,
+                        );
                         notifier.addItemRow();
                       },
                       child: const Padding(
@@ -4024,22 +5763,38 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
                         child: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            Icon(Icons.add_circle_outline, size: 14, color: Color(0xFF2563EB)),
+                            Icon(
+                              Icons.add_circle_outline,
+                              size: 14,
+                              color: Color(0xFF2563EB),
+                            ),
                             SizedBox(width: 6),
                             Text(
                               'Add New Row',
-                              style: TextStyle(fontSize: 12, color: Color(0xFF374151), fontWeight: FontWeight.w600),
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: Color(0xFF374151),
+                                fontWeight: FontWeight.w600,
+                              ),
                             ),
                           ],
                         ),
                       ),
                     ),
-                    Container(width: 1, height: 20, color: const Color(0xFFE5E7EB)),
+                    Container(
+                      width: 1,
+                      height: 20,
+                      color: const Color(0xFFE5E7EB),
+                    ),
                     GestureDetector(
                       onTap: () => _toggleAddRowDropdown(notifier),
                       child: const Padding(
                         padding: EdgeInsets.symmetric(horizontal: 6),
-                        child: Icon(Icons.keyboard_arrow_down, size: 16, color: Color(0xFF6B7280)),
+                        child: Icon(
+                          Icons.keyboard_arrow_down,
+                          size: 16,
+                          color: Color(0xFF6B7280),
+                        ),
                       ),
                     ),
                   ],
@@ -4050,151 +5805,113 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
             _tableActionBtn(
               icon: Icons.add_circle_outline,
               label: 'Add Items in Bulk',
-              onTap: () => _showBulkAddModal(allItems),
+              onTap: () {
+                showDialog(
+                  context: context,
+                  builder: (context) => BulkItemsDialog(
+                    products: allItems,
+                    onItemsSelected: (selectedItems) {
+                      final List<PurchaseOrderItem> newItems = [];
+                      PriceList? pl;
+                      if (_selectedPriceListId != null) {
+                        try {
+                          final activePriceLists = _getCombinedPriceLists();
+                          pl = activePriceLists.firstWhere((p) => p.id == _selectedPriceListId);
+                        } catch (_) {}
+                      }
+
+                      selectedItems.forEach((item, quantity) {
+                        double rate = item.costPrice ?? 0.0;
+                        double discountVal = 0.0;
+                        String? plId;
+
+                        if (pl != null) {
+                          rate = pl.calculatePrice(
+                            item.id ?? '',
+                            item.costPrice ?? 0.0,
+                            quantity: quantity.toDouble(),
+                          );
+                          plId = pl.id;
+                          
+                          final override = pl.itemRates?.firstWhere(
+                            (r) => r.itemId == item.id,
+                            orElse: () => const PriceListItemRate(itemId: ''),
+                          );
+                          if (override != null && override.itemId.isNotEmpty) {
+                            if (override.discountPercentage != null) {
+                              discountVal = override.discountPercentage!;
+                            }
+                          }
+                        }
+
+                        bool isInterstate = false;
+                        if (poState.vendorId != null && poState.vendorId!.isNotEmpty) {
+                          try {
+                            final vendorsState = ref.read(vendorProvider);
+                            final selectedVendor = vendorsState.vendors.firstWhere(
+                              (v) => v.id == poState.vendorId,
+                              orElse: () => Vendor(id: '', displayName: ''),
+                            );
+                            if (selectedVendor.id.isNotEmpty &&
+                                selectedVendor.sourceOfSupply != null &&
+                                selectedVendor.sourceOfSupply!.isNotEmpty &&
+                                poState.destinationOfSupply.isNotEmpty) {
+                              final srcKL = selectedVendor.sourceOfSupply!.toLowerCase().contains('kerala');
+                              final destKL = poState.destinationOfSupply.toLowerCase().contains('kerala');
+                              isInterstate = !srcKL && !destKL;
+                            }
+                          } catch (_) {}
+                        }
+
+                        final taxId = isInterstate ? item.interStateTaxId : item.intraStateTaxId;
+                        String? taxName = isInterstate ? item.interStateTaxName : item.intraStateTaxName;
+                        double taxRate = 0.0;
+                        if (taxId != null && taxId.isNotEmpty) {
+                          try {
+                            final itemsState = ref.read(itemsControllerProvider);
+                            final matchingTax = itemsState.taxRates.firstWhere(
+                              (t) => t.id == taxId,
+                              orElse: () => itemsState.taxGroups.firstWhere(
+                                (tg) => tg.id == taxId,
+                                orElse: () => TaxRate(id: '', taxName: '', taxRate: 0.0),
+                              ),
+                            );
+                            if (matchingTax.id.isNotEmpty) {
+                              taxName = matchingTax.taxName;
+                              taxRate = matchingTax.taxRate;
+                            }
+                          } catch (_) {}
+                        }
+
+                        newItems.add(
+                          PurchaseOrderItem(
+                            productId: item.id ?? '',
+                            productName: item.productName,
+                            quantity: quantity.toDouble(),
+                            rate: rate,
+                            discount: discountVal,
+                            discountType: 'percentage',
+                            priceListId: plId,
+                            amount: rate * quantity,
+                            hsnCode: item.hsnCode,
+                            taxId: taxId,
+                            taxName: taxName,
+                            taxRate: taxRate,
+                            taxAmount: (rate * quantity - discountVal) * taxRate / 100,
+                          ),
+                        );
+                      });
+                      notifier.addItemsInBulk(newItems);
+                    },
+                  ),
+                );
+              },
             ),
           ],
         ),
       ],
     );
   }
-
-  Widget _buildUpdateDiscountDialog() {
-    String discountType = 'percentage';
-    final controller = TextEditingController();
-
-    return Dialog(
-      backgroundColor: Colors.white,
-      alignment: Alignment.topCenter,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-      insetPadding: const EdgeInsets.symmetric(horizontal: 40, vertical: 0),
-      child: StatefulBuilder(
-        builder: (context, setModalState) {
-          return SizedBox(
-            width: 600,
-            height: 320,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(24, 16, 16, 16),
-                  child: Row(
-                    children: [
-                      const Text(
-                        'Bulk Update Line Items',
-                        style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: Color(0xFF111827), fontFamily: 'Inter'),
-                      ),
-                      const Spacer(),
-                      IconButton(
-                        icon: const Icon(LucideIcons.x, size: 16, color: Color(0xFFEF4444)),
-                        padding: EdgeInsets.zero,
-                        constraints: const BoxConstraints(),
-                        onPressed: () => context.pop(),
-                      ),
-                    ],
-                  ),
-                ),
-                const Divider(height: 1, color: Color(0xFFE5E7EB)),
-                Expanded(
-                  child: Padding(
-                    padding: const EdgeInsets.all(24),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          children: [
-                            Expanded(
-                              child: _zRadio('Percentage (%)', 'percentage', discountType, (v) => setModalState(() => discountType = v)),
-                            ),
-                            Expanded(
-                              child: _zRadio('Flat (₹)', 'fixed', discountType, (v) => setModalState(() => discountType = v)),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 16),
-                        Container(
-                          height: 32,
-                          decoration: BoxDecoration(border: Border.all(color: const Color(0xFFE5E7EB)), borderRadius: BorderRadius.circular(4)),
-                          child: Row(
-                            children: [
-                              Expanded(
-                                child: TextField(
-                                  controller: controller,
-                                  textAlign: TextAlign.right,
-                                  decoration: const InputDecoration(
-                                    border: InputBorder.none,
-                                    contentPadding: EdgeInsets.symmetric(horizontal: 12),
-                                    hintText: '0',
-                                  ),
-                                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                                ),
-                              ),
-                              Container(
-                                width: 40,
-                                height: 32,
-                                alignment: Alignment.center,
-                                decoration: const BoxDecoration(
-                                  border: Border(left: BorderSide(color: Color(0xFFE5E7EB))),
-                                  color: Color(0xFFF9FAFB),
-                                ),
-                                child: Text(discountType == 'percentage' ? '%' : '₹', style: const TextStyle(color: Color(0xFF6B7280))),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-                const Divider(height: 1, color: Color(0xFFE5E7EB)),
-                Padding(
-                  padding: const EdgeInsets.all(16),
-                  child: Row(
-                    children: [
-                      ElevatedButton(
-                        onPressed: () {
-                          final notifier = ref.read(purchaseOrderFormNotifierProvider.notifier);
-                          final currentState = ref.read(purchaseOrderFormNotifierProvider);
-                          final discVal = double.tryParse(controller.text) ?? 0;
-                          for (int i = 0; i < currentState.items.length; i++) {
-                            final item = currentState.items[i];
-                            if (item.productId.isNotEmpty && !item.isHeader) {
-                              notifier.updateItem(i, item.copyWith(discount: discVal, discountType: discountType));
-                            }
-                          }
-                          setState(() { _bulkMode = false; _selectedRows.clear(); });
-                          context.pop();
-                        },
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: const Color(0xFF10B981),
-                          foregroundColor: Colors.white,
-                          elevation: 0,
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(4)),
-                          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-                        ),
-                        child: const Text('Update'),
-                      ),
-                      const SizedBox(width: 8),
-                      OutlinedButton(
-                        onPressed: () => context.pop(),
-                        style: OutlinedButton.styleFrom(
-                          foregroundColor: const Color(0xFF374151),
-                          side: const BorderSide(color: Color(0xFFD1D5DB)),
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(4)),
-                          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-                        ),
-                        child: const Text('Cancel'),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          );
-        },
-      ),
-    );
-  }
-
 
 
   Widget _buildItemRow(
@@ -4214,18 +5931,54 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
         ),
       );
     }
+
     final ctrl = _rowControllers[index];
+    if (!ctrl.qtyFocus.hasFocus) {
+      final String stateQtyStr = item.quantity == 0 ? '' : (item.quantity % 1 == 0 ? item.quantity.toInt().toString() : item.quantity.toString());
+      if (ctrl.qtyCtrl.text != stateQtyStr) {
+        ctrl.qtyCtrl.text = stateQtyStr;
+      }
+    }
+    if (!ctrl.rateFocus.hasFocus) {
+      final String stateRateStr = item.rate == 0 ? '' : (item.rate % 1 == 0 ? item.rate.toInt().toString() : item.rate.toStringAsFixed(2));
+      if (ctrl.rateCtrl.text != stateRateStr) {
+        ctrl.rateCtrl.text = stateRateStr;
+      }
+    }
+    if (!ctrl.discountFocus.hasFocus) {
+      final String stateDiscountStr = item.discount == 0 ? '' : item.discount.toStringAsFixed(2);
+      if (ctrl.discountCtrl.text != stateDiscountStr) {
+        ctrl.discountCtrl.text = stateDiscountStr;
+      }
+    }
+
+    final vendors = ref.watch(vendorProvider).vendors;
+    final selectedVendor = vendors.firstWhere(
+      (v) => v.id == poState.vendorId,
+      orElse: () => Vendor(id: '', displayName: ''),
+    );
+    final isUnregistered = selectedVendor.id.isNotEmpty &&
+        (selectedVendor.gstTreatment == null ||
+            selectedVendor.gstTreatment!.toLowerCase().contains('unregistered') ||
+            selectedVendor.gstTreatment! == 'Unregistered Business');
     final notifier = ref.read(purchaseOrderFormNotifierProvider.notifier);
-    final activePriceLists = ref.watch(activePriceListsProvider)
+    final activePriceLists = ref
+        .watch(activePriceListsProvider)
         .where((pl) => pl.transactionType.toLowerCase() == 'purchase')
         .toList();
 
     final currentPriceListId = item.priceListId;
-    final currentPriceList = activePriceLists.where((pl) => pl.id == currentPriceListId).firstOrNull;
+    final currentPriceList = activePriceLists
+        .where((pl) => pl.id == currentPriceListId)
+        .firstOrNull;
     bool notIncluded = false;
     if (currentPriceList != null && item.productId.isNotEmpty) {
       if (currentPriceList.priceListType == 'individual_items') {
-        notIncluded = !(currentPriceList.itemRates?.any((r) => r.itemId == item.productId) ?? false);
+        notIncluded =
+            !(currentPriceList.itemRates?.any(
+                  (r) => r.itemId == item.productId,
+                ) ??
+                false);
       }
     } else if (currentPriceListId != null && item.productId.isNotEmpty) {
       notIncluded = true;
@@ -4276,7 +6029,10 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
                   ),
                   Expanded(
                     child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 6,
+                      ),
                       child: TextField(
                         controller: _headerTextControllers[index],
                         onChanged: (v) => notifier.updateHeaderText(index, v),
@@ -4287,7 +6043,10 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
                         ),
                         decoration: InputDecoration(
                           hintText: 'Add New Header',
-                          hintStyle: const TextStyle(color: _hintColor, fontSize: 13),
+                          hintStyle: const TextStyle(
+                            color: _hintColor,
+                            fontSize: 13,
+                          ),
                           border: OutlineInputBorder(
                             borderRadius: BorderRadius.circular(3),
                             borderSide: const BorderSide(color: _fieldBorder),
@@ -4298,7 +6057,9 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
                           ),
                           focusedBorder: OutlineInputBorder(
                             borderRadius: BorderRadius.circular(3),
-                            borderSide: const BorderSide(color: Color(0xFF0088FF)),
+                            borderSide: const BorderSide(
+                              color: Color(0xFF0088FF),
+                            ),
                           ),
                           contentPadding: const EdgeInsets.symmetric(
                             horizontal: 12,
@@ -4337,10 +6098,18 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
       );
     }
 
-    // ── Non-header row — outside-border pattern ──
-    return Column(
-      key: ValueKey('po_item_col_$index'),
-      mainAxisSize: MainAxisSize.min,
+    return StatefulBuilder(
+      key: ValueKey('po_item_row_sb_$index'),
+      builder: (context, localState) {
+        final bool isRowHovered = _hoveredRows.contains(index) || _activeMenuRowIndex == index;
+
+        // ── Non-header row — outside-border pattern ──
+        return MouseRegion(
+          key: ValueKey('po_item_row_$index'),
+          onEnter: (_) => localState(() => _hoveredRows.add(index)),
+          onExit: (_) => localState(() => _hoveredRows.remove(index)),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
       children: [
         Row(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -4348,11 +6117,14 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
             // ── Bordered content ──
             Expanded(
               child: Container(
-                decoration: const BoxDecoration(
+                decoration: BoxDecoration(
                   color: _bgWhite,
                   border: Border(
-                    left: BorderSide(color: _borderCol),
-                    right: BorderSide(color: _borderCol),
+                    left: const BorderSide(color: _borderCol),
+                    right: const BorderSide(color: _borderCol),
+                    bottom: _hiddenDetails.contains(index)
+                        ? const BorderSide(color: _borderCol)
+                        : BorderSide.none,
                   ),
                 ),
                 child: IntrinsicHeight(
@@ -4379,9 +6151,12 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
                                 shape: RoundedRectangleBorder(
                                   borderRadius: BorderRadius.circular(4),
                                 ),
-                                side: const BorderSide(color: Color(0xFFD1D5DB)),
+                                side: const BorderSide(
+                                  color: Color(0xFFD1D5DB),
+                                ),
                                 activeColor: const Color(0xFF2563EB),
-                                materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                materialTapTargetSize:
+                                    MaterialTapTargetSize.shrinkWrap,
                                 visualDensity: VisualDensity.compact,
                               ),
                             ),
@@ -4440,68 +6215,133 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
                                       child: FormDropdown<Item>(
                                         value: null,
                                         height: 32,
-                                        hint: 'Type or click to select an item.',
+                                        hint:
+                                            'Type or click to select an item.',
                                         hideBorderDefault: true,
+                                        itemEstimatedHeight: 48,
+                                        maxVisibleItems: 5,
+                                        menuWidth: 420,
                                         items: allItems.take(20).toList(),
-                                        displayStringForValue: (i) => i.productName,
+                                        displayStringForValue: (i) =>
+                                            i.productName,
                                         onSearch: (query) async {
                                           if (query.length < 2) return [];
                                           return await ref
-                                              .read(itemsControllerProvider.notifier)
+                                              .read(
+                                                itemsControllerProvider
+                                                    .notifier,
+                                              )
                                               .searchProductsNoState(query);
                                         },
-                                        itemBuilder: (i, isSelected, isHovered) =>
-                                            _buildStandardLookupRow(
-                                              i.productName,
+                                        itemBuilder:
+                                            (
+                                              i,
                                               isSelected,
                                               isHovered,
-                                              sublabel: i.costPrice != null
-                                                  ? 'Purchase Rate: ₹${i.costPrice!.toStringAsFixed(2)}'
-                                                  : null,
+                                            ) => Container(
+                                              decoration: BoxDecoration(
+                                                border: Border(
+                                                  bottom: BorderSide(
+                                                    color: isHovered || isSelected
+                                                        ? Colors.transparent
+                                                        : const Color(0xFFE5E7EB),
+                                                    width: 1.0,
+                                                  ),
+                                                ),
+                                              ),
+                                              child: _buildStandardLookupRow(
+                                                i.productName,
+                                                isSelected,
+                                                isHovered,
+                                                sublabel: i.costPrice != null
+                                                    ? 'Purchase Rate: ₹${i.costPrice!.toStringAsFixed(2)}'
+                                                    : null,
+                                              ),
                                             ),
                                         onChanged: (i) async {
                                           if (i == null) return;
 
+                                          final dupIdx = poState.items.indexWhere((r) => r.productId == i.id);
+                                          if (dupIdx != -1) {
+                                            ZerpaiToast.error(
+                                              context,
+                                              "Item '${i.productName}' is already selected in row ${dupIdx + 1}.",
+                                            );
+                                            return;
+                                          }
+
                                           int targetIndex = index;
-                                          if (index > 0 && poState.items[index - 1].productId.isEmpty) {
-                                            _rowControllers[index - 1].dispose();
+                                          if (index > 0 &&
+                                              poState
+                                                  .items[index - 1]
+                                                  .productId
+                                                  .isEmpty) {
+                                            _rowControllers[index - 1]
+                                                .dispose();
                                             _rowControllers.removeAt(index - 1);
                                             notifier.removeItemRow(index - 1);
                                             targetIndex = index - 1;
                                           }
 
-                                          final targetCtrl = _rowControllers[targetIndex];
-                                          targetCtrl.nameCtrl.text = i.productName;
-                                          targetCtrl.qtyCtrl.text = '1.00';
-                                          targetCtrl.rateCtrl.text =
-                                              (i.costPrice ?? 0.0) % 1 == 0
-                                                  ? (i.costPrice ?? 0.0).toInt().toString()
-                                                  : (i.costPrice ?? 0.0).toStringAsFixed(2);
-                                          targetCtrl.discountCtrl.text = '0.00';
-                                          targetCtrl.descCtrl.text = i.purchaseDescription ?? '';
+                                          final targetCtrl =
+                                               _rowControllers[targetIndex];
+                                           targetCtrl.nameCtrl.text =
+                                               i.productName;
+                                           targetCtrl.qtyCtrl.text = '';
+                                           double discountVal = 0.0;
+                                           double? priceListRate;
+                                           if (_selectedPriceListId != null) {
+                                             try {
+                                               final activePriceLists = _getCombinedPriceLists();
+                                               final pl = activePriceLists.firstWhere((p) => p.id == _selectedPriceListId);
+                                               final override = pl.itemRates?.firstWhere(
+                                                 (r) => r.itemId == i.id,
+                                                 orElse: () => const PriceListItemRate(itemId: ''),
+                                               );
+                                               if (override != null && override.itemId.isNotEmpty) {
+                                                 if (override.discountPercentage != null) {
+                                                   discountVal = override.discountPercentage!;
+                                                 }
+                                               }
+                                               priceListRate = pl.calculatePrice(
+                                                 i.id ?? '',
+                                                 i.costPrice ?? 0.0,
+                                               );
+                                             } catch (_) {}
+                                           }
+                                           final finalRate = priceListRate ?? (i.costPrice ?? 0.0);
+                                           targetCtrl.rateCtrl.text =
+                                               finalRate % 1 == 0
+                                               ? finalRate.toInt().toString()
+                                               : finalRate.toStringAsFixed(2);
+                                           targetCtrl.discountCtrl.text = discountVal.toStringAsFixed(2);
+                                           targetCtrl.descCtrl.text =
+                                               i.purchaseDescription ?? '';
 
-                                          await notifier.selectProductForItem(
-                                            targetIndex,
-                                            i,
-                                            poState.warehouseId ?? '',
-                                          );
-                                          
-                                          if (_selectedPriceListId != null) {
-                                            final currentState = ref.read(purchaseOrderFormNotifierProvider);
-                                            final updatedItem = currentState.items[targetIndex];
-                                            final pl = activePriceLists.where((p) => p.id == _selectedPriceListId).firstOrNull;
-                                            if (pl != null) {
-                                              final newRate = pl.calculatePrice(i.id ?? '', i.costPrice ?? 0.0, quantity: 1.0);
-                                              targetCtrl.rateCtrl.text = newRate.toStringAsFixed(2);
-                                              notifier.updateItem(
-                                                targetIndex,
-                                                updatedItem.copyWith(
-                                                  priceListId: _selectedPriceListId,
-                                                  rate: newRate,
-                                                ),
-                                              );
-                                            }
-                                          }
+                                           await notifier.selectProductForItem(
+                                             targetIndex,
+                                             i,
+                                             item.warehouseId ?? poState.warehouseId ?? '',
+                                           );
+
+                                           if (_selectedPriceListId != null) {
+                                             try {
+                                               final activePriceLists = _getCombinedPriceLists();
+                                               final pl = activePriceLists.firstWhere((p) => p.id == _selectedPriceListId);
+                                               final currentItems = ref.read(purchaseOrderFormNotifierProvider).items;
+                                               if (targetIndex >= 0 && targetIndex < currentItems.length) {
+                                                 notifier.updateItem(
+                                                   targetIndex,
+                                                   currentItems[targetIndex].copyWith(
+                                                     rate: finalRate,
+                                                     priceListId: pl.id,
+                                                     discount: discountVal,
+                                                     discountType: 'percentage',
+                                                   ),
+                                                 );
+                                               }
+                                             } catch (_) {}
+                                           }
                                         },
                                       ),
                                     ),
@@ -4520,12 +6360,14 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
                                       ),
                                     );
                                     return Column(
-                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
                                       mainAxisSize: MainAxisSize.min,
                                       children: [
                                         // Top row: image + name + ⋯ + ×
                                         Row(
-                                          crossAxisAlignment: CrossAxisAlignment.start,
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
                                           children: [
                                             // Image thumbnail (32×32)
                                             Container(
@@ -4533,21 +6375,37 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
                                               height: 32,
                                               decoration: BoxDecoration(
                                                 color: const Color(0xFFF3F4F6),
-                                                border: Border.all(color: _borderCol),
-                                                borderRadius: BorderRadius.circular(4),
+                                                border: Border.all(
+                                                  color: _borderCol,
+                                                ),
+                                                borderRadius:
+                                                    BorderRadius.circular(4),
                                               ),
-                                              child: selectedItem.primaryImageUrl != null &&
-                                                      selectedItem.primaryImageUrl!.isNotEmpty
+                                              child:
+                                                  selectedItem.primaryImageUrl !=
+                                                          null &&
+                                                      selectedItem
+                                                          .primaryImageUrl!
+                                                          .isNotEmpty
                                                   ? ClipRRect(
-                                                      borderRadius: BorderRadius.circular(4),
+                                                      borderRadius:
+                                                          BorderRadius.circular(
+                                                            4,
+                                                          ),
                                                       child: Image.network(
-                                                        selectedItem.primaryImageUrl!,
+                                                        selectedItem
+                                                            .primaryImageUrl!,
                                                         fit: BoxFit.cover,
-                                                        errorBuilder: (_, __, ___) => const Icon(
-                                                          LucideIcons.image,
-                                                          size: 16,
-                                                          color: _hintColor,
-                                                        ),
+                                                        errorBuilder:
+                                                            (
+                                                              _,
+                                                              __,
+                                                              ___,
+                                                            ) => const Icon(
+                                                              LucideIcons.image,
+                                                              size: 16,
+                                                              color: _hintColor,
+                                                            ),
                                                       ),
                                                     )
                                                   : const Icon(
@@ -4559,90 +6417,187 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
                                             const SizedBox(width: 8),
                                             Expanded(
                                               child: Column(
-                                                crossAxisAlignment: CrossAxisAlignment.start,
+                                                crossAxisAlignment:
+                                                    CrossAxisAlignment.start,
                                                 mainAxisSize: MainAxisSize.min,
                                                 children: [
                                                   // Name row
                                                   Row(
-                                                    crossAxisAlignment: CrossAxisAlignment.center,
+                                                    crossAxisAlignment:
+                                                        CrossAxisAlignment
+                                                            .center,
                                                     children: [
                                                       Expanded(
                                                         child: Text(
-                                                          item.productName ?? '',
+                                                          item.productName ??
+                                                              '',
                                                           style: const TextStyle(
                                                             fontSize: 13,
-                                                            fontWeight: FontWeight.w600,
+                                                            fontWeight:
+                                                                FontWeight.w600,
                                                             color: _textPrimary,
                                                           ),
-                                                          overflow: TextOverflow.ellipsis,
+                                                          overflow: TextOverflow
+                                                              .ellipsis,
                                                         ),
                                                       ),
                                                       // ⋯ menu
                                                       Theme(
-                                                        data: Theme.of(context).copyWith(hoverColor: Colors.transparent),
+                                                        data: Theme.of(context)
+                                                            .copyWith(
+                                                              hoverColor: Colors
+                                                                  .transparent,
+                                                            ),
                                                         child: PopupMenuButton<String>(
-                                                          tooltip: 'Show more actions',
-                                                          padding: EdgeInsets.zero,
-                                                          offset: const Offset(0, 30),
+                                                          onOpened: () => setState(() => _activeMenuRowIndex = index),
+                                                          onCanceled: () => setState(() => _activeMenuRowIndex = null),
+                                                          tooltip:
+                                                              'Show more actions',
+                                                          padding:
+                                                              EdgeInsets.zero,
+                                                          offset: const Offset(
+                                                            0,
+                                                            30,
+                                                          ),
                                                           shape: RoundedRectangleBorder(
-                                                            borderRadius: BorderRadius.circular(8),
+                                                            borderRadius:
+                                                                BorderRadius.circular(
+                                                                  8,
+                                                                ),
                                                           ),
                                                           onSelected: (v) {
+                                                            setState(() => _activeMenuRowIndex = null);
                                                             if (v == 'edit') {
                                                               final selectedItem = allItems.firstWhere(
-                                                                (i) => i.id == item.productId,
+                                                                (i) =>
+                                                                    i.id ==
+                                                                    item.productId,
                                                                 orElse: () => Item(
-                                                                  productName: item.productName ?? '',
-                                                                  itemCode: item.itemCode ?? '',
-                                                                  type: item.productType ?? 'goods',
+                                                                  productName:
+                                                                      item.productName ??
+                                                                      '',
+                                                                  itemCode:
+                                                                      item.itemCode ??
+                                                                      '',
+                                                                  type:
+                                                                      item.productType ??
+                                                                      'goods',
                                                                   unitId: '',
                                                                 ),
                                                               );
                                                               showDialog(
-                                                                context: context,
+                                                                context:
+                                                                    context,
                                                                 builder: (ctx) => SalesItemQuickEditDialog(
-                                                                  item: selectedItem,
-                                                                  onUpdated: (newItem) {
-                                                                    setState(() {
-                                                                      notifier.selectProductForItem(
-                                                                        index,
-                                                                        newItem,
-                                                                        poState.warehouseId ?? '',
-                                                                      );
-                                                                      ctrl.rateCtrl.text = newItem.costPrice?.toString() ?? '0';
-                                                                    });
-                                                                  },
+                                                                  item:
+                                                                      selectedItem,
+                                                                  onUpdated: (newItem) async {
+                                                                     await notifier.selectProductForItem(
+                                                                       index,
+                                                                       newItem,
+                                                                       item.warehouseId ??
+                                                                           poState.warehouseId ??
+                                                                           '',
+                                                                     );
+                                                                     double discountVal = 0.0;
+                                                                     double? priceListRate;
+                                                                     if (_selectedPriceListId != null) {
+                                                                       try {
+                                                                         final activePriceLists = _getCombinedPriceLists();
+                                                                         final pl = activePriceLists.firstWhere((p) => p.id == _selectedPriceListId);
+                                                                         final override = pl.itemRates?.firstWhere(
+                                                                           (r) => r.itemId == newItem.id,
+                                                                           orElse: () => const PriceListItemRate(itemId: ''),
+                                                                         );
+                                                                         if (override != null && override.itemId.isNotEmpty) {
+                                                                           if (override.discountPercentage != null) {
+                                                                             discountVal = override.discountPercentage!;
+                                                                           }
+                                                                         }
+                                                                         priceListRate = pl.calculatePrice(
+                                                                           newItem.id ?? '',
+                                                                           newItem.costPrice ?? 0.0,
+                                                                         );
+                                                                       } catch (_) {}
+                                                                     }
+                                                                     final finalRate = priceListRate ?? (newItem.costPrice ?? 0.0);
+                                                                     setState(() {
+                                                                       ctrl.rateCtrl.text = finalRate % 1 == 0
+                                                                           ? finalRate.toInt().toString()
+                                                                           : finalRate.toStringAsFixed(2);
+                                                                       if (poState.discountLevel == 'item') {
+                                                                         ctrl.discountCtrl.text = discountVal.toStringAsFixed(2);
+                                                                       }
+                                                                     });
+                                                                     if (_selectedPriceListId != null) {
+                                                                       try {
+                                                                         final activePriceLists = _getCombinedPriceLists();
+                                                                         final pl = activePriceLists.firstWhere((p) => p.id == _selectedPriceListId);
+                                                                         final currentItems = ref.read(purchaseOrderFormNotifierProvider).items;
+                                                                         if (index >= 0 && index < currentItems.length) {
+                                                                           notifier.updateItem(
+                                                                             index,
+                                                                             currentItems[index].copyWith(
+                                                                               rate: finalRate,
+                                                                               priceListId: pl.id,
+                                                                               discount: discountVal,
+                                                                               discountType: 'percentage',
+                                                                             ),
+                                                                           );
+                                                                         }
+                                                                       } catch (_) {}
+                                                                     }
+                                                                   },
                                                                 ),
                                                               );
                                                             }
-                                                            if (v == 'details') {
-                                                              _showItemDetailsSidebar(item, initialTabIndex: 0);
+                                                            if (v ==
+                                                                'details') {
+                                                              _showItemDetailsSidebar(
+                                                                item,
+                                                                initialTabIndex:
+                                                                    0,
+                                                              );
                                                             }
                                                           },
                                                           itemBuilder: (ctx) {
                                                             return [
-                                                              PopupMenuItem<String>(
+                                                              PopupMenuItem<
+                                                                String
+                                                              >(
                                                                 value: 'edit',
-                                                                padding: EdgeInsets.zero,
+                                                                padding:
+                                                                    EdgeInsets
+                                                                        .zero,
                                                                 height: 40,
                                                                 child: _MenuHoverItem(
-                                                                  icon: LucideIcons.pencil,
-                                                                  label: 'Edit Item',
+                                                                  icon: LucideIcons
+                                                                      .pencil,
+                                                                  label:
+                                                                      'Edit Item',
                                                                 ),
                                                               ),
-                                                              PopupMenuItem<String>(
-                                                                value: 'details',
-                                                                padding: EdgeInsets.zero,
+                                                              PopupMenuItem<
+                                                                String
+                                                              >(
+                                                                value:
+                                                                    'details',
+                                                                padding:
+                                                                    EdgeInsets
+                                                                        .zero,
                                                                 height: 40,
                                                                 child: _MenuHoverItem(
-                                                                  icon: LucideIcons.shoppingBag,
-                                                                  label: 'View Item Details',
+                                                                  icon: LucideIcons
+                                                                      .shoppingBag,
+                                                                  label:
+                                                                      'View Item Details',
                                                                 ),
                                                               ),
                                                             ];
                                                           },
                                                           child: _buildIconAction(
-                                                            LucideIcons.moreHorizontal,
+                                                            LucideIcons
+                                                                .moreHorizontal,
                                                             size: 10,
                                                             onTap: null,
                                                           ),
@@ -4654,11 +6609,18 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
                                                         LucideIcons.x,
                                                         size: 10,
                                                         onTap: () {
-                                                          notifier.clearItemRow(index);
+                                                          notifier.clearItemRow(
+                                                            index,
+                                                          );
                                                           ctrl.nameCtrl.clear();
-                                                          ctrl.qtyCtrl.text = '1.00';
-                                                          ctrl.rateCtrl.text = '0';
-                                                          ctrl.discountCtrl.text = '0';
+                                                          ctrl.qtyCtrl.text =
+                                                              '';
+                                                          ctrl.rateCtrl.text =
+                                                              '0';
+                                                          ctrl
+                                                                  .discountCtrl
+                                                                  .text =
+                                                              '0';
                                                           ctrl.descCtrl.clear();
                                                           setState(() {});
                                                         },
@@ -4666,41 +6628,73 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
                                                     ],
                                                   ),
                                                   // Description (if not hidden)
-                                                  if (!_hiddenDetails.contains(index)) ...[
+                                                  if (!_hiddenDetails.contains(
+                                                    index,
+                                                  )) ...[
                                                     const SizedBox(height: 4),
-                                                    Container(
-                                                      height: 72,
-                                                      decoration: BoxDecoration(
-                                                        border: Border.all(color: _borderCol),
-                                                        borderRadius: BorderRadius.circular(4),
-                                                      ),
-                                                      child: TextField(
-                                                        controller: ctrl.descCtrl,
-                                                        maxLines: null,
-                                                        expands: true,
-                                                        textAlignVertical: TextAlignVertical.top,
-                                                        style: const TextStyle(
-                                                          fontSize: 12,
-                                                          color: _textPrimary,
-                                                        ),
-                                                        decoration: const InputDecoration(
-                                                          isDense: true,
-                                                          contentPadding: EdgeInsets.symmetric(
-                                                            horizontal: 8,
-                                                            vertical: 6,
+                                                    _HoverableField(
+                                                      builder: (isDescHovered) {
+                                                        return Focus(
+                                                          onFocusChange: (_) => setState(() {}),
+                                                          child: Builder(
+                                                            builder: (focusCtx) {
+                                                              final isDescActive = isDescHovered || Focus.of(focusCtx).hasFocus;
+                                                              return AnimatedContainer(
+                                                                duration: const Duration(milliseconds: 120),
+                                                                height: 72,
+                                                                decoration: BoxDecoration(
+                                                                  border: Border.all(
+                                                                    color: isDescActive
+                                                                        ? const Color(0xFF0088FF)
+                                                                        : _borderCol,
+                                                                    width: 1,
+                                                                  ),
+                                                                  borderRadius:
+                                                                      BorderRadius.circular(
+                                                                        4,
+                                                                      ),
+                                                                ),
+                                                                child: TextField(
+                                                                  controller:
+                                                                      ctrl.descCtrl,
+                                                                  maxLines: null,
+                                                                  expands: true,
+                                                                  textAlignVertical:
+                                                                      TextAlignVertical
+                                                                          .top,
+                                                                  style: const TextStyle(
+                                                                    fontSize: 12,
+                                                                    color: _textPrimary,
+                                                                  ),
+                                                                  decoration: const InputDecoration(
+                                                                    isDense: true,
+                                                                    contentPadding:
+                                                                        EdgeInsets.symmetric(
+                                                                          horizontal: 8,
+                                                                          vertical: 6,
+                                               ),
+                                                                    border:
+                                                                        InputBorder.none,
+                                                                    hintText:
+                                                                        'Add a description to your item',
+                                                                    hintStyle: TextStyle(
+                                                                      fontSize: 12,
+                                                                      color: _hintColor,
+                                                                    ),
+                                                                  ),
+                                                                  onChanged: (v) =>
+                                                                      notifier.updateItem(
+                                                                        index,
+                                                                        item.copyWith(
+                                                                          description: v,
+                                                                        ),
+                                                                      ),
+                                                                ),
+                                                              );
+                                                            },
                                                           ),
-                                                          border: InputBorder.none,
-                                                          hintText: 'Add a description to your item',
-                                                          hintStyle: TextStyle(
-                                                            fontSize: 12,
-                                                            color: _hintColor,
-                                                          ),
-                                                        ),
-                                                        onChanged: (v) => notifier.updateItem(
-                                                          index,
-                                                          item.copyWith(description: v),
-                                                        ),
-                                                      ),
+                                                        );
+                                                      },
                                                     ),
                                                   ],
                                                   const SizedBox(height: 6),
@@ -4708,45 +6702,71 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
                                                   Row(
                                                     children: [
                                                       _infoChip(
-                                                        (item.productType ?? 'goods').toUpperCase(),
-                                                        item.productType == 'service'
-                                                            ? const Color(0xFF7C3AED)
-                                                            : const Color(0xFF0088FF),
+                                                        (item.productType ??
+                                                                'goods')
+                                                            .toUpperCase(),
+                                                        item.productType ==
+                                                                'service'
+                                                            ? const Color(
+                                                                0xFFF97316,
+                                                              )
+                                                            : const Color(
+                                                                0xFF0088FF,
+                                                              ),
                                                         Colors.white,
                                                       ),
                                                       const SizedBox(width: 8),
                                                       Text(
-                                                        'HSN Code: ',
+                                                        item.productType == 'service'
+                                                            ? 'SAC Code: '
+                                                            : 'HSN Code: ',
                                                         style: TextStyle(
                                                           fontSize: 11,
                                                           color: _hintColor,
                                                         ),
                                                       ),
                                                       CompositedTransformTarget(
-                                                        link: _rowControllers[index].hsnLink,
+                                                        link:
+                                                            _rowControllers[index]
+                                                                .hsnLink,
                                                         child: GestureDetector(
-                                                          onTap: () => _showHsnEditDialog(
-                                                            context,
-                                                            index,
-                                                            item,
-                                                            _rowControllers[index].hsnLink,
-                                                          ),
+                                                          onTap: () =>
+                                                              _showHsnEditDialog(
+                                                                context,
+                                                                index,
+                                                                item,
+                                                                _rowControllers[index]
+                                                                    .hsnLink,
+                                                              ),
                                                           child: Row(
-                                                            mainAxisSize: MainAxisSize.min,
+                                                            mainAxisSize:
+                                                                MainAxisSize
+                                                                    .min,
                                                             children: [
                                                               const Icon(
-                                                                Icons.edit_outlined,
+                                                                Icons
+                                                                    .edit_outlined,
                                                                 size: 12,
-                                                                color: Color(0xFF0088FF),
+                                                                color: Color(
+                                                                  0xFF0088FF,
+                                                                ),
                                                               ),
-                                                              const SizedBox(width: 3),
+                                                              const SizedBox(
+                                                                width: 3,
+                                                              ),
                                                               Text(
-                                                                (item.hsnCode != null && item.hsnCode!.isNotEmpty)
+                                                                (item.hsnCode !=
+                                                                            null &&
+                                                                        item
+                                                                            .hsnCode!
+                                                                            .isNotEmpty)
                                                                     ? item.hsnCode!
                                                                     : 'Update',
                                                                 style: const TextStyle(
                                                                   fontSize: 11,
-                                                                  color: Color(0xFF0088FF),
+                                                                  color: Color(
+                                                                    0xFF0088FF,
+                                                                  ),
                                                                 ),
                                                               ),
                                                             ],
@@ -4772,52 +6792,108 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
                       // ── ACCOUNT (flex:5) ──
                       Expanded(
                         flex: 5,
-                        child: Center(
+                        child: Align(
+                          alignment: Alignment.topLeft,
                           child: Padding(
-                            padding: const EdgeInsets.symmetric(horizontal: 8),
+                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                             child: CompositedTransformTarget(
                               link: ctrl.accountLink,
-                              child: GestureDetector(
-                                onTap: () {
-                                  _showAccountMenu(
-                                    context,
-                                    index,
-                                    item,
-                                    availableAccounts,
-                                    link: ctrl.accountLink,
+                              child: Builder(
+                                builder: (btnContext) {
+                                  return GestureDetector(
+                                    onTap: () {
+                                      final renderBox = btnContext.findRenderObject() as RenderBox?;
+                                      final offset = renderBox?.localToGlobal(Offset.zero);
+                                      _showAccountMenu(
+                                        context,
+                                        index,
+                                        item,
+                                        availableAccounts,
+                                        link: ctrl.accountLink,
+                                        buttonOffset: offset,
+                                      );
+                                    },
+                                    child: () {
+                                      bool isHovered = false;
+                                      return StatefulBuilder(
+                                        builder: (context, setOverlayState) {
+                                          return MouseRegion(
+                                            onEnter: (_) => setOverlayState(() => isHovered = true),
+                                            onExit: (_) => setOverlayState(() => isHovered = false),
+                                            child: Container(
+                                              decoration: BoxDecoration(
+                                                borderRadius: BorderRadius.circular(4),
+                                                border: Border.all(
+                                                  color: (isHovered || _activeAccountRowIndex == index)
+                                                      ? const Color(0xFF0088FF)
+                                                      : Colors.transparent,
+                                                  width: 1,
+                                                ),
+                                              ),
+                                              padding: const EdgeInsets.symmetric(
+                                                horizontal: 8,
+                                                vertical: 6,
+                                              ),
+                                              child: Row(
+                                                children: [
+                                                  Expanded(
+                                                    child: () {
+                                                      final displayAccountName =
+                                                          (item.accountName != null &&
+                                                              item.accountName!.isNotEmpty)
+                                                          ? item.accountName!
+                                                          : (item.accountId != null &&
+                                                                        item
+                                                                            .accountId!
+                                                                            .isNotEmpty
+                                                                    ? availableAccounts
+                                                                          .where(
+                                                                            (a) =>
+                                                                                a.id ==
+                                                                                item.accountId,
+                                                                          )
+                                                                          .firstOrNull
+                                                                          ?.name
+                                                                    : null) ??
+                                                                'Select Account';
+                                                      final isPlaceholder =
+                                                          displayAccountName ==
+                                                          'Select Account';
+                                                      return Text(
+                                                        displayAccountName,
+                                                        style: TextStyle(
+                                                          fontSize: 13,
+                                                          color: isPlaceholder
+                                                              ? _hintColor
+                                                              : _textPrimary,
+                                                        ),
+                                                        overflow: TextOverflow.ellipsis,
+                                                      );
+                                                    }(),
+                                                  ),
+                                                  const Icon(
+                                                    Icons.arrow_drop_down,
+                                                    size: 16,
+                                                    color: _hintColor,
+                                                  ),
+                                                ],
+                                              ),
+                                            ),
+                                          );
+                                        },
+                                      );
+                                    }(),
                                   );
                                 },
-                                child: Container(
-                                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-                                  child: Row(
-                                    children: [
-                                      Expanded(
-                                        child: () {
-                                          final displayAccountName = (item.accountName != null && item.accountName!.isNotEmpty)
-                                              ? item.accountName!
-                                              : (item.accountId != null && item.accountId!.isNotEmpty
-                                                  ? availableAccounts.where((a) => a.id == item.accountId).firstOrNull?.name
-                                                  : null) ?? 'Select Account';
-                                          final isPlaceholder = displayAccountName == 'Select Account';
-                                          return Text(
-                                            displayAccountName,
-                                            style: TextStyle(
-                                              fontSize: 13,
-                                              color: isPlaceholder ? _hintColor : _textPrimary,
-                                            ),
-                                            overflow: TextOverflow.ellipsis,
-                                          );
-                                        }(),
-                                      ),
-                                      const Icon(Icons.arrow_drop_down, size: 16, color: _hintColor),
-                                    ],
-                                  ),
-                                ),
                               ),
                             ),
                           ),
                         ),
                       ),
+
+
+
+
 
                       _vLine(),
 
@@ -4831,29 +6907,36 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
                           ),
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.end,
-                            mainAxisAlignment: MainAxisAlignment.center,
+                            mainAxisAlignment: MainAxisAlignment.start,
                             mainAxisSize: MainAxisSize.min,
                             children: [
                               _gridField(
                                 ctrl.qtyCtrl,
-                                hint: '1.00',
+                                focusNode: ctrl.qtyFocus,
+                                hint: '0',
                                 textAlign: TextAlign.right,
                                 valueFontWeight: FontWeight.w400,
                                 onChanged: (v) {
                                   final q = double.tryParse(v) ?? 0;
                                   notifier.updateItem(
+
                                     index,
                                     item.copyWith(quantity: q),
                                   );
                                 },
                               ),
-                              if (item.productId.isNotEmpty && _showStockInfo) ...[
+                              if (item.productId.isNotEmpty &&
+                                  _showStockInfo) ...[
                                 const SizedBox(height: 4),
                                 Builder(
                                   builder: (context) {
-                                    final warehouses = ref.watch(warehousesProvider).value ?? [];
+                                    final warehouses =
+                                        ref.watch(warehousesProvider).valueOrNull ??
+                                        [];
+                                    final itemWhId = item.warehouseId ?? poState.warehouseId ?? '';
                                     final wh = warehouses.firstWhere(
-                                      (w) => w.id == (poState.warehouseId ?? ''),
+                                      (w) =>
+                                          w.id == itemWhId,
                                       orElse: () => warehouses.isNotEmpty
                                           ? warehouses.first
                                           : WarehouseModel(
@@ -4863,54 +6946,107 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
                                             ),
                                     );
                                     final isSOH = _stockView == 'stockOnHand';
-                                    final stockValue = isSOH ? item.stockOnHand : item.availableStock;
+                                    final stocksAsync = ref.watch(itemWarehouseStocksProvider(item.productId));
+                                    final double stockValue = stocksAsync.maybeWhen(
+                                      data: (stocks) {
+                                         final wStock = stocks.firstWhere(
+                                           (s) => s.name.toLowerCase() == wh.name.toLowerCase() || s.id == itemWhId,
+                                          orElse: () => WarehouseStockRow(
+                                            id: itemWhId,
+                                             name: wh.name,
+                                            accounting: const StockNumbers(onHand: 0, committed: 0),
+                                            physical: const StockNumbers(onHand: 0, committed: 0),
+                                          ),
+                                        );
+                                        final numbers = _stockType == 'Accounting'
+                                            ? wStock.accounting
+                                            : wStock.physical;
+                                        return isSOH ? numbers.onHand : numbers.available;
+                                      },
+                                      orElse: () => 0.0,
+                                    );
+
                                     return Column(
-                                      crossAxisAlignment: CrossAxisAlignment.end,
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.end,
                                       mainAxisSize: MainAxisSize.min,
                                       children: [
                                         Text(
-                                          '${isSOH ? 'Stock on Hand:' : 'Available for Sale:'} ${stockValue?.toStringAsFixed(0) ?? '0'} pcs',
+                                          '${isSOH ? 'Stock on Hand:' : 'Available for Sale:'} ${stockValue.toStringAsFixed(0)} pcs',
                                           textAlign: TextAlign.right,
-                                          style: const TextStyle(fontSize: 10, color: _textPrimary),
+                                          style: const TextStyle(
+                                            fontSize: 10,
+                                            color: _textPrimary,
+                                          ),
                                         ),
                                         if (wh.name.isNotEmpty)
                                           Row(
-                                              mainAxisAlignment: MainAxisAlignment.end,
-                                              mainAxisSize: MainAxisSize.min,
-                                              crossAxisAlignment: CrossAxisAlignment.start,
-                                              children: [
-                                                const Icon(
-                                                  LucideIcons.home,
-                                                  size: 12,
-                                                  color: Color(0xFF2563EB),
-                                                ),
-                                                const SizedBox(width: 4),
-                                                Flexible(
-                                                  child: WarehouseHoverPopover(
-                                                    warehouseName: wh.name,
-                                                    selectedView: 'Available for Sale',
-                                                    onViewChanged: (v) {},
-                                                    onWarehouseChanged: (newName) {
-                                                      final selectedWh = warehouses.firstWhere((w) => w.name == newName);
-                                                      ref
-                                                          .read(purchaseOrderFormNotifierProvider.notifier)
-                                                          .updateField(warehouseId: selectedWh.id);
-                                                    },
-                                                    child: Text(
-                                                      wh.name.toUpperCase(),
-                                                      textAlign: TextAlign.right,
-                                                      style: const TextStyle(
-                                                        fontSize: 12,
-                                                        color: Color(0xFF2563EB),
-                                                        fontWeight: FontWeight.w600,
-                                                      ),
-                                                      overflow: TextOverflow.ellipsis,
-                                                      maxLines: 2,
+                                            mainAxisAlignment:
+                                                MainAxisAlignment.start,
+                                            crossAxisAlignment:
+                                                CrossAxisAlignment.start,
+                                            children: [
+                                              const Icon(
+                                                LucideIcons.home,
+                                                size: 12,
+                                                color: Color(0xFF2563EB),
+                                              ),
+                                              const SizedBox(width: 4),
+                                              Flexible(
+                                                child: WarehouseHoverPopover(
+                                                  productId: item.productId,
+                                                  warehouseName: wh.name,
+                                                  selectedView:
+                                                      _stockView == 'stockOnHand'
+                                                          ? 'Stock on Hand'
+                                                          : 'Available for Sale',
+                                                  selectedStockType: _stockType,
+                                                  onViewChanged: (v) {
+                                                    setState(() {
+                                                      _stockView = v == 'Stock on Hand'
+                                                          ? 'stockOnHand'
+                                                          : 'availableForSale';
+                                                    });
+                                                  },
+                                                  onStockTypeChanged: (t) {
+                                                    setState(() {
+                                                      _stockType = t;
+                                                    });
+                                                  },
+                                                  onWarehouseChanged: (newName) {
+                                                    final selectedWh =
+                                                        warehouses.firstWhere(
+                                                          (w) =>
+                                                              w.name == newName,
+                                                        );
+                                                    ref
+                                                        .read(
+                                                          purchaseOrderFormNotifierProvider
+                                                              .notifier,
+                                                        )
+                                                        .updateItemWarehouse(
+                                                          index,
+                                                          selectedWh.id,
+                                                          selectedWh.name,
+                                                        );
+                                                  },
+                                                  child: Text(
+                                                    wh.name.toUpperCase(),
+                                                    textAlign: TextAlign.left,
+                                                    style: const TextStyle(
+                                                      fontSize: 12,
+                                                      color: Color(0xFF2563EB),
+                                                      fontWeight:
+                                                          FontWeight.w600,
                                                     ),
+                                                    overflow:
+                                                        TextOverflow.ellipsis,
+                                                    maxLines: 2,
                                                   ),
                                                 ),
-                                              ],
-                                            ),
+                                              ),
+                                            ],
+                                          ),
                                       ],
                                     );
                                   },
@@ -4933,13 +7069,14 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
                           ),
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.end,
-                            mainAxisAlignment: MainAxisAlignment.center,
+                            mainAxisAlignment: MainAxisAlignment.start,
                             mainAxisSize: MainAxisSize.min,
                             children: [
                               _gridField(
                                 ctrl.rateCtrl,
                                 focusNode: ctrl.rateFocus,
-                                onSubmitted: (_) => _handleRateCalculation(ctrl),
+                                onSubmitted: (_) =>
+                                    _handleRateCalculation(ctrl),
                                 hint: '0',
                                 textAlign: TextAlign.right,
                                 valueFontWeight: FontWeight.w400,
@@ -4954,108 +7091,162 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
                               if (item.productId.isNotEmpty) ...[
                                 if (_showPriceList || _showRecentTransactions)
                                   const SizedBox(height: 4),
-                                if (_showPriceList && activePriceLists.isNotEmpty)
-                                  Transform.translate(
-                                    offset: Offset(notIncluded ? 0 : 0, 0),
-                                    child: Stack(
-                                      clipBehavior: Clip.none,
-                                      alignment: Alignment.centerLeft,
-                                      children: [
-                                        if (notIncluded)
-                                          Transform.translate(
-                                            offset: const Offset(-24, 0),
-                                            child: ZTooltip(
-                                              message: "This item has not been included in the selected price list. So, the item's default rate has been used.",
-                                              child: const Icon(LucideIcons.alertCircle, size: 16, color: Colors.orange),
-                                            ),
-                                          ),
-                                        CompositedTransformTarget(
-                                          link: ctrl.priceListLink,
-                                          child: MouseRegion(
-                                            onEnter: (_) {
-                                              if (item.priceListId != null) {
-                                                final pl = activePriceLists.where((pl) => pl.id == item.priceListId).firstOrNull;
-                                                if (pl != null) {
-                                                  _showValueTooltip(context, pl.name, ctrl.priceListLink);
-                                                }
-                                              }
-                                            },
-                                            onExit: (_) => _hideValueTooltip(),
-                                            child: SizedBox(
-                                              width: 120,
-                                              child: PopupMenuButton<PriceList>(
-                                                tooltip: '',
-                                                padding: EdgeInsets.zero,
-                                                child: Container(
-                                                  height: 32,
-                                                  padding: const EdgeInsets.symmetric(horizontal: 8),
-                                                  decoration: BoxDecoration(
-                                                    border: Border.all(color: _borderCol),
-                                                    borderRadius: BorderRadius.circular(4),
-                                                    color: Colors.white,
-                                                  ),
-                                                  child: Row(
-                                                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                                                    children: [
-                                                      Expanded(
-                                                        child: Text(
-                                                          item.priceListId != null
-                                                              ? activePriceLists.where((pl) => pl.id == item.priceListId).firstOrNull?.name ?? 'Apply Price List'
-                                                              : 'Apply Price List',
-                                                          style: const TextStyle(fontSize: 11, color: _textPrimary, fontFamily: 'Inter'),
-                                                          overflow: TextOverflow.ellipsis,
-                                                        ),
-                                                      ),
-                                                      const Icon(Icons.arrow_drop_down, size: 16, color: _hintColor),
-                                                    ],
-                                                  ),
-                                                ),
-                                                onSelected: (pl) {
-                                                  setState(() => _selectedPriceListId = pl.id);
-                                                  final newRate = pl.calculatePrice(
-                                                    item.productId,
-                                                    item.rate,
-                                                    quantity: item.quantity,
-                                                  );
-                                                  ctrl.rateCtrl.text = newRate.toStringAsFixed(2);
-                                                  notifier.updateItem(
-                                                    index,
-                                                    item.copyWith(rate: newRate, priceListId: pl.id),
-                                                  );
-                                                },
-                                                itemBuilder: (context) => activePriceLists
-                                                    .where((pl) => pl.transactionType == 'purchase')
-                                                    .map(
-                                                      (pl) => PopupMenuItem(
-                                                        value: pl,
-                                                        child: Text(pl.name, style: const TextStyle(fontSize: 12)),
-                                                      ),
-                                                    )
-                                                    .toList(),
-                                              ),
-                                            ),
+                                if (_showPriceList &&
+                                    activePriceLists.isNotEmpty)
+                                  Row(
+                                    mainAxisAlignment: MainAxisAlignment.end,
+                                    mainAxisSize: MainAxisSize.max,
+                                    children: [
+                                      if (notIncluded) ...[
+                                        ZTooltip(
+                                          message:
+                                              "This item has not been included in the selected price list. So, the item's default rate has been used.",
+                                          direction: ZTooltipDirection.bottom,
+                                          child: const Icon(
+                                            LucideIcons.alertCircle,
+                                            size: 16,
+                                            color: Colors.orange,
                                           ),
                                         ),
+                                        const SizedBox(width: 8),
                                       ],
-                                    ),
+                                      Expanded(
+                                        child: CompositedTransformTarget(
+                                            link: ctrl.priceListLink,
+                                            child: MouseRegion(
+                                              onEnter: (_) {
+                                                if (item.priceListId != null) {
+                                                  final pl = activePriceLists
+                                                      .where(
+                                                        (pl) =>
+                                                            pl.id ==
+                                                            item.priceListId,
+                                                      )
+                                                      .firstOrNull;
+                                                  if (pl != null) {
+                                                    _showValueTooltip(
+                                                      context,
+                                                      pl.name,
+                                                      ctrl.priceListLink,
+                                                    );
+                                                  }
+                                                }
+                                              },
+                                              onExit: (_) => _hideValueTooltip(),
+                                              child: FormDropdown<PriceList>(
+                                                height: 32,
+                                                value: activePriceLists
+                                                    .where((pl) => pl.id == item.priceListId)
+                                                    .firstOrNull,
+                                                items: activePriceLists
+                                                    .where((pl) =>
+                                                        pl.transactionType.toLowerCase() == 'purchase' &&
+                                                        (pl.priceListType == 'all_items' ||
+                                                            (pl.priceListType == 'individual_items' &&
+                                                                pl.itemRates != null &&
+                                                                pl.itemRates!.any((r) => r.itemId == item.productId))))
+                                                    .toList(),
+                                                hint: 'Apply Price List',
+                                                allowClear: true,
+                                                displayStringForValue: (pl) => pl.name,
+                                                onChanged: (pl) {
+                                                   if (pl != null) {
+                                                     final newRate = pl.calculatePrice(
+                                                       item.productId,
+                                                       item.rate,
+                                                       quantity: item.quantity,
+                                                     );
+                                                     ctrl.rateCtrl.text = newRate.toStringAsFixed(2);
+                                                     
+                                                     double discountVal = 0.0;
+                                                     final override = pl.itemRates?.firstWhere(
+                                                       (r) => r.itemId == item.productId,
+                                                       orElse: () => const PriceListItemRate(itemId: ''),
+                                                     );
+                                                     if (override != null && override.itemId.isNotEmpty) {
+                                                       if (override.discountPercentage != null) {
+                                                         discountVal = override.discountPercentage!;
+                                                       }
+                                                     }
+                                                     
+                                                     if (poState.discountLevel == 'item') {
+                                                       ctrl.discountCtrl.text = discountVal.toStringAsFixed(2);
+                                                     }
+
+                                                     notifier.updateItem(
+                                                       index,
+                                                       item.copyWith(
+                                                         rate: newRate,
+                                                         priceListId: pl.id,
+                                                         discount: discountVal,
+                                                         discountType: 'percentage',
+                                                       ),
+                                                     );
+                                                   } else {
+                                                     final originalItem = allItems.firstWhere(
+                                                       (i) => i.id == item.productId,
+                                                       orElse: () => Item(
+                                                         productName: item.productName ?? '',
+                                                         itemCode: item.itemCode ?? '',
+                                                         type: item.productType ?? 'goods',
+                                                         unitId: '',
+                                                         costPrice: 0.0,
+                                                       ),
+                                                     );
+                                                     final defaultRate = originalItem.costPrice ?? 0.0;
+                                                     ctrl.rateCtrl.text = defaultRate % 1 == 0
+                                                         ? defaultRate.toInt().toString()
+                                                         : defaultRate.toStringAsFixed(2);
+                                                     
+                                                     if (poState.discountLevel == 'item') {
+                                                       ctrl.discountCtrl.text = '0.00';
+                                                     }
+                                                     
+                                                     notifier.updateItem(
+                                                       index,
+                                                       item.clearPriceList().copyWith(
+                                                         rate: defaultRate,
+                                                         discount: 0.0,
+                                                       ),
+                                                     );
+                                                   }
+                                                 },
+                                                textStyle: const TextStyle(
+                                                  fontSize: 11,
+                                                  color: _textPrimary,
+                                                  fontFamily: 'Inter',
+                                                ),
+                                                borderRadius: BorderRadius.circular(4),
+                                                border: Border.all(color: _borderCol),
+                                              ),
+                                            ),
+                                        ),
+                                      ),
+                                    ],
                                   ),
                                 if (_showRecentTransactions)
                                   Builder(
                                     builder: (innerContext) => GestureDetector(
                                       onTap: () {
-                                        _showItemDetailsSidebar(item, initialTabIndex: 2);
+                                        _showItemDetailsSidebar(
+                                          item,
+                                          initialTabIndex: 2,
+                                        );
                                       },
                                       child: const Text(
                                         'Recent Transactions',
-                                        style: TextStyle(fontSize: 10, color: Color(0xFF0088FF)),
+                                        style: TextStyle(
+                                          fontSize: 10,
+                                          color: Color(0xFF0088FF),
+                                        ),
                                       ),
                                     ),
                                   ),
                               ],
                             ],
+                            ),
                           ),
                         ),
-                      ),
 
                       if (poState.discountLevel == 'item') ...[
                         _vLine(),
@@ -5069,59 +7260,107 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
                             ),
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.center,
-                              mainAxisAlignment: MainAxisAlignment.center,
+                              mainAxisAlignment: MainAxisAlignment.start,
                               mainAxisSize: MainAxisSize.min,
                               children: [
-                                Row(
-                                  children: [
-                                    Expanded(
-                                      child: _gridField(
-                                        ctrl.discountCtrl,
-                                        hint: '0',
-                                        textAlign: TextAlign.right,
-                                        onChanged: (v) {
-                                          final d = double.tryParse(v) ?? 0;
-                                          notifier.updateItem(
-                                            index,
-                                            item.copyWith(discount: d),
-                                          );
-                                        },
-                                      ),
-                                    ),
-                                    const SizedBox(width: 4),
-                                    Container(
-                                      height: 32,
-                                      decoration: BoxDecoration(
-                                        border: Border.all(color: _fieldBorder),
-                                        borderRadius: BorderRadius.circular(4),
-                                        color: const Color(0xFFF9FAFB),
-                                      ),
-                                      child: CompositedTransformTarget(
-                                        link: ctrl.discountTypeLink,
-                                        child: GestureDetector(
-                                          onTap: () => _showDiscountMenu(context, index, item),
-                                          child: Padding(
-                                            padding: const EdgeInsets.symmetric(horizontal: 6),
-                                            child: Row(
-                                              mainAxisSize: MainAxisSize.min,
-                                              children: [
-                                                Text(
-                                                  item.discountType == 'percentage' ? '%' : '₹',
+                                _HoverableField(
+                                  builder: (isHovered) {
+                                    final fn = ctrl.discountFocus;
+                                    return ListenableBuilder(
+                                      listenable: fn,
+                                      builder: (context, _) {
+                                        final isActive = isHovered || fn.hasFocus || (_activeDiscountRowIndex == index);
+                                        return AnimatedContainer(
+                                          duration: const Duration(milliseconds: 120),
+                                          decoration: BoxDecoration(
+                                            color: Colors.white,
+                                            border: Border.all(
+                                              color: isActive
+                                                  ? const Color(0xFF3B82F6)
+                                                  : Colors.transparent,
+                                              width: 1,
+                                            ),
+                                            borderRadius: BorderRadius.circular(4),
+                                          ),
+                                          child: Row(
+                                            children: [
+                                              Expanded(
+                                                child: TextField(
+                                                  controller: ctrl.discountCtrl,
+                                                  focusNode: fn,
+                                                  onChanged: (v) {
+                                                    final d = double.tryParse(v) ?? 0;
+                                                    notifier.updateItem(
+                                                      index,
+                                                      item.copyWith(discount: d),
+                                                    );
+                                                  },
+                                                  textAlign: TextAlign.right,
                                                   style: const TextStyle(
-                                                    fontSize: 12,
+                                                    fontSize: 14,
+                                                    fontWeight: FontWeight.w600,
                                                     color: _textPrimary,
-                                                    fontWeight: FontWeight.w500,
+                                                  ),
+                                                  decoration: const InputDecoration(
+                                                    isDense: true,
+                                                    contentPadding: EdgeInsets.symmetric(
+                                                      horizontal: 8,
+                                                      vertical: 12,
+                                                    ),
+                                                    border: InputBorder.none,
+                                                    hintText: '0',
+                                                    hintStyle: TextStyle(
+                                                      color: _hintColor,
+                                                      fontSize: 14,
+                                                      fontWeight: FontWeight.normal,
+                                                    ),
                                                   ),
                                                 ),
-                                                const SizedBox(width: 2),
-                                                const Icon(Icons.arrow_drop_down, size: 14, color: _hintColor),
-                                              ],
-                                            ),
+                                              ),
+                                              CompositedTransformTarget(
+                                                link: ctrl.discountTypeLink,
+                                                child: GestureDetector(
+                                                  onTap: () => _showDiscountMenu(
+                                                    context,
+                                                    index,
+                                                    item,
+                                                  ),
+                                                  child: Container(
+                                                    padding: const EdgeInsets.symmetric(
+                                                      horizontal: 8,
+                                                      vertical: 8,
+                                                    ),
+                                                    color: Colors.transparent,
+                                                    child: Row(
+                                                      mainAxisSize: MainAxisSize.min,
+                                                      children: [
+                                                        Text(
+                                                          item.discountType == 'percentage'
+                                                              ? '%'
+                                                              : '₹',
+                                                          style: const TextStyle(
+                                                            fontSize: 12,
+                                                            color: _textPrimary,
+                                                            fontWeight: FontWeight.normal,
+                                                          ),
+                                                        ),
+                                                        const SizedBox(width: 2),
+                                                        const Icon(
+                                                          Icons.arrow_drop_down,
+                                                          size: 14,
+                                                          color: _hintColor,
+                                                        ),
+                                                      ],
+                                                    ),
+                                                  ),
+                                                ),
+                                              ),
+                                            ],
                                           ),
-                                        ),
-                                      ),
-                                    ),
-                                  ],
+                                        );
+                                      },
+                                    );
+                                  },
                                 ),
                               ],
                             ),
@@ -5131,52 +7370,97 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
 
                       _vLine(),
 
-                      // ── TAX (flex:5) ──
+                      // ── TAX (flex:6) ──
                       Expanded(
-                        flex: 5,
-                        child: Center(
+                        flex: 6,
+                        child: Align(
+                          alignment: Alignment.topLeft,
                           child: Padding(
-                            padding: const EdgeInsets.symmetric(horizontal: 8),
+                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                             child: CompositedTransformTarget(
                               link: ctrl.taxLink,
                               child: GestureDetector(
-                                onTap: () {
-                                  final itemsState = ref.read(itemsControllerProvider);
-                                  _showTaxPopover(context, index, item, itemsState.taxGroups);
-                                },
-                                child: Container(
-                                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-                                  child: Row(
-                                    children: [
-                                      Expanded(
-                                        child: Text(
-                                          item.taxId == null
-                                              ? 'Select Tax'
-                                              : '${item.taxName} [${item.taxRate}%]',
-                                          style: TextStyle(
-                                            fontSize: 13,
-                                            color: item.taxId == null ? _hintColor : _textPrimary,
+                                onTap: isUnregistered
+                                    ? null
+                                    : () {
+                                        final itemsState = ref.read(
+                                          itemsControllerProvider,
+                                        );
+                                        _showTaxPopover(
+                                          context,
+                                          index,
+                                          item,
+                                          itemsState.taxGroups,
+                                        );
+                                      },
+                                child: () {
+                                  bool isHovered = false;
+                                  return StatefulBuilder(
+                                    builder: (context, setOverlayState) {
+                                      return MouseRegion(
+                                        onEnter: (_) => setOverlayState(() => isHovered = true),
+                                        onExit: (_) => setOverlayState(() => isHovered = false),
+                                        child: Container(
+                                          decoration: BoxDecoration(
+                                            borderRadius: BorderRadius.circular(4),
+                                            border: Border.all(
+                                              color: (!isUnregistered && (isHovered || _activeTaxRowIndex == index))
+                                                  ? const Color(0xFF0088FF)
+                                                  : Colors.transparent,
+                                              width: 1,
+                                            ),
                                           ),
-                                          overflow: TextOverflow.ellipsis,
-                                        ),
-                                      ),
-                                      if (item.taxId != null)
-                                        GestureDetector(
-                                          onTap: () {
-                                            notifier.updateItem(
-                                              index,
-                                              item.clearTax(),
-                                            );
-                                          },
-                                          child: const Padding(
-                                            padding: EdgeInsets.symmetric(horizontal: 4),
-                                            child: Icon(Icons.close, size: 14, color: _dangerRed),
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 8,
+                                            vertical: 6,
+                                          ),
+                                          child: Row(
+                                            children: [
+                                              Expanded(
+                                                child: Text(
+                                                  (isUnregistered || item.taxId == null)
+                                                      ? 'Select Tax'
+                                                      : '${item.taxName} [${item.taxRate}%]',
+                                                  style: TextStyle(
+                                                    fontSize: 13,
+                                                    color: (isUnregistered || item.taxId == null)
+                                                        ? _hintColor
+                                                        : _textPrimary,
+                                                  ),
+                                                  overflow: TextOverflow.ellipsis,
+                                                ),
+                                              ),
+                                              if (item.taxId != null && !isUnregistered && isHovered)
+                                                GestureDetector(
+                                                  onTap: () {
+                                                    notifier.updateItem(
+                                                      index,
+                                                      item.clearTax(),
+                                                    );
+                                                  },
+                                                  child: const Padding(
+                                                    padding: EdgeInsets.symmetric(
+                                                      horizontal: 4,
+                                                    ),
+                                                    child: Icon(
+                                                      Icons.close,
+                                                      size: 14,
+                                                      color: _dangerRed,
+                                                    ),
+                                                  ),
+                                                ),
+                                              const Icon(
+                                                Icons.arrow_drop_down,
+                                                size: 16,
+                                                color: _hintColor,
+                                              ),
+                                            ],
                                           ),
                                         ),
-                                      const Icon(Icons.arrow_drop_down, size: 16, color: _hintColor),
-                                    ],
-                                  ),
-                                ),
+                                      );
+                                    },
+                                  );
+                                }(),
                               ),
                             ),
                           ),
@@ -5189,16 +7473,22 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
                       Expanded(
                         flex: 4,
                         child: Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 4,
+                          ),
                           child: Align(
-                            alignment: Alignment.centerRight,
-                            child: Text(
-                              item.amount.toStringAsFixed(2),
-                              textAlign: TextAlign.right,
-                              style: const TextStyle(
-                                fontSize: 13,
-                                fontWeight: FontWeight.w600,
-                                color: _textPrimary,
+                            alignment: Alignment.topRight,
+                            child: Padding(
+                              padding: const EdgeInsets.only(top: 8),
+                              child: Text(
+                                item.amount.toStringAsFixed(2),
+                                textAlign: TextAlign.right,
+                                style: const TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w600,
+                                  color: _textPrimary,
+                                ),
                               ),
                             ),
                           ),
@@ -5210,49 +7500,56 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
               ),
             ),
 
-            // ── 60px Actions column (outside border) ──
-            SizedBox(
-              width: 60,
-              child: Padding(
-                padding: const EdgeInsets.only(top: 8),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    CompositedTransformTarget(
-                      link: _rowControllers[index].rowActionsMenuLink,
-                      child: GestureDetector(
-                        onTap: () => _showItemMenu(
-                          context,
-                          index,
-                          item,
-                          _rowControllers[index].rowActionsMenuLink,
-                          allItems,
-                        ),
-                        child: const Padding(
-                          padding: EdgeInsets.all(4),
-                          child: Icon(LucideIcons.moreVertical, size: 16, color: _hintColor),
-                        ),
-                      ),
-                    ),
-                    GestureDetector(
-                      onTap: () {
-                        if (poState.items.length > 1) {
-                          _rowControllers[index].dispose();
-                          setState(() {
-                            _rowControllers.removeAt(index);
-                          });
-                          notifier.removeItemRow(index);
-                        }
-                      },
-                      child: const Padding(
-                        padding: EdgeInsets.all(4),
-                        child: Icon(LucideIcons.x, size: 14, color: _dangerRed),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
+             // ── 60px Actions column (outside border) ──
+             SizedBox(
+               width: 60,
+               child: Padding(
+                 padding: const EdgeInsets.only(top: 8),
+                 child: isRowHovered
+                     ? Row(
+                         mainAxisAlignment: MainAxisAlignment.center,
+                         children: [
+                           CompositedTransformTarget(
+                             link: _rowControllers[index].rowActionsMenuLink,
+                             child: GestureDetector(
+                               onTap: () => _showItemMenu(
+                                 context,
+                                 index,
+                                 item,
+                                 _rowControllers[index].rowActionsMenuLink,
+                                 allItems,
+                               ),
+                               child: const Padding(
+                                 padding: EdgeInsets.all(4),
+                                 child: Icon(
+                                   LucideIcons.moreVertical,
+                                   size: 16,
+                                   color: _hintColor,
+                                 ),
+                               ),
+                             ),
+                           ),
+                           GestureDetector(
+                             onTap: () {
+                               if (poState.items.length > 1) {
+                                 _rowControllers[index].dispose();
+                                 setState(() {
+                                   _rowControllers.removeAt(index);
+                                   _hoveredRows.clear();
+                                 });
+                                 notifier.removeItemRow(index);
+                               }
+                             },
+                             child: const Padding(
+                               padding: EdgeInsets.all(4),
+                               child: Icon(LucideIcons.x, size: 14, color: _dangerRed),
+                             ),
+                           ),
+                         ],
+                       )
+                     : const SizedBox.shrink(),
+               ),
+             ),
           ],
         ),
 
@@ -5262,7 +7559,10 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
             children: [
               Expanded(
                 child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 8,
+                  ),
                   decoration: BoxDecoration(
                     color: const Color(0xFFF3F4F6),
                     border: Border(
@@ -5282,16 +7582,21 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
               const SizedBox(width: 60),
             ],
           ),
-      ],
+        ],
+      ),
+    );
+      },
     );
   }
-
   void _closeTaxOverlay() {
-    _taxOverlay?.remove();
-    _taxOverlay = null;
+    if (_taxOverlay != null) {
+      _taxOverlay!.remove();
+      _taxOverlay = null;
+      setState(() {
+        _activeTaxRowIndex = null;
+      });
+    }
   }
-
-
 
   void _closeHsnOverlay() {
     _hsnOverlay?.remove();
@@ -5305,6 +7610,9 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
     LayerLink? link,
   }) {
     _closeDiscountOverlay();
+    setState(() {
+      _activeDiscountRowIndex = index;
+    });
     final ctrl = _rowControllers[index];
     final notifier = ref.read(purchaseOrderFormNotifierProvider.notifier);
 
@@ -5343,8 +7651,13 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
   }
 
   void _closeDiscountOverlay() {
-    _discountOverlay?.remove();
-    _discountOverlay = null;
+    if (_discountOverlay != null) {
+      _discountOverlay!.remove();
+      _discountOverlay = null;
+      setState(() {
+        _activeDiscountRowIndex = null;
+      });
+    }
   }
 
   void _showTaxPopover(
@@ -5354,6 +7667,9 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
     List<TaxRate> taxes,
   ) {
     _closeTaxOverlay();
+    setState(() {
+      _activeTaxRowIndex = index;
+    });
     final ctrl = _rowControllers[index];
     final notifier = ref.read(purchaseOrderFormNotifierProvider.notifier);
 
@@ -5395,8 +7711,6 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
     Overlay.of(context).insert(_taxOverlay!);
   }
 
-
-
   // ── HSN Edit Dialog ──────────────────────────────────────────────────────────
   void _showHsnEditDialog(
     BuildContext context,
@@ -5428,6 +7742,7 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
                   onTapOutside: (_) => _closeHsnOverlay(),
                   child: _HSNCodeEditPopover(
                     initialHsnCode: item.hsnCode ?? '',
+                    isService: item.productType == 'service',
                     onCancel: _closeHsnOverlay,
                     onSave: (hsn) {
                       notifier.updateItem(index, item.copyWith(hsnCode: hsn));
@@ -5486,7 +7801,7 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
                 color: Colors.white,
                 border: Border.all(
                   color: isActive
-                      ? const Color(0xFF0088FF)
+                      ? const Color(0xFF3B82F6)
                       : Colors.transparent,
                   width: 1,
                 ),
@@ -5498,7 +7813,11 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
                 onChanged: onChanged,
                 onSubmitted: onSubmitted,
                 textAlign: textAlign,
-                style: TextStyle(fontSize: 14, fontWeight: valueFontWeight, color: _textPrimary),
+                style: TextStyle(
+                  fontSize: 14,
+                  fontWeight: valueFontWeight,
+                  color: _textPrimary,
+                ),
                 decoration: InputDecoration(
                   isDense: true,
                   hintText: hint,
@@ -5518,32 +7837,502 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
     );
   }
 
-
   Widget _vLine() =>
       const VerticalDivider(width: 1, color: _borderCol, thickness: 1);
 
   // ═══════════════════════════════════════════════════════════════════════════
   // REPORTING TAGS
   // ═══════════════════════════════════════════════════════════════════════════
+
+  void _closeReportingTagsOverlay() {
+    _reportingTagsOverlay?.remove();
+    _reportingTagsOverlay = null;
+  }
+
+  void _toggleReportingTagsOverlay(BuildContext context, dynamic row, LayerLink link) {
+    if (_reportingTagsOverlay != null) {
+      _closeReportingTagsOverlay();
+      return;
+    }
+
+    final Map<String, String> localTags = Map<String, String>.from(row.reportingTags);
+
+    _reportingTagsOverlay = OverlayEntry(
+      builder: (ctx) {
+        return GestureDetector(
+          behavior: HitTestBehavior.translucent,
+          onTap: _closeReportingTagsOverlay,
+          child: Stack(
+            children: [
+              Positioned.fill(child: Container(color: Colors.transparent)),
+              CompositedTransformFollower(
+                link: link,
+                showWhenUnlinked: false,
+                offset: const Offset(0, 32),
+                child: Material(
+                  elevation: 8,
+                  shadowColor: Colors.black26,
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(8),
+                  child: StatefulBuilder(
+                    builder: (context, setOverlayState) {
+                      return Container(
+                        width: 320,
+                        padding: const EdgeInsets.all(16),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                const Text(
+                                  'Reporting Tags',
+                                  style: TextStyle(
+                                    fontSize: 14,
+                                    fontWeight: FontWeight.w600,
+                                    color: Color(0xFF1F2937),
+                                    fontFamily: 'Inter',
+                                  ),
+                                ),
+                                InkWell(
+                                  onTap: _closeReportingTagsOverlay,
+                                  child: const Icon(
+                                    Icons.close,
+                                    size: 16,
+                                    color: Color(0xFF9CA3AF),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 12),
+                            const Text(
+                              'ADGF',
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w500,
+                                color: Color(0xFF374151),
+                                fontFamily: 'Inter',
+                              ),
+                            ),
+                            const SizedBox(height: 6),
+                            FormDropdown<String>(
+                              value: localTags['adgf'],
+                              items: const ['None', 'Option 1', 'Option 2'],
+                              hint: 'None',
+                              height: 32,
+                              onChanged: (val) {
+                                if (val != null) {
+                                  setOverlayState(() {
+                                    localTags['adgf'] = val;
+                                  });
+                                }
+                              },
+                            ),
+                            const SizedBox(height: 12),
+                            const Text(
+                              'Schedule',
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w500,
+                                color: Color(0xFF374151),
+                                fontFamily: 'Inter',
+                              ),
+                            ),
+                            const SizedBox(height: 6),
+                            FormDropdown<String>(
+                              value: localTags['schedule'],
+                              items: const ['None', 'Option 1', 'Option 2'],
+                              hint: 'None',
+                              height: 32,
+                              onChanged: (val) {
+                                if (val != null) {
+                                  setOverlayState(() {
+                                    localTags['schedule'] = val;
+                                  });
+                                }
+                              },
+                            ),
+                            const SizedBox(height: 12),
+                            const Text(
+                              'Demo advanced reporting tag',
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w500,
+                                color: Color(0xFF374151),
+                                fontFamily: 'Inter',
+                              ),
+                            ),
+                            const SizedBox(height: 6),
+                            FormDropdown<String>(
+                              value: localTags['demo_tag'],
+                              items: const ['None', 'Option 1', 'Option 2'],
+                              hint: 'None',
+                              height: 32,
+                              onChanged: (val) {
+                                if (val != null) {
+                                  setOverlayState(() {
+                                    localTags['demo_tag'] = val;
+                                  });
+                                }
+                              },
+                            ),
+                            const SizedBox(height: 16),
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.end,
+                              children: [
+                                ZButton.secondary(
+                                  label: 'Cancel',
+                                  onPressed: _closeReportingTagsOverlay,
+                                ),
+                                const SizedBox(width: 8),
+                                ZButton.primary(
+                                  label: 'Update',
+                                  onPressed: () {
+                                    setState(() {
+                                      row.reportingTags['adgf'] = localTags['adgf']!;
+                                      row.reportingTags['schedule'] = localTags['schedule']!;
+                                      row.reportingTags['demo_tag'] = localTags['demo_tag']!;
+                                    });
+                                    _closeReportingTagsOverlay();
+                                  },
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      );
+                    },
+                  ),
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+
+    Overlay.of(context).insert(_reportingTagsOverlay!);
+  }
+
+  String? _getDefaultDiscountAccountId(List<AccountNode> availableAccounts) {
+    try {
+      final match = availableAccounts.firstWhere(
+        (a) {
+          final name = a.userAccountName.isNotEmpty ? a.userAccountName : a.systemAccountName;
+          return name.toLowerCase().contains('purchase discount') || name.toLowerCase().contains('purchase discounts');
+        },
+      );
+      return match.id;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  List<AccountNode> _getExpenseAccountsForDropdown(List<AccountNode> availableAccounts) {
+    final expenseAccounts = availableAccounts.where((node) {
+      final group = node.accountGroup.toLowerCase();
+      return group.contains('expense');
+    }).toList();
+
+    final Map<String, List<AccountNode>> grouped = {};
+    for (final acc in expenseAccounts) {
+      grouped.putIfAbsent(acc.accountType, () => []).add(acc);
+    }
+
+    final List<AccountNode> flattened = [];
+    grouped.forEach((type, list) {
+      flattened.add(
+        AccountNode(
+          id: 'header_$type',
+          systemAccountName: type,
+          userAccountName: type,
+          name: type,
+          accountGroup: 'Expenses',
+          accountType: type,
+          isSystem: false,
+          isDeletable: false,
+          isActive: false,
+        ),
+      );
+      flattened.addAll(list);
+    });
+    return flattened;
+  }
+
+  Widget _buildDiscountAccountDropdown(
+    List<AccountNode> availableAccounts,
+    PurchaseOrderState poState,
+    PurchaseOrderNotifier notifier,
+  ) {
+    final currentId = poState.discountAccountId;
+    String? targetId = currentId;
+    if (currentId == null || currentId.isEmpty) {
+      final defId = _getDefaultDiscountAccountId(availableAccounts);
+      if (defId != null) {
+        targetId = defId;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          notifier.updateField(discountAccountId: defId);
+        });
+      }
+    }
+
+    final selectedAcc = availableAccounts.firstWhere(
+      (a) => a.id == targetId,
+      orElse: () => const AccountNode(
+        id: '',
+        systemAccountName: '',
+        userAccountName: '',
+        name: '',
+        accountGroup: '',
+        accountType: '',
+        isSystem: false,
+        isDeletable: true,
+        isActive: true,
+      ),
+    );
+
+    final dropdownItems = _getExpenseAccountsForDropdown(availableAccounts);
+
+    return FormDropdown<AccountNode>(
+      height: 36,
+      value: selectedAcc,
+      items: dropdownItems,
+      displayStringForValue: (a) => a.name.isEmpty
+          ? 'Discount Account'
+          : (a.id.startsWith('header_')
+              ? a.accountType
+              : a.name),
+      onChanged: (v) {
+        if (v != null && !v.id.startsWith('header_')) {
+          notifier.updateField(discountAccountId: v.id);
+        }
+      },
+      borderRadius: BorderRadius.circular(6),
+      hideBorderDefault: true,
+      prefixWidget: const Icon(
+        LucideIcons.shoppingBag,
+        size: 16,
+        color: Color(0xFF6B7280),
+      ),
+      isItemEnabled: (account) => !account.id.startsWith('header_'),
+      itemBuilder: (account, isSelected, isHovered) {
+        if (account.id.startsWith('header_')) {
+          return Padding(
+            padding: const EdgeInsets.symmetric(
+              horizontal: 12,
+              vertical: 6,
+            ),
+            child: Text(
+              account.accountType,
+              style: const TextStyle(
+                fontWeight: FontWeight.bold,
+                color: Color(0xFF6B7280),
+                fontSize: 12,
+              ),
+            ),
+          );
+        }
+        final name = account.userAccountName.isNotEmpty
+            ? account.userAccountName
+            : account.systemAccountName;
+        return _buildStandardLookupRow(
+          name,
+          isSelected,
+          isHovered,
+          indentation: 16,
+        );
+      },
+    );
+  }
+
+  Widget _buildRowDiscountAccountDropdown(
+    int index,
+    PurchaseOrderItem item,
+    List<AccountNode> availableAccounts,
+    PurchaseOrderNotifier notifier,
+  ) {
+    final currentId = item.discountAccountId;
+    String? targetId = currentId;
+    if (currentId == null || currentId.isEmpty) {
+      final defId = _getDefaultDiscountAccountId(availableAccounts);
+      if (defId != null) {
+        targetId = defId;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          notifier.updateItem(
+            index,
+            item.copyWith(discountAccountId: defId),
+          );
+        });
+      }
+    }
+
+    final selectedAcc = availableAccounts.firstWhere(
+      (a) => a.id == targetId,
+      orElse: () => const AccountNode(
+        id: '',
+        systemAccountName: '',
+        userAccountName: '',
+        name: '',
+        accountGroup: '',
+        accountType: '',
+        isSystem: false,
+        isDeletable: true,
+        isActive: true,
+      ),
+    );
+
+    final dropdownItems = _getExpenseAccountsForDropdown(availableAccounts);
+
+    return FormDropdown<AccountNode>(
+      height: 32,
+      value: selectedAcc,
+      textStyle: TextStyle(
+        fontSize: 13,
+        fontWeight: FontWeight.normal,
+        color: selectedAcc.id.isNotEmpty ? _textPrimary : _hintColor,
+      ),
+      items: dropdownItems,
+      displayStringForValue: (a) => a.name.isEmpty
+          ? 'Discount Account'
+          : (a.id.startsWith('header_')
+              ? a.accountType
+              : a.name),
+      onChanged: (v) {
+        if (v != null && !v.id.startsWith('header_')) {
+          notifier.updateItem(
+            index,
+            item.copyWith(discountAccountId: v.id),
+          );
+        }
+      },
+      borderRadius: BorderRadius.circular(4),
+      hideBorderDefault: true,
+      fillColor: Colors.transparent,
+      border: Border.all(color: Colors.transparent),
+      prefixWidget: const Icon(
+        LucideIcons.shoppingBag,
+        size: 16,
+        color: Color(0xFF6B7280),
+      ),
+      isItemEnabled: (account) => !account.id.startsWith('header_'),
+      itemBuilder: (account, isSelected, isHovered) {
+        if (account.id.startsWith('header_')) {
+          return Padding(
+            padding: const EdgeInsets.symmetric(
+              horizontal: 12,
+              vertical: 6,
+            ),
+            child: Text(
+              account.accountType,
+              style: const TextStyle(
+                fontWeight: FontWeight.bold,
+                color: Color(0xFF6B7280),
+                fontSize: 12,
+              ),
+            ),
+          );
+        }
+        final name = account.userAccountName.isNotEmpty
+            ? account.userAccountName
+            : account.systemAccountName;
+        return _buildStandardLookupRow(
+          name,
+          isSelected,
+          isHovered,
+          indentation: 16,
+        );
+      },
+    );
+  }
+
+  Widget _buildTransactionDiscountAccountField(
+    List<AccountNode> availableAccounts,
+    PurchaseOrderState poState,
+    PurchaseOrderNotifier notifier,
+  ) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        const SizedBox(height: 8),
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Padding(
+              padding: EdgeInsets.only(top: 8),
+              child: Text(
+                'Discount Account*',
+                style: TextStyle(
+                  fontSize: 13,
+                  color: Color(0xFFEF4444),
+                  fontWeight: FontWeight.w500,
+                  fontFamily: 'Inter',
+                ),
+              ),
+            ),
+            const Spacer(),
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  width: 200,
+                  decoration: BoxDecoration(
+                    border: Border.all(color: _fieldBorder),
+                    borderRadius: BorderRadius.circular(4),
+                    color: _bgWhite,
+                  ),
+                  child: _buildDiscountAccountDropdown(availableAccounts, poState, notifier),
+                ),
+                const SizedBox(height: 4),
+                const SizedBox(
+                  width: 200,
+                  child: Text(
+                    'You can create a new account with type as Expense or Other Expense.',
+                    style: TextStyle(
+                      fontSize: 11,
+                      color: Color(0xFF6B7280),
+                      fontStyle: FontStyle.italic,
+                      fontFamily: 'Inter',
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
   Widget _itemExpandedProperties(
     int index,
     PurchaseOrderItem item,
     List<AccountNode> accounts,
     PurchaseOrderState poState,
   ) {
-
+    final notifier = ref.read(purchaseOrderFormNotifierProvider.notifier);
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
+        if (poState.discountLevel == 'item') ...[
+          SizedBox(
+            width: 200,
+            child: _buildRowDiscountAccountDropdown(index, item, accounts, notifier),
+          ),
+          const SizedBox(width: 16),
+        ],
         // Reporting Tags
         _propertyButton(
+          link: _rowControllers[index].reportingTagsLink,
           iconWidget: SvgPicture.string(
             '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#22C55E" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13.172 2a2 2 0 0 1 1.414.586l6.71 6.71a2.4 2.4 0 0 1 0 3.408l-4.592 4.592a2.4 2.4 0 0 1-3.408 0l-6.71-6.71A2 2 0 0 1 6 9.172V3a1 1 0 0 1 1-1z"/><path d="M2 7v6.172a2 2 0 0 0 .586 1.414l6.71 6.71a2.4 2.4 0 0 0 3.191.193"/><circle cx="10.5" cy="6.5" r=".5" fill="#22C55E"/></svg>',
             width: 16,
             height: 16,
           ),
           label: 'Reporting Tags',
-          onTap: () {},
+          onTap: () => _toggleReportingTagsOverlay(context, _rowControllers[index], _rowControllers[index].reportingTagsLink),
         ),
       ],
     );
@@ -5605,7 +8394,15 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
     return content;
   }
 
-
+  void _closeAccountOverlay() {
+    if (_accountOverlay != null) {
+      _accountOverlay!.remove();
+      _accountOverlay = null;
+      setState(() {
+        _activeAccountRowIndex = null;
+      });
+    }
+  }
 
   void _showAccountMenu(
     BuildContext context,
@@ -5613,22 +8410,30 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
     PurchaseOrderItem item,
     List<AccountNode> accounts, {
     LayerLink? link,
+    Offset? buttonOffset,
   }) {
-    _accountOverlay?.remove();
-    _accountOverlay = null;
+    _closeAccountOverlay();
+    setState(() {
+      _activeAccountRowIndex = index;
+    });
 
     final overlay = Overlay.of(context);
     final notifier = ref.read(purchaseOrderFormNotifierProvider.notifier);
+
+    final screenHeight = MediaQuery.of(context).size.height;
+    bool showAbove = false;
+    if (buttonOffset != null) {
+      if (buttonOffset.dy + 400 > screenHeight && buttonOffset.dy > 400) {
+        showAbove = true;
+      }
+    }
 
     _accountOverlay = OverlayEntry(
       builder: (ctx) => Stack(
         children: [
           Positioned.fill(
             child: GestureDetector(
-              onTap: () {
-                _accountOverlay?.remove();
-                _accountOverlay = null;
-              },
+              onTap: _closeAccountOverlay,
               behavior: HitTestBehavior.translucent,
               child: Container(color: Colors.transparent),
             ),
@@ -5636,20 +8441,24 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
           CompositedTransformFollower(
             link: link ?? _rowControllers[index].accountLink,
             showWhenUnlinked: false,
-            offset: const Offset(0, 32),
+            targetAnchor: showAbove ? Alignment.topLeft : Alignment.bottomLeft,
+            followerAnchor: showAbove ? Alignment.bottomLeft : Alignment.topLeft,
+            offset: Offset.zero,
             child: Material(
               color: Colors.transparent,
-              child: _AccountSelectionPopover(
-                accounts: accounts,
-                selectedAccountId: item.accountId,
-                onSelected: (acc) {
-                  notifier.updateItem(
-                    index,
-                    item.copyWith(accountId: acc.id, accountName: acc.name),
-                  );
-                  _accountOverlay?.remove();
-                  _accountOverlay = null;
-                },
+              child: TapRegion(
+                onTapOutside: (_) => _closeAccountOverlay(),
+                child: _AccountSelectionPopover(
+                  accounts: accounts,
+                  selectedAccountId: item.accountId,
+                  onSelected: (acc) {
+                    notifier.updateItem(
+                      index,
+                      item.copyWith(accountId: acc.id, accountName: acc.name),
+                    );
+                    _closeAccountOverlay();
+                  },
+                ),
               ),
             ),
           ),
@@ -5677,6 +8486,17 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
   }
 
   Widget _buildTotalsPanel(PurchaseOrderState poState) {
+    final notifier = ref.read(purchaseOrderFormNotifierProvider.notifier);
+    final accountsState = ref.watch(chartOfAccountsProvider);
+    final List<AccountNode> availableAccounts = [];
+    void collect(List<AccountNode> nodes) {
+      for (final node in nodes) {
+        availableAccounts.add(node);
+        collect(node.children);
+      }
+    }
+    collect(accountsState.roots);
+
     final totalQty = poState.items
         .where((i) => !i.isHeader)
         .fold(0.0, (sum, i) => sum + i.quantity);
@@ -5687,7 +8507,7 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
     return Container(
       decoration: BoxDecoration(
         color: const Color(0xFFF3F4F6),
-        border: Border.all(color: const Color(0xFFDBEAFE)),
+        border: Border.all(color: _borderCol),
         borderRadius: BorderRadius.circular(4),
       ),
       padding: const EdgeInsets.all(24),
@@ -5739,13 +8559,20 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
           if (poState.discountLevel == 'transaction') ...[
             const SizedBox(height: 12),
             _discountRow(poState),
+            if (poState.discount > 0)
+              _buildTransactionDiscountAccountField(availableAccounts, poState, notifier),
           ],
           const SizedBox(height: 12),
-          // TDS / TCS
-          _tdsTcsRow(poState),
-          const SizedBox(height: 12),
-          // Adjustment
-          _adjustmentRow(),
+          // TDS / TCS dynamically swapped with Adjustment based on selected type
+          if (poState.tdsTcsType != 'tcs') ...[
+            _tdsTcsRow(poState),
+            const SizedBox(height: 12),
+            _adjustmentRow(),
+          ] else ...[
+            _adjustmentRow(),
+            const SizedBox(height: 12),
+            _tdsTcsRow(poState),
+          ],
           const Divider(height: 32),
           // Total
           _totalLine(
@@ -5760,6 +8587,10 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
   }
 
   List<Widget> _buildTaxBreakdownRows(PurchaseOrderState poState) {
+    if (poState.vendorId == null || poState.vendorId!.isEmpty) {
+      return [];
+    }
+
     final Map<String, ({String name, double rate, double amount})> groups = {};
     for (final item in poState.items.where(
       (i) => !i.isHeader && i.taxAmount > 0,
@@ -5782,46 +8613,78 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
       }
     }
 
+    final vendorsState = ref.read(vendorProvider);
+    final vendor = vendorsState.vendors.firstWhere(
+      (v) => v.id == poState.vendorId,
+      orElse: () => Vendor(id: '', displayName: ''),
+    );
+    final source = (vendor.sourceOfSupply ?? '').toLowerCase();
+    final destination = poState.destinationOfSupply.toLowerCase();
+    final isKerala = source.contains('kerala') && destination.contains('kerala');
+
     final widgets = <Widget>[];
     for (final tax in groups.values) {
-      final half = tax.rate / 2;
-      final halfAmt = tax.amount / 2;
-      final halfStr = half % 1 == 0
-          ? half.toInt().toString()
-          : half.toStringAsFixed(1);
+      if (isKerala) {
+        final half = tax.rate / 2;
+        final halfAmt = tax.amount / 2;
+        final halfStr = half % 1 == 0
+            ? half.toInt().toString()
+            : half.toStringAsFixed(1);
 
-      widgets.add(
-        Row(
-          children: [
-            Text(
-              'CGST$halfStr [$halfStr%]',
-              style: const TextStyle(fontSize: 13, color: _labelColor),
-            ),
-            const Spacer(),
-            Text(
-              halfAmt.toStringAsFixed(2),
-              style: const TextStyle(fontSize: 13),
-            ),
-          ],
-        ),
-      );
-      widgets.add(const SizedBox(height: 8));
-      widgets.add(
-        Row(
-          children: [
-            Text(
-              'SGST$halfStr [$halfStr%]',
-              style: const TextStyle(fontSize: 13, color: _labelColor),
-            ),
-            const Spacer(),
-            Text(
-              halfAmt.toStringAsFixed(2),
-              style: const TextStyle(fontSize: 13),
-            ),
-          ],
-        ),
-      );
-      widgets.add(const SizedBox(height: 12));
+        widgets.add(
+          Row(
+            children: [
+              Text(
+                'CGST$halfStr [$halfStr%]',
+                style: const TextStyle(fontSize: 13, color: _labelColor),
+              ),
+              const Spacer(),
+              Text(
+                halfAmt.toStringAsFixed(2),
+                style: const TextStyle(fontSize: 13),
+              ),
+            ],
+          ),
+        );
+        widgets.add(const SizedBox(height: 8));
+        widgets.add(
+          Row(
+            children: [
+              Text(
+                'SGST$halfStr [$halfStr%]',
+                style: const TextStyle(fontSize: 13, color: _labelColor),
+              ),
+              const Spacer(),
+              Text(
+                halfAmt.toStringAsFixed(2),
+                style: const TextStyle(fontSize: 13),
+              ),
+            ],
+          ),
+        );
+        widgets.add(const SizedBox(height: 12));
+      } else {
+        final rateStr = tax.rate % 1 == 0
+            ? tax.rate.toInt().toString()
+            : tax.rate.toStringAsFixed(1);
+
+        widgets.add(
+          Row(
+            children: [
+              Text(
+                'IGST$rateStr [$rateStr%]',
+                style: const TextStyle(fontSize: 13, color: _labelColor),
+              ),
+              const Spacer(),
+              Text(
+                tax.amount.toStringAsFixed(2),
+                style: const TextStyle(fontSize: 13),
+              ),
+            ],
+          ),
+        );
+        widgets.add(const SizedBox(height: 12));
+      }
     }
     return widgets;
   }
@@ -5834,84 +8697,111 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
           style: TextStyle(fontSize: 13, color: _labelColor),
         ),
         const Spacer(),
-        SizedBox(
-          width: 80,
-          height: 32,
-          child: TextFormField(
-            initialValue: poState.taxAmount.toStringAsFixed(2),
-            textAlign: TextAlign.right,
-            style: const TextStyle(fontSize: 13),
-            decoration: InputDecoration(
-              contentPadding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
-              enabledBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(3),
-                borderSide: const BorderSide(color: _fieldBorder),
-              ),
-              focusedBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(3),
-                borderSide: const BorderSide(color: _linkBlue),
-              ),
-            ),
-          ),
+        StatefulBuilder(
+          builder: (context, setStateTax) {
+            return _TaxAmountField(
+              value: poState.taxAmount.toStringAsFixed(2),
+            );
+          },
         ),
         const SizedBox(width: 6),
         CompositedTransformTarget(
           link: _totalTaxAmountLink,
           child: GestureDetector(
             onTap: () => _showTaxAmountEditPopover(context, poState),
-            child: const Icon(Icons.edit_outlined, size: 14, color: Color(0xFF0088FF)),
+            child: const Icon(
+              Icons.edit_outlined,
+              size: 14,
+              color: Color(0xFF0088FF),
+            ),
           ),
         ),
       ],
     );
   }
 
-  void _showTaxAmountEditPopover(BuildContext context, PurchaseOrderState poState) {
+  void _showTaxAmountEditPopover(
+    BuildContext context,
+    PurchaseOrderState poState,
+  ) {
     _closeTaxAmountOverlay();
-    
-    final Map<String, ({String name, double rate, double amount})> initialTaxes = {};
-    for (final item in poState.items.where((i) => !i.isHeader && i.taxAmount > 0)) {
+
+    final vendorsState = ref.read(vendorProvider);
+    final vendor = vendorsState.vendors.firstWhere(
+      (v) => v.id == poState.vendorId,
+      orElse: () => Vendor(id: '', displayName: ''),
+    );
+    final source = (vendor.sourceOfSupply ?? '').toLowerCase();
+    final destination = poState.destinationOfSupply.toLowerCase();
+    final isKerala = source.contains('kerala') && destination.contains('kerala');
+
+    final Map<String, ({String name, double rate, double amount})>
+    initialTaxes = {};
+    for (final item in poState.items.where(
+      (i) => !i.isHeader && i.taxAmount > 0,
+    )) {
       final key = item.taxId ?? item.taxName ?? '';
       if (key.isEmpty) continue;
-      
-      final half = item.taxRate / 2;
-      final halfAmt = item.taxAmount / 2;
-      final halfStr = half % 1 == 0
-          ? half.toInt().toString()
-          : half.toStringAsFixed(1);
-          
-      // Add CGST
-      final cgstKey = '${key}_CGST';
-      if (initialTaxes.containsKey(cgstKey)) {
-        final e = initialTaxes[cgstKey]!;
-        initialTaxes[cgstKey] = (
-          name: e.name,
-          rate: e.rate,
-          amount: e.amount + halfAmt,
-        );
+
+      if (isKerala) {
+        final half = item.taxRate / 2;
+        final halfAmt = item.taxAmount / 2;
+        final halfStr = half % 1 == 0
+            ? half.toInt().toString()
+            : half.toStringAsFixed(1);
+
+        // Add CGST
+        final cgstKey = '${key}_CGST';
+        if (initialTaxes.containsKey(cgstKey)) {
+          final e = initialTaxes[cgstKey]!;
+          initialTaxes[cgstKey] = (
+            name: e.name,
+            rate: e.rate,
+            amount: e.amount + halfAmt,
+          );
+        } else {
+          initialTaxes[cgstKey] = (
+            name: 'CGST$halfStr',
+            rate: half,
+            amount: halfAmt,
+          );
+        }
+
+        // Add SGST
+        final sgstKey = '${key}_SGST';
+        if (initialTaxes.containsKey(sgstKey)) {
+          final e = initialTaxes[sgstKey]!;
+          initialTaxes[sgstKey] = (
+            name: e.name,
+            rate: e.rate,
+            amount: e.amount + halfAmt,
+          );
+        } else {
+          initialTaxes[sgstKey] = (
+            name: 'SGST$halfStr',
+            rate: half,
+            amount: halfAmt,
+          );
+        }
       } else {
-        initialTaxes[cgstKey] = (
-          name: 'CGST$halfStr',
-          rate: half,
-          amount: halfAmt,
-        );
-      }
-      
-      // Add SGST
-      final sgstKey = '${key}_SGST';
-      if (initialTaxes.containsKey(sgstKey)) {
-        final e = initialTaxes[sgstKey]!;
-        initialTaxes[sgstKey] = (
-          name: e.name,
-          rate: e.rate,
-          amount: e.amount + halfAmt,
-        );
-      } else {
-        initialTaxes[sgstKey] = (
-          name: 'SGST$halfStr',
-          rate: half,
-          amount: halfAmt,
-        );
+        final rateStr = item.taxRate % 1 == 0
+            ? item.taxRate.toInt().toString()
+            : item.taxRate.toStringAsFixed(1);
+
+        if (initialTaxes.containsKey(key)) {
+          final e = initialTaxes[key]!;
+          initialTaxes[key] = (
+            name: e.name,
+            rate: e.rate,
+            amount: e.amount + item.taxAmount,
+          );
+        } else {
+          initialTaxes[key] = (
+            name: 'IGST$rateStr',
+            rate: item.taxRate,
+            amount: item.taxAmount,
+          );
+        }
       }
     }
 
@@ -5959,61 +8849,90 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
           style: TextStyle(fontSize: 13, color: _labelColor),
         ),
         const Spacer(),
-        Container(
-          height: 32,
-          decoration: BoxDecoration(
-            border: Border.all(color: _fieldBorder),
-            borderRadius: BorderRadius.circular(4),
-            color: _bgWhite,
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              SizedBox(
-                width: 56,
-                child: TextField(
-                  controller: _discountCtrl,
-                  onChanged: (v) =>
-                      notifier.updateField(discount: double.tryParse(v) ?? 0),
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(fontSize: 13),
-                  decoration: const InputDecoration(
-                    isDense: true,
-                    contentPadding: EdgeInsets.symmetric(
-                      horizontal: 8,
-                      vertical: 8,
-                    ),
-                    border: InputBorder.none,
-                    enabledBorder: InputBorder.none,
-                    focusedBorder: InputBorder.none,
-                    filled: false,
-                  ),
-                ),
-              ),
-              Container(width: 1, height: 32, color: _fieldBorder),
-              CompositedTransformTarget(
-                link: _discountTypeLink,
-                child: GestureDetector(
-                  onTap: _showDiscountTypePopover,
-                  child: SizedBox(
-                    width: 45,
+        (() {
+          bool isHovered = false;
+          bool isFocused = false;
+          return StatefulBuilder(
+            builder: (context, setStateLocal) {
+              return Focus(
+                onFocusChange: (focus) => setStateLocal(() => isFocused = focus),
+                child: MouseRegion(
+                  onEnter: (_) => setStateLocal(() => isHovered = true),
+                  onExit: (_) => setStateLocal(() => isHovered = false),
+                  child: Container(
                     height: 32,
+                    decoration: BoxDecoration(
+                      border: Border.all(
+                        color: (isHovered || isFocused) ? const Color(0xFF3B82F6) : _fieldBorder,
+                        width: (isHovered || isFocused) ? 1.5 : 1.0,
+                      ),
+                      borderRadius: BorderRadius.circular(4),
+                      color: _bgWhite,
+                    ),
                     child: Row(
-                      mainAxisAlignment: MainAxisAlignment.center,
+                      mainAxisSize: MainAxisSize.min,
                       children: [
-                        Text(
-                          s.discountType == 'percentage' ? '%' : '₹',
-                          style: const TextStyle(fontSize: 13, color: Color(0xFF1F2937)),
+                        SizedBox(
+                          width: 56,
+                          child: TextField(
+                            controller: _discountCtrl,
+                            onChanged: (v) =>
+                                notifier.updateField(discount: double.tryParse(v) ?? 0),
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(fontSize: 13),
+                            decoration: const InputDecoration(
+                              isDense: true,
+                              contentPadding: EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 8,
+                              ),
+                              border: InputBorder.none,
+                              enabledBorder: InputBorder.none,
+                              focusedBorder: InputBorder.none,
+                              filled: false,
+                            ),
+                          ),
                         ),
-                        const Icon(Icons.arrow_drop_down, size: 16, color: Color(0xFF1F2937)),
+                        Container(
+                          width: 1,
+                          height: 32,
+                          color: _fieldBorder,
+                        ),
+                        CompositedTransformTarget(
+                          link: _discountTypeLink,
+                          child: GestureDetector(
+                            onTap: _showDiscountTypePopover,
+                            child: SizedBox(
+                              width: 45,
+                              height: 32,
+                              child: Row(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
+                                  Text(
+                                    s.discountType == 'percentage' ? '%' : '₹',
+                                    style: const TextStyle(
+                                      fontSize: 13,
+                                      color: Color(0xFF1F2937),
+                                    ),
+                                  ),
+                                  const Icon(
+                                    Icons.arrow_drop_down,
+                                    size: 16,
+                                    color: Color(0xFF1F2937),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
                       ],
                     ),
                   ),
                 ),
-              ),
-            ],
-          ),
-        ),
+              );
+            },
+          );
+        })(),
         const SizedBox(width: 16),
         Text(
           s.discountValue.toStringAsFixed(2),
@@ -6025,10 +8944,10 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
   }
 
   OverlayEntry? _discountTypeOverlay;
-  
+
   void _showDiscountTypePopover() {
     _closeDiscountTypeOverlay();
-    
+
     final poState = ref.read(purchaseOrderFormNotifierProvider);
     final notifier = ref.read(purchaseOrderFormNotifierProvider.notifier);
 
@@ -6096,9 +9015,46 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
   }
 
   Widget _tdsTcsRow(PurchaseOrderState s) {
+    final isTcs = s.tdsTcsType == 'tcs';
+    final selectedRate = isTcs
+        ? _tcsRatesList.firstWhere(
+            (r) => r['id'] == s.tdsTcsId,
+            orElse: () => <String, dynamic>{},
+          )
+        : _tdsRatesList.firstWhere(
+            (r) => r['id'] == s.tdsTcsId,
+            orElse: () => <String, dynamic>{},
+          );
+    String displayText = 'Select a Tax';
+    double ratePercent = 0.0;
+    if (selectedRate.isNotEmpty) {
+      final taxName = selectedRate['tax_name'] ?? '';
+      final d = double.tryParse(
+        (isTcs ? selectedRate['rate'] : selectedRate['base_rate'])?.toString() ?? '0',
+      );
+      ratePercent = d ?? 0.0;
+      final baseRateStr = (d == null) 
+          ? '' 
+          : (d == d.toInt() ? '${d.toInt()}%' : '$d%');
+      displayText = "$taxName [$baseRateStr]";
+    }
+
+    final double calculatedAmount = (s.subTotal - s.discountValue) * (ratePercent / 100);
+    final displayAmount = calculatedAmount.toStringAsFixed(2);
+
     return RadioGroup<String>(
       groupValue: s.tdsTcsType ?? 'none',
-      onChanged: (_) {},
+      onChanged: (val) {
+        if (val != null) {
+          ref
+              .read(purchaseOrderFormNotifierProvider.notifier)
+              .updateField(
+                tdsTcsType: val,
+                tdsTcsId: '',
+                tdsTcsRate: 0.0,
+              );
+        }
+      },
       child: Row(
         children: [
           Row(
@@ -6127,25 +9083,197 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
             ],
           ),
           const Spacer(),
-          SizedBox(
-            width: 180,
-            child: FormDropdown<String>(
-              height: 32,
-              value: null,
-              items: const ['TDS - 1%', 'TDS - 2%', 'TCS - 0.1%'],
-              hint: 'Select a Tax',
-              onChanged: (v) {},
+          if (s.tdsTcsType != 'none' && s.tdsTcsType != null) ...[
+            SizedBox(
+              width: 160,
+              child: CompositedTransformTarget(
+                link: _tdsLink,
+                child: Builder(
+                  builder: (btnContext) {
+                    return GestureDetector(
+                      onTap: () async {
+                        if (s.tdsTcsType == 'tcs' ? _tcsRatesList.isEmpty : _tdsRatesList.isEmpty) {
+                          await _loadTdsRates();
+                        }
+                        if (!context.mounted) return;
+                        final renderBox = btnContext.findRenderObject() as RenderBox?;
+                        final offset = renderBox?.localToGlobal(Offset.zero);
+                        _showTdsMenu(context, s, offset);
+                      },
+                      child: () {
+                        bool isHovered = false;
+                        return StatefulBuilder(
+                          builder: (context, setStateDropdown) {
+                            return MouseRegion(
+                              onEnter: (_) => setStateDropdown(() => isHovered = true),
+                              onExit: (_) => setStateDropdown(() => isHovered = false),
+                              child: Container(
+                                height: 32,
+                                decoration: BoxDecoration(
+                                  color: Colors.white,
+                                  borderRadius: BorderRadius.circular(4),
+                                  border: Border.all(
+                                    color: (isHovered || _isTdsOpen)
+                                        ? const Color(0xFF0088FF)
+                                        : const Color(0xFFD1D5DB),
+                                    width: 1,
+                                  ),
+                                ),
+                                padding: const EdgeInsets.symmetric(horizontal: 8),
+                                child: Row(
+                                  children: [
+                                    Expanded(
+                                      child: Text(
+                                        displayText,
+                                        style: TextStyle(
+                                          fontSize: 13,
+                                          color: selectedRate.isNotEmpty
+                                              ? const Color(0xFF111827)
+                                              : _hintColor,
+                                        ),
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                    ),
+                                    if (selectedRate.isNotEmpty)
+                                      GestureDetector(
+                                        onTap: () {
+                                          ref
+                                              .read(purchaseOrderFormNotifierProvider.notifier)
+                                              .updateField(
+                                                tdsTcsId: '',
+                                                tdsTcsRate: 0.0,
+                                              );
+                                        },
+                                        child: const Padding(
+                                          padding: EdgeInsets.symmetric(horizontal: 4),
+                                          child: Icon(
+                                            Icons.close,
+                                            size: 14,
+                                            color: _hintColor,
+                                          ),
+                                        ),
+                                      ),
+                                    const Icon(
+                                      Icons.arrow_drop_down,
+                                      size: 16,
+                                      color: _hintColor,
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            );
+                          },
+                        );
+                      }(),
+                    );
+                  },
+                ),
+              ),
+            ),
+            const SizedBox(width: 12),
+            SizedBox(
+              width: 80,
+              child: Text(
+                calculatedAmount > 0
+                    ? (s.tdsTcsType == 'tds' ? '-$displayAmount' : displayAmount)
+                    : displayAmount,
+                textAlign: TextAlign.right,
+                style: const TextStyle(fontSize: 13),
+              ),
+            ),
+          ] else
+            const SizedBox(width: 252),
+        ],
+      ),
+    );
+  }
+
+  void _showTdsMenu(
+    BuildContext context,
+    PurchaseOrderState s,
+    Offset? buttonOffset,
+  ) {
+    _closeTdsOverlay();
+    setState(() {
+      _isTdsOpen = true;
+    });
+
+    final overlay = Overlay.of(context);
+    final notifier = ref.read(purchaseOrderFormNotifierProvider.notifier);
+
+    final screenHeight = MediaQuery.of(context).size.height;
+    bool showAbove = false;
+    if (buttonOffset != null) {
+      const double popoverHeight = 360.0;
+      final double spaceBelow = screenHeight - (buttonOffset.dy + 32) - 16;
+      final double spaceAbove = buttonOffset.dy - 16;
+      if (spaceBelow < popoverHeight && spaceAbove > spaceBelow) {
+        showAbove = true;
+      }
+    }
+
+    _tdsOverlay = OverlayEntry(
+      builder: (ctx) => Stack(
+        children: [
+          Positioned.fill(
+            child: GestureDetector(
+              onTap: _closeTdsOverlay,
+              behavior: HitTestBehavior.translucent,
+              child: Container(color: Colors.transparent),
             ),
           ),
-          const SizedBox(width: 12),
-          const Text(
-            '- 0.00',
-            textAlign: TextAlign.right,
-            style: TextStyle(fontSize: 13),
+          CompositedTransformFollower(
+            link: _tdsLink,
+            showWhenUnlinked: false,
+            targetAnchor: showAbove ? Alignment.topLeft : Alignment.bottomLeft,
+            followerAnchor: showAbove ? Alignment.bottomLeft : Alignment.topLeft,
+            offset: Offset.zero,
+            child: Material(
+              color: Colors.transparent,
+              child: TapRegion(
+                onTapOutside: (_) => _closeTdsOverlay(),
+                child: _TdsSelectionPopover(
+                  isTcs: s.tdsTcsType == 'tcs',
+                  tdsRates: s.tdsTcsType == 'tcs' ? _tcsRatesList : _tdsRatesList,
+                  tdsSections: s.tdsTcsType == 'tcs' ? _tcsNaturesList : _tdsSectionsList,
+                  tdsGroups: _tdsGroupsList,
+                  selectedTdsId: s.tdsTcsId,
+                  onSelected: (rate) {
+                    final isTcs = s.tdsTcsType == 'tcs';
+                    notifier.updateField(
+                      tdsTcsId: rate['id']?.toString() ?? '',
+                      tdsTcsRate: double.tryParse((isTcs ? rate['rate'] : rate['base_rate'])?.toString() ?? '0') ?? 0.0,
+                    );
+                    _closeTdsOverlay();
+                  },
+                  onManageTds: () {
+                    _closeTdsOverlay();
+                    if (s.tdsTcsType == 'tcs') {
+                      _showManageTcsRatesDialog();
+                    } else {
+                      _showManageTdsRatesDialog();
+                    }
+                  },
+                ),
+              ),
+            ),
           ),
         ],
       ),
     );
+
+    overlay.insert(_tdsOverlay!);
+  }
+
+  void _closeTdsOverlay() {
+    if (_tdsOverlay != null) {
+      _tdsOverlay!.remove();
+      _tdsOverlay = null;
+      setState(() {
+        _isTdsOpen = false;
+      });
+    }
   }
 
   Widget _adjustmentRow() {
@@ -6157,8 +9285,10 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
           onExit: (_) => setState(() => _isAdjustmentLabelHovered = false),
           child: CustomPaint(
             foregroundPainter: _DashedBorderPainter(
-              color: (_adjustmentLabelFocusNode.hasFocus || _isAdjustmentLabelHovered)
-                  ? const Color(0xFF0088FF)
+              color:
+                  (_adjustmentLabelFocusNode.hasFocus ||
+                      _isAdjustmentLabelHovered)
+                  ? const Color(0xFF3B82F6)
                   : const Color(0xFFCBD5E1),
               isFocused: _adjustmentLabelFocusNode.hasFocus,
               isHovered: _isAdjustmentLabelHovered,
@@ -6190,21 +9320,62 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
           ),
         ),
         const Spacer(),
-        SizedBox(
-          width: 100,
-          child: _zField(
-            _adjustmentCtrl,
-            readOnly: false,
-            keyboardType: const TextInputType.numberWithOptions(
-              decimal: true,
-              signed: true,
-            ),
-            onChanged: (v) =>
-                notifier.updateField(adjustment: double.tryParse(v) ?? 0),
-          ),
-        ),
+        (() {
+          bool isHovered = false;
+          bool isFocused = false;
+          return StatefulBuilder(
+            builder: (context, setStateAdj) {
+              return Focus(
+                onFocusChange: (focus) => setStateAdj(() => isFocused = focus),
+                child: MouseRegion(
+                  onEnter: (_) => setStateAdj(() => isHovered = true),
+                  onExit: (_) => setStateAdj(() => isHovered = false),
+                  child: Container(
+                    width: 100,
+                    height: 32,
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(6),
+                      border: Border.all(
+                        color: isFocused
+                            ? const Color(0xFF3B82F6)
+                            : (isHovered ? const Color(0xFF3B82F6) : const Color(0xFFD1D5DB)),
+                        width: isFocused ? 1.5 : 1,
+                      ),
+                    ),
+                    child: TextField(
+                      controller: _adjustmentCtrl,
+                      keyboardType: const TextInputType.numberWithOptions(
+                        decimal: true,
+                        signed: true,
+                      ),
+                      textAlign: TextAlign.start,
+                      style: const TextStyle(fontSize: 13, color: Color(0xFF1F2937)),
+                      decoration: const InputDecoration(
+                        border: InputBorder.none,
+                        enabledBorder: InputBorder.none,
+                        focusedBorder: InputBorder.none,
+                        disabledBorder: InputBorder.none,
+                        isDense: true,
+                        filled: false,
+                        contentPadding: EdgeInsets.fromLTRB(10, 8, 10, 8),
+                      ),
+                      onChanged: (v) {
+                        notifier.updateField(adjustment: double.tryParse(v) ?? 0);
+                      },
+                    ),
+                  ),
+                ),
+              );
+            },
+          );
+        })(),
         const SizedBox(width: 6),
-        Icon(Icons.help_outline, size: 14, color: _hintColor),
+        const ZTooltip(
+          message: "Add any other +ve or -ve charges that need to be applied to adjust the total amount of the transaction Eg. +10 or -10.",
+          direction: ZTooltipDirection.bottom,
+          child: Icon(LucideIcons.helpCircle, size: 14, color: _hintColor),
+        ),
         const SizedBox(width: 16),
         SizedBox(
           width: 50,
@@ -6614,7 +9785,9 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
                         file.name,
                         style: TextStyle(
                           fontSize: 13,
-                          color: isHovered ? Colors.white : const Color(0xFF374151),
+                          color: isHovered
+                              ? Colors.white
+                              : const Color(0xFF374151),
                           fontWeight: FontWeight.w500,
                         ),
                         maxLines: 1,
@@ -6644,7 +9817,11 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
                       });
                       _attachmentListOverlay?.markNeedsBuild();
                     },
-                    child: const Icon(LucideIcons.trash, size: 14, color: Colors.white),
+                    child: const Icon(
+                      LucideIcons.trash,
+                      size: 14,
+                      color: Colors.white,
+                    ),
                   ),
               ],
             ),
@@ -6673,8 +9850,9 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
         }
 
         // Check file size (5MB = 5 * 1024 * 1024 bytes)
-        final oversizedFiles =
-            result.files.where((f) => f.size > 5 * 1024 * 1024).toList();
+        final oversizedFiles = result.files
+            .where((f) => f.size > 5 * 1024 * 1024)
+            .toList();
         if (oversizedFiles.isNotEmpty) {
           ZerpaiToast.error(
             context,
@@ -6747,7 +9925,7 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     const SizedBox(height: 4),
-                    _buildUploadItem('Attach From Desktop', true),
+                    _buildUploadItem('Attach From Desktop', false),
                     _buildUploadItem('Attach From Documents', false),
                     const SizedBox(height: 8),
                   ],
@@ -6766,34 +9944,35 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
     bool isHovered = false;
     return StatefulBuilder(
       builder: (context, setOverlayState) {
-        return InkWell(
-          onHover: (v) => setOverlayState(() => isHovered = v),
-          onTap: () async {
-            _uploadOverlay?.remove();
-            _uploadOverlay = null;
-            if (mounted) setState(() {});
-            await _pickUploadFiles();
-          },
-          child: Container(
-            width: double.infinity,
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-            margin: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
-            decoration: BoxDecoration(
-              color: isSelected
-                  ? const Color(0xFF3B82F6)
-                  : (isHovered ? const Color(0xFFEFF6FF) : Colors.transparent),
-              borderRadius: BorderRadius.circular(6),
-            ),
-            child: Text(
-              label,
-              style: TextStyle(
-                fontSize: 13,
-                fontWeight: isSelected ? FontWeight.w600 : FontWeight.w500,
-                color: isSelected
-                    ? Colors.white
-                    : (isHovered
-                          ? const Color(0xFF1D4ED8)
-                          : const Color(0xFF374151)),
+        return MouseRegion(
+          onEnter: (_) => setOverlayState(() => isHovered = true),
+          onExit: (_) => setOverlayState(() => isHovered = false),
+          child: GestureDetector(
+            onTap: () async {
+              _uploadOverlay?.remove();
+              _uploadOverlay = null;
+              if (mounted) setState(() {});
+              await _pickUploadFiles();
+            },
+            child: Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+              margin: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+              decoration: BoxDecoration(
+                color: isHovered
+                    ? const Color(0xFF3B82F6)
+                    : Colors.transparent,
+                borderRadius: BorderRadius.circular(6),
+              ),
+              child: Text(
+                label,
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: isHovered ? FontWeight.w600 : FontWeight.w500,
+                  color: isHovered
+                      ? Colors.white
+                      : const Color(0xFF374151),
+                ),
               ),
             ),
           ),
@@ -6801,7 +9980,6 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
       },
     );
   }
-
 
   // ═══════════════════════════════════════════════════════════════════════════
   // STICKY FOOTER (Zoho style)
@@ -6815,16 +9993,37 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
       ),
       child: Row(
         children: [
-          TextButton(
-            onPressed: () => _handleSave(poState, status: 'Draft'),
-            child: const Text(
-              'Save as Draft',
-              style: TextStyle(color: _textPrimary, fontSize: 13),
+          OutlinedButton(
+            onPressed: (_isSavingDraft || _isSavingOpen)
+                ? null
+                : () => _handleSave(poState, status: 'Draft'),
+            style: OutlinedButton.styleFrom(
+              foregroundColor: _textPrimary,
+              side: BorderSide(color: _borderCol),
+              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(4),
+              ),
             ),
+            child: _isSavingDraft
+                ? const SizedBox(
+                    width: 16,
+                    height: 16,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: _textPrimary,
+                    ),
+                  )
+                : const Text(
+                    'Save as Draft',
+                    style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold),
+                  ),
           ),
           const SizedBox(width: 8),
           ElevatedButton(
-            onPressed: () => _handleSave(poState, status: 'Draft'),
+            onPressed: (_isSavingDraft || _isSavingOpen)
+                ? null
+                : () => _handleSave(poState, status: 'Issued'),
             style: ElevatedButton.styleFrom(
               backgroundColor: _greenBtn,
               foregroundColor: Colors.white,
@@ -6833,7 +10032,7 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
                 borderRadius: BorderRadius.circular(4),
               ),
             ),
-            child: poState.isSaving
+            child: _isSavingOpen
                 ? const SizedBox(
                     width: 16,
                     height: 16,
@@ -6848,11 +10047,19 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
                   ),
           ),
           const SizedBox(width: 8),
-          TextButton(
+          OutlinedButton(
             onPressed: () => context.go('/purchases/purchase-orders'),
+            style: OutlinedButton.styleFrom(
+              foregroundColor: _textPrimary,
+              side: BorderSide(color: _borderCol),
+              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(4),
+              ),
+            ),
             child: const Text(
               'Cancel',
-              style: TextStyle(color: _textPrimary, fontSize: 13),
+              style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold),
             ),
           ),
           const Spacer(),
@@ -6881,28 +10088,6 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
 
   // ═══════════════════════════════════════════════════════════════════════════
   // OVERLAYS
-  // ═══════════════════════════════════════════════════════════════════════════
-  void _showBulkAddModal(List<Item> items) {
-    showDialog(
-      context: context,
-      builder: (ctx) => _BulkAddModal(
-        items: items,
-        onAdd: (selected) {
-          ref
-              .read(purchaseOrderFormNotifierProvider.notifier)
-              .addItemsInBulk(selected);
-          for (var item in selected) {
-            _addRowController(
-              initialName: item.productName,
-              initialQty: item.quantity,
-              initialRate: item.rate,
-              initialDiscount: item.discount,
-            );
-          }
-        },
-      ),
-    );
-  }
 
   // ═══════════════════════════════════════════════════════════════════════════
   // UNIFIED ADDRESS MODAL
@@ -6912,10 +10097,17 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
     SalesCustomer? cust,
     Vendor? vendor,
     bool isBilling = true,
+    String? customTitle,
+    Map<String, dynamic>? initialAddress,
+    bool isNewAddress = false,
   }) {
     // Determine the source address data
     Map<String, dynamic> existingAddress = {};
-    if (wh != null) {
+    if (initialAddress != null) {
+      existingAddress = initialAddress;
+    } else if (isNewAddress) {
+      existingAddress = {};
+    } else if (wh != null) {
       existingAddress = {
         'attention': wh.attention ?? '',
         'street1': wh.addressStreet1 ?? '',
@@ -6941,306 +10133,165 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
           : (vendor.shippingAddress ?? {});
     }
 
-    String attentionValue = existingAddress['attention'] ?? '';
-    String street1Value = existingAddress['street1'] ?? '';
-    String street2Value = existingAddress['street2'] ?? '';
-    String cityValue = existingAddress['city'] ?? '';
-    String? countryValue = existingAddress['country'] ?? 'India';
-    String? stateValue = existingAddress['state'] ?? '';
-    String pinCodeValue = existingAddress['zip'] ?? '';
-    String phoneCodeValue = existingAddress['phoneCode'] ?? '+91';
-    String phoneValue =
-        existingAddress['phone']?.toString().split(' ').last ?? '';
-    String faxValue = existingAddress['fax'] ?? '';
+    String dialogTitle = customTitle ?? 'New address';
+    if (customTitle == null) {
+      if (wh != null)
+        dialogTitle = 'Edit Warehouse Address';
+      else if (cust != null)
+        dialogTitle = 'Edit Shipping Address';
+      else if (vendor != null)
+        dialogTitle = isBilling ? 'Billing Address' : 'Shipping Address';
+    }
 
-    List<Map<String, dynamic>> localStates = [];
-    bool isLoadingStates = false;
-
-    // Stable controllers to avoid cursor reset
-    final attCtrl = TextEditingController(text: attentionValue);
-    final s1Ctrl = TextEditingController(text: street1Value);
-    final s2Ctrl = TextEditingController(text: street2Value);
-    final cityCtrl = TextEditingController(text: cityValue);
-    final pinCtrl = TextEditingController(text: pinCodeValue);
-    final phoneCtrl = TextEditingController(text: phoneValue);
-    final faxCtrl = TextEditingController(text: faxValue);
-
-    showDialog(
+    showGeneralDialog(
       context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (context, setDialogState) {
-          Future<void> fetchStates(String countryName) async {
-            final country = _countriesList.firstWhere(
-              (c) => c['name'] == countryName,
-              orElse: () => <String, dynamic>{},
+      barrierDismissible: true,
+      barrierLabel: 'Address Dialog',
+      barrierColor: Colors.black.withValues(alpha: 0.4),
+      transitionDuration: const Duration(milliseconds: 200),
+      pageBuilder: (ctx, _, __) {
+        return AddressDialog(
+          title: dialogTitle,
+          initialAddress: existingAddress,
+          onSave: (val) async {
+            final notifier = ref.read(
+              purchaseOrderFormNotifierProvider.notifier,
             );
-            final countryCode = country['short_code'] ?? 'IN';
+            
+            final isFirstBilling = vendor != null && isBilling && 
+                (vendor.billingAddress == null || vendor.billingAddress!.isEmpty);
+            final isFirstShipping = vendor != null && !isBilling && 
+                (vendor.shippingAddress == null || vendor.shippingAddress!.isEmpty);
 
-            setDialogState(() => isLoadingStates = true);
-            try {
-              final lookupsService = LookupsApiService();
-              final states = await lookupsService.getStates(countryCode);
-              setDialogState(() {
-                localStates = states;
-                isLoadingStates = false;
-              });
-            } catch (e) {
-              setDialogState(() => isLoadingStates = false);
+            final data = <String, dynamic>{
+              'attention': val['attention'] ?? '',
+              'street1': val['street1'] ?? '',
+              'street2': val['street2'] ?? '',
+              'city': val['city'] ?? '',
+              'state': val['stateName'] ?? val['state'] ?? '', // Use Name if available
+              'zip': val['zip'] ?? '',
+              'country': val['countryName'] ?? val['country'] ?? '', // Use Name if available
+              'phone': val['phone'] ?? '',
+              'phoneCode': val['phoneCode'] ?? '+91',
+              'fax': val['fax'] ?? '',
+              'is_default_billing': isFirstBilling,
+              'isDefaultBilling': isFirstBilling,
+              'is_default_shipping': isFirstShipping,
+              'isDefaultShipping': isFirstShipping,
+            };
+
+            if (vendor != null) {
+              Vendor updated;
+              if (isNewAddress) {
+                final Map<String, dynamic> newAddr = {
+                  ...data,
+                  'id': 'temp_${DateTime.now().millisecondsSinceEpoch}',
+                };
+                final currentList = vendor.vendorAddresses ?? [];
+                final newList = [...currentList, newAddr];
+                final tempVendor = vendor.copyWith(vendorAddresses: newList);
+                
+                final updatedAddresses = _updateVendorAddressesDefaultFlags(
+                  vendor: tempVendor,
+                  selectedAddr: newAddr,
+                  isBilling: isBilling,
+                );
+                
+                updated = isBilling
+                    ? tempVendor.copyWith(
+                        billingAddress: _normalizeAddress(newAddr),
+                        vendorAddresses: updatedAddresses,
+                      )
+                    : tempVendor.copyWith(
+                        shippingAddress: _normalizeAddress(newAddr),
+                        vendorAddresses: updatedAddresses,
+                      );
+              } else if (initialAddress != null) {
+                final currentList = vendor.vendorAddresses ?? [];
+                final newList = currentList.map((addr) {
+                  if (_areAddressesEqual(addr, initialAddress)) {
+                    return {
+                      ...addr,
+                      ...data,
+                    };
+                  }
+                  return addr;
+                }).toList();
+                
+                final tempVendor = vendor.copyWith(vendorAddresses: newList);
+                final updatedAddresses = _updateVendorAddressesDefaultFlags(
+                  vendor: tempVendor,
+                  selectedAddr: data,
+                  isBilling: isBilling,
+                );
+                
+                updated = isBilling
+                    ? tempVendor.copyWith(
+                        billingAddress: _normalizeAddress(data),
+                        vendorAddresses: updatedAddresses,
+                      )
+                    : tempVendor.copyWith(
+                        shippingAddress: _normalizeAddress(data),
+                        vendorAddresses: updatedAddresses,
+                      );
+              } else {
+                final updatedAddresses = _updateVendorAddressesDefaultFlags(
+                  vendor: vendor,
+                  selectedAddr: data,
+                  isBilling: isBilling,
+                );
+                updated = isBilling
+                    ? vendor.copyWith(
+                        billingAddress: _normalizeAddress(data),
+                        vendorAddresses: updatedAddresses,
+                      )
+                    : vendor.copyWith(
+                        shippingAddress: _normalizeAddress(data),
+                        vendorAddresses: updatedAddresses,
+                      );
+              }
+
+              try {
+                ref
+                    .read(vendorProvider.notifier)
+                    .updateVendorLocally(vendor.id, updated);
+                await ref
+                    .read(vendorProvider.notifier)
+                    .updateVendor(vendor.id, updated);
+                if (context.mounted) {
+                  ZerpaiToast.success(context, 'Vendor address updated in database');
+                }
+              } catch (e) {
+                ref
+                    .read(vendorProvider.notifier)
+                    .updateVendorLocally(vendor.id, vendor);
+                if (context.mounted) {
+                  ZerpaiToast.error(context, 'Failed to update address in database: $e');
+                }
+              }
+            } else if (wh != null) {
+              // Update warehouse
+            } else if (cust != null) {
+              // Update customer
+            } else {
+              // New Address - Update the current PO state delivery address
+              notifier.updateField(
+                deliveryAddressName:
+                    (val['attention'] as String?)?.trim().isNotEmpty == true
+                    ? (val['attention'] as String).trim()
+                    : 'New Address',
+              );
+              _deliveryNameCtrl.text = (val['attention'] as String?)?.trim() ?? '';
             }
-          }
-
-          if (localStates.isEmpty && !isLoadingStates && countryValue != null) {
-            fetchStates(countryValue!);
-          }
-
-          String dialogTitle = 'New address';
-          if (wh != null)
-            dialogTitle = 'Edit Warehouse Address';
-          else if (cust != null)
-            dialogTitle = 'Edit Shipping Address';
-          else if (vendor != null)
-            dialogTitle = isBilling ? 'Billing Address' : 'Shipping Address';
-
-          return Dialog(
-            backgroundColor: Colors.white,
-            surfaceTintColor: Colors.transparent,
-            alignment: Alignment.topCenter,
-            insetPadding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 580),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  // Header
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(24, 0, 12, 12),
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            dialogTitle,
-                            style: const TextStyle(
-                              fontSize: 16,
-                              fontWeight: FontWeight.bold,
-                            ),
-                          ),
-                        ),
-                        IconButton(
-                          onPressed: () => Navigator.pop(ctx),
-                          icon: const Icon(
-                            Icons.close,
-                            size: 18,
-                            color: Color(0xFFEF4444),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  const Divider(height: 1, color: Color(0xFFE5E7EB)),
-
-                  Flexible(
-                    child: SingleChildScrollView(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 24,
-                        vertical: 20,
-                      ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          _addressFormRow('Attention', _zField(attCtrl)),
-                          _addressFormRow('Street 1', _zField(s1Ctrl)),
-                          _addressFormRow('Street 2', _zField(s2Ctrl)),
-                          _addressFormRow('City', _zField(cityCtrl)),
-                          _addressFormRow(
-                            'State/Province',
-                            isLoadingStates
-                                ? const SizedBox(
-                                    height: 32,
-                                    child: Center(
-                                      child: SizedBox(
-                                        width: 14,
-                                        height: 14,
-                                        child: CircularProgressIndicator(
-                                          strokeWidth: 2,
-                                        ),
-                                      ),
-                                    ),
-                                  )
-                                : FormDropdown<String>(
-                                    value: stateValue?.isEmpty == true
-                                        ? null
-                                        : stateValue,
-                                    items: localStates
-                                        .map((s) => s['name'] as String)
-                                        .toList(),
-                                    hint: 'Select State',
-                                    showSearch: true,
-                                    onChanged: (v) => setDialogState(
-                                      () => stateValue = v,
-                                    ),
-                                  ),
-                          ),
-                          _addressFormRow('ZIP/Postal Code', _zField(pinCtrl)),
-                          _addressFormRow(
-                            'Country/Region',
-                            FormDropdown<String>(
-                              value: countryValue,
-                              items: _countriesList
-                                  .map((c) => c['name'] as String)
-                                  .toList(),
-                              hint: 'Select or type to add',
-                              showSearch: true,
-                              showSearchIcon: true,
-                              onChanged: (v) {
-                                if (v == null) return;
-                                setDialogState(() {
-                                  countryValue = v;
-                                  stateValue = null;
-                                  localStates = [];
-                                });
-                                fetchStates(v);
-                              },
-                            ),
-                          ),
-                          _addressFormRow('Phone', _zField(phoneCtrl)),
-                          if (vendor != null || wh != null || cust != null) ...[
-                            const SizedBox(height: 16),
-                            const Text(
-                              'Note: Changes made here will be updated for this entity.',
-                              style: TextStyle(
-                                fontSize: 12,
-                                color: Color(0xFF6B7280),
-                                fontStyle: FontStyle.italic,
-                              ),
-                            ),
-                          ],
-                        ],
-                      ),
-                    ),
-                  ),
-
-                  const Divider(height: 1, color: Color(0xFFE5E7EB)),
-
-                  Padding(
-                    padding: const EdgeInsets.all(24),
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.end,
-                      children: [
-                        ElevatedButton(
-                          onPressed: () {
-                            final notifier = ref.read(purchaseOrderFormNotifierProvider.notifier);
-                            final data = <String, dynamic>{
-                              'attention': attCtrl.text.trim(),
-                              'street1': s1Ctrl.text.trim(),
-                              'street2': s2Ctrl.text.trim(),
-                              'city': cityCtrl.text.trim(),
-                              'state': stateValue ?? '',
-                              'zip': pinCtrl.text.trim(),
-                              'country': countryValue ?? '',
-                              'phone':
-                                  '$phoneCodeValue ${phoneCtrl.text.trim()}',
-                              'phoneCode': phoneCodeValue,
-                              'fax': faxCtrl.text.trim(),
-                            };
-
-                            if (vendor != null) {
-                              final updated = isBilling
-                                  ? vendor.copyWith(billingAddress: data)
-                                  : vendor.copyWith(shippingAddress: data);
-                              ref
-                                  .read(vendorProvider.notifier)
-                                  .updateVendor(vendor.id, updated);
-                            } else if (wh != null) {
-                              // Update warehouse
-                            } else if (cust != null) {
-                              // Update customer
-                            } else {
-                              // New Address - Update the current PO state delivery address
-                              notifier.updateField(
-                                deliveryAddressName: attCtrl.text.trim().isNotEmpty
-                                    ? attCtrl.text.trim()
-                                    : 'New Address',
-                                // We can store the rest in a temporary address field or just set the name
-                              );
-                              _deliveryNameCtrl.text = attCtrl.text.trim();
-                            }
-
-                            Navigator.pop(ctx);
-                          },
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: const Color(0xFF22C55E),
-                            foregroundColor: Colors.white,
-                            elevation: 0,
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 20,
-                              vertical: 10,
-                            ),
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(4),
-                            ),
-                          ),
-                          child: const Text(
-                            'Save',
-                            style: TextStyle(fontWeight: FontWeight.w500),
-                          ),
-                        ),
-                        const SizedBox(width: 12),
-                        OutlinedButton(
-                          onPressed: () => Navigator.pop(ctx),
-                          style: OutlinedButton.styleFrom(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 20,
-                              vertical: 10,
-                            ),
-                            side: const BorderSide(color: Color(0xFFD1D5DB)),
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(4),
-                            ),
-                          ),
-                          child: const Text(
-                            'Cancel',
-                            style: TextStyle(color: Color(0xFF374151)),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          );
-        },
+          },
+        );
+      },
+      transitionBuilder: (ctx, anim, _, child) => FadeTransition(
+        opacity: CurvedAnimation(parent: anim, curve: Curves.easeOut),
+        child: child,
       ),
     );
   }
-
-  Widget _addressFormRow(String label, Widget field) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 12),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          SizedBox(
-            width: 130,
-            child: Padding(
-              padding: const EdgeInsets.only(top: 8),
-              child: Text(
-                label,
-                style: const TextStyle(
-                  fontSize: 13,
-                  color: Color(0xFF4B5563),
-                ),
-              ),
-            ),
-          ),
-          Expanded(child: field),
-        ],
-      ),
-    );
-  }
-
-
 
   Widget _buildHeaderSearchField({
     required String label,
@@ -7318,7 +10369,11 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
               onChanged('');
               onToggle();
             },
-            child: const Icon(LucideIcons.x, size: 12, color: Color(0xFF6B7280)),
+            child: const Icon(
+              LucideIcons.x,
+              size: 12,
+              color: Color(0xFF6B7280),
+            ),
           ),
         ],
       ),
@@ -7332,26 +10387,25 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
     String? sublabel,
     double indentation = 0.0,
   }) {
-    Color bg = Colors.transparent;
     Color text = const Color(0xFF111827);
     Color subtext = const Color(0xFF6B7280);
-    Color check = const Color(0xFF2563EB);
 
     if (isHovered) {
-      bg = const Color(0xFF0088FF);
       text = Colors.white;
       subtext = Colors.white70;
-      check = Colors.white;
     } else if (isSelected) {
-      bg = const Color(0xFFEFF6FF);
-      text = const Color(0xFF2563EB);
-      subtext = const Color(0xFF2563EB).withValues(alpha: 0.7);
-      check = const Color(0xFF2563EB);
+      text = const Color(0xFF111827);
+      subtext = const Color(0xFF6B7280);
     }
 
     return Container(
-      padding: EdgeInsets.only(left: 12 + indentation, right: 12, top: 8, bottom: 8),
-      color: bg,
+      padding: EdgeInsets.only(
+        left: 12 + indentation,
+        right: 12,
+        top: 8,
+        bottom: 8,
+      ),
+      color: Colors.transparent,
       child: Row(
         children: [
           Expanded(
@@ -7383,7 +10437,6 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
               ],
             ),
           ),
-          if (isSelected) Icon(Icons.check, size: 14, color: check),
         ],
       ),
     );
@@ -7408,7 +10461,10 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
               child: Material(
                 color: Colors.transparent,
                 child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 4,
+                  ),
                   decoration: BoxDecoration(
                     color: Colors.white,
                     borderRadius: BorderRadius.circular(4),
@@ -7464,40 +10520,40 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
       width: double.infinity,
       constraints: BoxConstraints(maxWidth: maxWidth),
       child: Row(
-      crossAxisAlignment: crossStart
-          ? CrossAxisAlignment.start
-          : CrossAxisAlignment.center,
-      children: [
-        SizedBox(
-          width: 180,
-          child: RichText(
-            text: TextSpan(
-              children: [
-                TextSpan(
-                  text: label,
-                  style: TextStyle(
-                    fontSize: 13,
-                    color: isRequired ? _requiredLabel : _labelColor,
-                    fontWeight: FontWeight.w500,
-                  ),
-                ),
-                if (isRequired)
-                  const TextSpan(
-                    text: '*',
+        crossAxisAlignment: crossStart
+            ? CrossAxisAlignment.start
+            : CrossAxisAlignment.center,
+        children: [
+          SizedBox(
+            width: 180,
+            child: RichText(
+              text: TextSpan(
+                children: [
+                  TextSpan(
+                    text: label,
                     style: TextStyle(
-                      color: _requiredLabel,
                       fontSize: 13,
-                      fontWeight: FontWeight.w600,
+                      color: isRequired ? _requiredLabel : _labelColor,
+                      fontWeight: FontWeight.w500,
                     ),
                   ),
-              ],
+                  if (isRequired)
+                    const TextSpan(
+                      text: '*',
+                      style: TextStyle(
+                        color: _requiredLabel,
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                ],
+              ),
             ),
           ),
-        ),
-        SizedBox(width: gap),
-        Expanded(child: child),
-      ],
-    ),
+          SizedBox(width: gap),
+          Expanded(child: child),
+        ],
+      ),
     );
   }
 
@@ -7520,6 +10576,7 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
           onTap: onTap,
           keyboardType: keyboardType,
           textAlign: textAlign,
+          textAlignVertical: TextAlignVertical.center,
           readOnly: readOnly || (onTap != null && onChanged == null),
           style: const TextStyle(fontSize: 13),
           decoration: InputDecoration(
@@ -7538,6 +10595,14 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
               borderRadius: BorderRadius.circular(4),
             ),
             suffixIcon: suffixIcon,
+            suffixIconConstraints: suffixIcon != null
+                ? const BoxConstraints(
+                    maxHeight: 32,
+                    minHeight: 32,
+                    maxWidth: 32,
+                    minWidth: 16,
+                  )
+                : null,
             filled: true,
             fillColor: _bgWhite,
           ),
@@ -7552,6 +10617,7 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
     required DateTime? value,
     required ValueChanged<DateTime> onSelected,
     String hint = 'dd-MM-yyyy',
+    DateTime? firstDate,
   }) {
     return KeyedSubtree(
       key: targetKey,
@@ -7560,10 +10626,15 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
         hint: hint,
         readOnly: true,
         onTap: () async {
+          final today = DateTime.now();
+          final startOfToday = DateTime(today.year, today.month, today.day);
+          final limitFirstDate = firstDate ?? startOfToday;
           final selected = await ZerpaiDatePicker.show(
             context,
-            initialDate: value ?? DateTime.now(),
-            firstDate: DateTime(2000),
+            initialDate: (value != null && !value.isBefore(limitFirstDate))
+                ? value
+                : limitFirstDate,
+            firstDate: limitFirstDate,
             lastDate: DateTime(2100),
             targetKey: targetKey,
           );
@@ -7580,8 +10651,6 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
       ),
     );
   }
-
-
 
   Widget _zRadio(
     String label,
@@ -7684,43 +10753,23 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
       color: isHovered
-          ? const Color(0xFF2563EB)
-          : (isSelected ? const Color(0xFFEFF6FF) : Colors.transparent),
+          ? const Color(0xFF0088FF)
+          : Colors.transparent,
       child: Row(
         children: [
-          Container(
-            width: 32,
-            height: 32,
-            decoration: BoxDecoration(
-              color: isHovered
-                  ? Colors.white.withValues(alpha: 0.2)
-                  : (isSelected
-                        ? const Color(0xFFDCFCE7)
-                        : const Color(0xFFF3F4F6)),
-              borderRadius: BorderRadius.circular(6),
-            ),
-            child: Icon(
-              Icons.warehouse_outlined,
-              size: 16,
-              color: isHovered
-                  ? Colors.white
-                  : (isSelected ? _greenBtn : _hintColor),
-            ),
-          ),
-          const SizedBox(width: 10),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisSize: MainAxisSize.min,
               children: [
                 Text(
-                  w.name,
+                  '${w.name} (warehouse)',
                   style: TextStyle(
                     fontSize: 13,
                     fontWeight: FontWeight.w600,
                     color: isHovered
                         ? Colors.white
-                        : (isSelected ? _linkBlue : _textPrimary),
+                        : _textPrimary,
                   ),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
@@ -7740,12 +10789,6 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
               ],
             ),
           ),
-          if (isSelected)
-            Icon(
-              Icons.check,
-              size: 14,
-              color: isHovered ? Colors.white : _linkBlue,
-            ),
         ],
       ),
     );
@@ -7841,946 +10884,19 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
   }
 }
 
-// ═════════════════════════════════════════════════════════════════════════════
-// BULK ADD MODAL
-// ═════════════════════════════════════════════════════════════════════════════
-class _BulkAddModal extends StatefulWidget {
-  final List<Item> items;
-  final Function(List<PurchaseOrderItem>) onAdd;
-  const _BulkAddModal({required this.items, required this.onAdd});
-  @override
-  State<_BulkAddModal> createState() => _BulkAddModalState();
-}
 
-class _BulkAddModalState extends State<_BulkAddModal> {
-  final Map<String, int> _counts = {};
-  final TextEditingController _searchCtrl = TextEditingController();
-  String _search = '';
-  String _selectedCategory = 'All';
 
-  List<String> get _categories {
-    final cats = <String>{'All'};
-    for (final item in widget.items) {
-      if (item.type.isNotEmpty) {
-        final t = item.type;
-        cats.add(t[0].toUpperCase() + t.substring(1));
-      }
-    }
-    return cats.toList();
-  }
 
-  List<Item> get _filtered => widget.items.where((i) {
-    final matchSearch =
-        _search.isEmpty ||
-        i.productName.toLowerCase().contains(_search.toLowerCase()) ||
-        i.itemCode.toLowerCase().contains(_search.toLowerCase());
-    final matchCat =
-        _selectedCategory == 'All' ||
-        i.type.toLowerCase() == _selectedCategory.toLowerCase();
-    return matchSearch && matchCat;
-  }).toList();
-
-  List<Item> get _selectedItems =>
-      widget.items.where((i) => (_counts[i.id ?? ''] ?? 0) > 0).toList();
-
-  int get _totalQty => _counts.values.fold(0, (a, b) => a + b);
-  int get _selectedCount => _counts.values.where((v) => v > 0).length;
-
-  @override
-  void dispose() {
-    _searchCtrl.dispose();
-    super.dispose();
-  }
-
-  void _toggleItem(String id) {
-    setState(() {
-      if ((_counts[id] ?? 0) > 0) {
-        _counts.remove(id);
-      } else {
-        _counts[id] = 1;
-      }
-    });
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Dialog(
-      backgroundColor: Colors.white,
-      surfaceTintColor: Colors.transparent,
-      child: SizedBox(
-        width: 960,
-        height: 620,
-        child: Column(
-          children: [
-            // ── Header ──
-            Padding(
-              padding: const EdgeInsets.fromLTRB(24, 14, 12, 14),
-              child: Row(
-                children: [
-                  const Text(
-                    'Add Items in Bulk',
-                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
-                  ),
-                  const Spacer(),
-                  IconButton(
-                    onPressed: () => Navigator.pop(context),
-                    icon: const Icon(Icons.close, size: 18, color: _dangerRed),
-                    padding: EdgeInsets.zero,
-                    constraints: const BoxConstraints(),
-                  ),
-                ],
-              ),
-            ),
-            const Divider(height: 1, color: _borderCol),
-            // ── Two-pane body ──
-            Expanded(
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  // ── Left pane ──
-                  Expanded(
-                    flex: 55,
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Padding(
-                          padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              // Category filter
-                              Row(
-                                children: [
-                                  PopupMenuButton<String>(
-                                    constraints: const BoxConstraints(),
-                                    padding: EdgeInsets.zero,
-                                    color: Colors.white,
-                                    child: Container(
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 10,
-                                        vertical: 5,
-                                      ),
-                                      decoration: BoxDecoration(
-                                        border: Border.all(color: _fieldBorder),
-                                        borderRadius: BorderRadius.circular(4),
-                                      ),
-                                      child: Row(
-                                        mainAxisSize: MainAxisSize.min,
-                                        children: [
-                                          Icon(
-                                            Icons.filter_alt_outlined,
-                                            size: 18,
-                                            color: Color(0xFF0088FF),
-                                          ),
-                                          const SizedBox(width: 4),
-                                          Text(
-                                            'Category',
-                                            style: const TextStyle(
-                                              fontSize: 13,
-                                              color: _textPrimary,
-                                            ),
-                                          ),
-                                          const SizedBox(width: 4),
-                                          const Icon(
-                                            Icons.keyboard_arrow_down,
-                                            size: 16,
-                                            color: _hintColor,
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                    itemBuilder: (_) => _categories
-                                        .map(
-                                          (c) => PopupMenuItem(
-                                            value: c,
-                                            child: Text(
-                                              c,
-                                              style: const TextStyle(
-                                                fontSize: 13,
-                                              ),
-                                            ),
-                                          ),
-                                        )
-                                        .toList(),
-                                    onSelected: (v) =>
-                                        setState(() => _selectedCategory = v),
-                                  ),
-                                ],
-                              ),
-                              const SizedBox(height: 8),
-                              // Search
-                              TextField(
-                                controller: _searchCtrl,
-                                onChanged: (v) => setState(() => _search = v),
-                                style: const TextStyle(fontSize: 13),
-                                decoration: InputDecoration(
-                                  hintText:
-                                      'Type to search or scan the barcode of the item',
-                                  hintStyle: const TextStyle(
-                                    fontSize: 12,
-                                    color: _hintColor,
-                                  ),
-                                  border: OutlineInputBorder(
-                                    borderRadius: BorderRadius.circular(3),
-                                    borderSide: const BorderSide(
-                                      color: _fieldBorder,
-                                    ),
-                                  ),
-                                  enabledBorder: OutlineInputBorder(
-                                    borderRadius: BorderRadius.circular(3),
-                                    borderSide: const BorderSide(
-                                      color: _fieldBorder,
-                                    ),
-                                  ),
-                                  focusedBorder: OutlineInputBorder(
-                                    borderRadius: BorderRadius.circular(3),
-                                    borderSide: const BorderSide(
-                                      color: Color(0xFF0088FF),
-                                    ),
-                                  ),
-                                  contentPadding: const EdgeInsets.symmetric(
-                                    horizontal: 12,
-                                    vertical: 8,
-                                  ),
-                                  isDense: true,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                        // Item list
-                        Expanded(
-                          child: ListView.builder(
-                            itemCount: _filtered.length,
-                            itemBuilder: (_, i) {
-                              final item = _filtered[i];
-                              final id = item.id ?? '';
-                              final isSelected = (_counts[id] ?? 0) > 0;
-                              return InkWell(
-                                onTap: () => _toggleItem(id),
-                                child: Container(
-                                  color: isSelected
-                                      ? const Color(0xFFEFF6FF)
-                                      : null,
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 16,
-                                    vertical: 10,
-                                  ),
-                                  child: Row(
-                                    children: [
-                                      Expanded(
-                                        child: Column(
-                                          crossAxisAlignment:
-                                              CrossAxisAlignment.start,
-                                          children: [
-                                            Text(
-                                              item.productName,
-                                              style: TextStyle(
-                                                fontSize: 13,
-                                                color: _textPrimary,
-                                                fontWeight: isSelected
-                                                    ? FontWeight.w600
-                                                    : FontWeight.normal,
-                                              ),
-                                            ),
-                                            const SizedBox(height: 2),
-                                            Text(
-                                              'Purchase Rate: ₹${(item.costPrice ?? 0.0).toStringAsFixed(2)}',
-                                              style: const TextStyle(
-                                                fontSize: 11,
-                                                color: _hintColor,
-                                              ),
-                                            ),
-                                          ],
-                                        ),
-                                      ),
-                                      Icon(
-                                        isSelected
-                                            ? Icons.check_circle
-                                            : Icons.check_circle_outline,
-                                        size: 20,
-                                        color: isSelected
-                                            ? const Color(0xFF22C55E)
-                                            : const Color(0xFFD1D5DB),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              );
-                            },
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  // Vertical divider
-                  Container(width: 1, color: _borderCol),
-                  // ── Right pane ──
-                  Expanded(
-                    flex: 45,
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Padding(
-                          padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
-                          child: Row(
-                            children: [
-                              const Text(
-                                'Selected Items',
-                                style: TextStyle(
-                                  fontSize: 13,
-                                  fontWeight: FontWeight.w600,
-                                  color: _textPrimary,
-                                ),
-                              ),
-                              const SizedBox(width: 8),
-                              Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 8,
-                                  vertical: 2,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: const Color(0xFFF3F4F6),
-                                  borderRadius: BorderRadius.circular(20),
-                                ),
-                                child: Text(
-                                  '$_selectedCount',
-                                  style: const TextStyle(
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.w600,
-                                    color: _textPrimary,
-                                  ),
-                                ),
-                              ),
-                              const Spacer(),
-                              Text(
-                                'Total Quantity: $_totalQty',
-                                style: const TextStyle(
-                                  fontSize: 12,
-                                  color: _hintColor,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                        const Divider(height: 1, color: _borderCol),
-                        Expanded(
-                          child: _selectedItems.isEmpty
-                              ? const Center(
-                                  child: Padding(
-                                    padding: EdgeInsets.all(24),
-                                    child: Text(
-                                      'Click the item names from the left pane to select them',
-                                      textAlign: TextAlign.center,
-                                      style: TextStyle(
-                                        fontSize: 13,
-                                        color: _hintColor,
-                                      ),
-                                    ),
-                                  ),
-                                )
-                              : ListView.builder(
-                                  itemCount: _selectedItems.length,
-                                  itemBuilder: (_, i) {
-                                    final item = _selectedItems[i];
-                                    final id = item.id ?? '';
-                                    final count = _counts[id] ?? 1;
-                                    return Padding(
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 16,
-                                        vertical: 8,
-                                      ),
-                                      child: Row(
-                                        children: [
-                                          Expanded(
-                                            child: Text(
-                                              item.productName,
-                                              style: const TextStyle(
-                                                fontSize: 13,
-                                                color: _textPrimary,
-                                              ),
-                                            ),
-                                          ),
-                                          Container(
-                                            height: 28,
-                                            decoration: BoxDecoration(
-                                              border: Border.all(
-                                                color: _fieldBorder,
-                                              ),
-                                              borderRadius:
-                                                  BorderRadius.circular(4),
-                                            ),
-                                            child: Row(
-                                              children: [
-                                                GestureDetector(
-                                                  onTap: () => setState(() {
-                                                    final nv = count - 1;
-                                                    if (nv <= 0) {
-                                                      _counts.remove(id);
-                                                    } else {
-                                                      _counts[id] = nv;
-                                                    }
-                                                  }),
-                                                  child: Container(
-                                                    padding:
-                                                        const EdgeInsets.symmetric(
-                                                          horizontal: 8,
-                                                        ),
-                                                    child: const Icon(
-                                                      Icons.remove,
-                                                      size: 14,
-                                                      color: Color(0xFF6B7280),
-                                                    ),
-                                                  ),
-                                                ),
-                                                const VerticalDivider(
-                                                  width: 1,
-                                                  color: _borderCol,
-                                                ),
-                                                Container(
-                                                  width: 32,
-                                                  alignment: Alignment.center,
-                                                  child: Text(
-                                                    '$count',
-                                                    style: const TextStyle(
-                                                      fontSize: 12,
-                                                      fontWeight:
-                                                          FontWeight.w500,
-                                                      color: _textPrimary,
-                                                    ),
-                                                  ),
-                                                ),
-                                                const VerticalDivider(
-                                                  width: 1,
-                                                  color: _borderCol,
-                                                ),
-                                                GestureDetector(
-                                                  onTap: () => setState(
-                                                    () =>
-                                                        _counts[id] = count + 1,
-                                                  ),
-                                                  child: Container(
-                                                    padding:
-                                                        const EdgeInsets.symmetric(
-                                                          horizontal: 8,
-                                                        ),
-                                                    child: const Icon(
-                                                      Icons.add,
-                                                      size: 14,
-                                                      color: Color(0xFF6B7280),
-                                                    ),
-                                                  ),
-                                                ),
-                                              ],
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                    );
-                                  },
-                                ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            // ── Footer ──
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
-              decoration: const BoxDecoration(
-                border: Border(top: BorderSide(color: _borderCol)),
-              ),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.end,
-                children: [
-                  ElevatedButton(
-                    onPressed: _selectedItems.isEmpty
-                        ? null
-                        : () {
-                            final result = _selectedItems.map((i) {
-                              final qty = (_counts[i.id ?? ''] ?? 1).toDouble();
-                              return PurchaseOrderItem(
-                                productId: i.id ?? '',
-                                productName: i.productName,
-                                quantity: qty,
-                                rate: i.costPrice ?? 0.0,
-                                amount: qty * (i.costPrice ?? 0.0),
-                              );
-                            }).toList();
-                            widget.onAdd(result);
-                            Navigator.pop(context);
-                          },
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: _greenBtn,
-                      foregroundColor: Colors.white,
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(4),
-                      ),
-                    ),
-                    child: const Text(
-                      'Add Items',
-                      style: TextStyle(fontSize: 13),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  TextButton(
-                    onPressed: () => Navigator.pop(context),
-                    child: const Text(
-                      'Cancel',
-                      style: TextStyle(fontSize: 13, color: _textPrimary),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _AdvancedVendorSearchDialog extends StatefulWidget {
-  final List<Vendor> vendors;
-  final Function(Vendor) onSelect;
-
-  const _AdvancedVendorSearchDialog({
-    required this.vendors,
-    required this.onSelect,
-  });
-
-  @override
-  State<_AdvancedVendorSearchDialog> createState() =>
-      _AdvancedVendorSearchDialogState();
-}
-
-class _AdvancedVendorSearchDialogState
-    extends State<_AdvancedVendorSearchDialog> {
-  String _selectedCategory = 'Vendor Number';
-  final TextEditingController _searchCtrl = TextEditingController();
-  List<Vendor> _filteredVendors = [];
-
-  final List<String> _categories = [
-    'Vendor Number',
-    'Display Name',
-    'Company Name',
-    'First Name',
-    'Last Name',
-    'Email',
-    'Phone',
-  ];
-
-  @override
-  void initState() {
-    super.initState();
-    _filteredVendors = widget.vendors;
-  }
-
-  void _onSearch() {
-    setState(() {
-      final query = _searchCtrl.text.toLowerCase();
-      if (query.isEmpty) {
-        _filteredVendors = widget.vendors;
-        return;
-      }
-
-      _filteredVendors = widget.vendors.where((v) {
-        switch (_selectedCategory) {
-          case 'Vendor Number':
-            return (v.vendorNumber ?? '').toLowerCase().contains(query);
-          case 'Display Name':
-            return v.displayName.toLowerCase().contains(query);
-          case 'Company Name':
-            return (v.companyName ?? '').toLowerCase().contains(query);
-          case 'First Name':
-            return (v.firstName ?? '').toLowerCase().contains(query);
-          case 'Last Name':
-            return (v.lastName ?? '').toLowerCase().contains(query);
-          case 'Email':
-            return (v.email ?? '').toLowerCase().contains(query);
-          case 'Phone':
-            return (v.phone ?? '').toLowerCase().contains(query);
-          default:
-            return false;
-        }
-      }).toList();
-    });
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Align(
-      alignment: Alignment.topCenter,
-      child: Padding(
-        padding: EdgeInsets.zero,
-        child: Material(
-          color: Colors.transparent,
-          child: Container(
-            width: 1000,
-            decoration: BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.circular(8),
-              boxShadow: [
-                BoxShadow(
-                  color: Colors.black.withValues(alpha: 0.15),
-                  blurRadius: 20,
-                  offset: const Offset(0, 8),
-                ),
-              ],
-            ),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Padding(
-                  padding: const EdgeInsets.all(24),
-                  child: Row(
-                    children: [
-                      const Text(
-                        'Advanced Vendor Search',
-                        style: TextStyle(
-                          fontSize: 17,
-                          fontWeight: FontWeight.w600,
-                          color: AppTheme.textBody,
-                        ),
-                      ),
-                      const Spacer(),
-                      IconButton(
-                        onPressed: () => Navigator.pop(context),
-                        icon: const Icon(Icons.close, size: 20),
-                        splashRadius: 20,
-                      ),
-                    ],
-                  ),
-                ),
-                const Divider(height: 1, color: Color(0xFFE5E7EB)),
-                Padding(
-                  padding: const EdgeInsets.all(24),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Row(
-                        children: [
-                          Container(
-                            width: 580,
-                            height: 32,
-                            decoration: BoxDecoration(
-                              border: Border.all(color: const Color(0xFFD1D5DB)),
-                              borderRadius: BorderRadius.circular(6),
-                            ),
-                            child: Row(
-                              children: [
-                                Theme(
-                                  data: Theme.of(context).copyWith(
-                                    hoverColor: Colors.transparent,
-                                    splashColor: Colors.transparent,
-                                  ),
-                                  child: PopupMenuButton<String>(
-                                    padding: EdgeInsets.zero,
-                                    onSelected: (val) =>
-                                        setState(() => _selectedCategory = val),
-                                    itemBuilder: (ctx) => _categories
-                                        .map((c) => PopupMenuItem(
-                                              value: c,
-                                              padding: EdgeInsets.zero,
-                                              height: 38,
-                                              child: Padding(
-                                                padding: const EdgeInsets.symmetric(
-                                                    horizontal: 16),
-                                                child: Text(
-                                                  c,
-                                                  style:
-                                                      const TextStyle(fontSize: 13),
-                                                ),
-                                              ),
-                                            ))
-                                        .toList(),
-                                    child: Container(
-                                      width: 190,
-                                      height: 32,
-                                      padding: const EdgeInsets.symmetric(
-                                          horizontal: 12),
-                                      decoration: const BoxDecoration(
-                                        color: AppTheme.bgLight,
-                                        borderRadius: BorderRadius.only(
-                                          topLeft: Radius.circular(5),
-                                          bottomLeft: Radius.circular(5),
-                                        ),
-                                      ),
-                                      child: Row(
-                                        children: [
-                                          Expanded(
-                                            child: Text(
-                                              _selectedCategory,
-                                              style: const TextStyle(
-                                                fontSize: 14,
-                                                color: AppTheme.textBody,
-                                              ),
-                                              overflow: TextOverflow.ellipsis,
-                                            ),
-                                          ),
-                                          const Icon(
-                                            Icons.arrow_drop_down,
-                                            color: AppTheme.textSecondary,
-                                            size: 20,
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                                const VerticalDivider(
-                                  width: 1,
-                                  color: Color(0xFFD1D5DB),
-                                ),
-                                Expanded(
-                                  child: TextField(
-                                    controller: _searchCtrl,
-                                    onChanged: (_) => _onSearch(),
-                                    onSubmitted: (_) => _onSearch(),
-                                    style: const TextStyle(fontSize: 14),
-                                    decoration: const InputDecoration(
-                                      contentPadding: EdgeInsets.symmetric(
-                                        horizontal: 16,
-                                      ),
-                                      border: InputBorder.none,
-                                      enabledBorder: InputBorder.none,
-                                      focusedBorder: InputBorder.none,
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                          const SizedBox(width: 20),
-                          ElevatedButton(
-                            style: ElevatedButton.styleFrom(
-                              backgroundColor: const Color(0xFF16A34A),
-                              foregroundColor: Colors.white,
-                              elevation: 0,
-                              minimumSize: const Size(90, 32),
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(6),
-                              ),
-                            ),
-                            onPressed: _onSearch,
-                            child: const Text(
-                              'Search',
-                              style: TextStyle(
-                                fontSize: 14,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 24),
-                      Container(
-                        color: AppTheme.bgLight,
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 24, vertical: 12),
-                        child: const Row(
-                          children: [
-                            Expanded(
-                              flex: 3,
-                              child: Text(
-                                'VENDOR NAME',
-                                style: TextStyle(
-                                  fontSize: 11,
-                                  fontWeight: FontWeight.bold,
-                                  color: AppTheme.textSecondary,
-                                ),
-                              ),
-                            ),
-                            Expanded(
-                              flex: 5,
-                              child: Text(
-                                'EMAIL',
-                                style: TextStyle(
-                                  fontSize: 11,
-                                  fontWeight: FontWeight.bold,
-                                  color: AppTheme.textSecondary,
-                                ),
-                              ),
-                            ),
-                            Expanded(
-                              flex: 3,
-                              child: Text(
-                                'COMPANY NAME',
-                                style: TextStyle(
-                                  fontSize: 11,
-                                  fontWeight: FontWeight.bold,
-                                  color: AppTheme.textSecondary,
-                                ),
-                              ),
-                            ),
-                            Expanded(
-                              flex: 2,
-                              child: Text(
-                                'PHONE',
-                                style: TextStyle(
-                                  fontSize: 11,
-                                  fontWeight: FontWeight.bold,
-                                  color: AppTheme.textSecondary,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      const Divider(height: 1, color: Color(0xFFE5E7EB)),
-                      ConstrainedBox(
-                        constraints: const BoxConstraints(maxHeight: 400),
-                        child: ListView.separated(
-                          shrinkWrap: true,
-                          itemCount: _filteredVendors.length,
-                          separatorBuilder: (_, __) =>
-                              const Divider(height: 1, color: Color(0xFFE5E7EB)),
-                          itemBuilder: (ctx, index) {
-                            final v = _filteredVendors[index];
-                            return InkWell(
-                              onTap: () {
-                                widget.onSelect(v);
-                                Navigator.pop(context);
-                              },
-                              child: Padding(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 24,
-                                  vertical: 14,
-                                ),
-                                child: Row(
-                                  children: [
-                                    Expanded(
-                                      flex: 3,
-                                      child: Column(
-                                        crossAxisAlignment:
-                                            CrossAxisAlignment.start,
-                                        children: [
-                                          Text(
-                                            v.displayName,
-                                            style: const TextStyle(
-                                              fontSize: 13,
-                                              fontWeight: FontWeight.w500,
-                                              color: AppTheme.primaryBlueDark,
-                                            ),
-                                          ),
-                                          const SizedBox(height: 4),
-                                          if (v.vendorNumber != null)
-                                            Text(
-                                              v.vendorNumber!,
-                                              style: const TextStyle(
-                                                fontSize: 11,
-                                                color: AppTheme.textSecondary,
-                                              ),
-                                            ),
-                                        ],
-                                      ),
-                                    ),
-                                    Expanded(
-                                      flex: 5,
-                                      child: Text(
-                                        v.email ?? '',
-                                        style: const TextStyle(
-                                          fontSize: 13,
-                                          color: AppTheme.textSubtle,
-                                        ),
-                                        overflow: TextOverflow.ellipsis,
-                                        maxLines: 1,
-                                      ),
-                                    ),
-                                    Expanded(
-                                      flex: 3,
-                                      child: Text(
-                                        v.companyName ?? '-',
-                                        style: const TextStyle(
-                                          fontSize: 13,
-                                          color: AppTheme.textSubtle,
-                                        ),
-                                        overflow: TextOverflow.ellipsis,
-                                        maxLines: 1,
-                                      ),
-                                    ),
-                                    Expanded(
-                                      flex: 2,
-                                      child: Text(
-                                        v.phone ?? v.mobilePhone ?? '-',
-                                        style: const TextStyle(
-                                          fontSize: 13,
-                                          color: AppTheme.textSubtle,
-                                        ),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            );
-                          },
-                        ),
-                      ),
-                      // Pagination Footer
-                      Padding(
-                        padding: const EdgeInsets.only(top: 16),
-                        child: Row(
-                          mainAxisAlignment: MainAxisAlignment.end,
-                          children: [
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 8,
-                                vertical: 4,
-                              ),
-                              decoration: BoxDecoration(
-                                border:
-                                    Border.all(color: const Color(0xFFE5E7EB)),
-                                borderRadius: BorderRadius.circular(6),
-                              ),
-                              child: Row(
-                                children: [
-                                  Icon(
-                                    LucideIcons.chevronLeft,
-                                    size: 16,
-                                    color: Colors.grey[400],
-                                  ),
-                                  const SizedBox(width: 12),
-                                  Text(
-                                    '1 - ${_filteredVendors.length}',
-                                    style: const TextStyle(
-                                      fontSize: 13,
-                                      color: Color(0xFF111827),
-                                      fontWeight: FontWeight.w500,
-                                    ),
-                                  ),
-                                  const SizedBox(width: 12),
-                                  Icon(
-                                    LucideIcons.chevronRight,
-                                    size: 16,
-                                    color: Colors.grey[400],
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
 
 class _ConfigureTaxPreferencesDialog extends StatefulWidget {
   final String initialTreatment;
-  final Function(String, bool) onUpdate;
+  final String initialGstin;
+  final Function(String, String, bool) onUpdate;
   final VoidCallback onCancel;
 
   const _ConfigureTaxPreferencesDialog({
     required this.initialTreatment,
+    required this.initialGstin,
     required this.onUpdate,
     required this.onCancel,
   });
@@ -8793,6 +10909,7 @@ class _ConfigureTaxPreferencesDialog extends StatefulWidget {
 class _ConfigureTaxPreferencesDialogState
     extends State<_ConfigureTaxPreferencesDialog> {
   late String _selectedTreatment;
+  late TextEditingController _gstinCtrl;
   bool _makePermanent = false;
 
   final List<Map<String, String>> _treatments = [
@@ -8825,10 +10942,24 @@ class _ConfigureTaxPreferencesDialogState
     },
   ];
 
+  bool get _isRegistered {
+    return _selectedTreatment == 'Registered Business - Regular' ||
+        _selectedTreatment == 'Registered Business - Composition' ||
+        _selectedTreatment == 'Special Economic Zone (SEZ)' ||
+        _selectedTreatment == 'Deemed Export';
+  }
+
   @override
   void initState() {
     super.initState();
     _selectedTreatment = widget.initialTreatment;
+    _gstinCtrl = TextEditingController(text: widget.initialGstin);
+  }
+
+  @override
+  void dispose() {
+    _gstinCtrl.dispose();
+    super.dispose();
   }
 
   @override
@@ -8852,7 +10983,7 @@ class _ConfigureTaxPreferencesDialogState
           width: 380,
           decoration: BoxDecoration(
             color: Colors.white,
-            borderRadius: BorderRadius.circular(4),
+            borderRadius: BorderRadius.circular(8),
             border: Border.all(color: const Color(0xFFDDDDDD)),
             boxShadow: [
               BoxShadow(
@@ -8916,9 +11047,9 @@ class _ConfigureTaxPreferencesDialogState
                             horizontal: 12,
                             vertical: 8,
                           ),
-                          color: isSelected
+                          color: isHovered
                               ? const Color(0xFF3B82F6)
-                              : (isHovered
+                              : (isSelected
                                     ? const Color(0xFFF3F4F6)
                                     : Colors.transparent),
                           child: Column(
@@ -8929,7 +11060,7 @@ class _ConfigureTaxPreferencesDialogState
                                 style: TextStyle(
                                   fontSize: 13,
                                   fontWeight: FontWeight.w500,
-                                  color: isSelected
+                                  color: isHovered
                                       ? Colors.white
                                       : const Color(0xFF111827),
                                 ),
@@ -8939,7 +11070,7 @@ class _ConfigureTaxPreferencesDialogState
                                 item['desc']!,
                                 style: TextStyle(
                                   fontSize: 11,
-                                  color: isSelected
+                                  color: isHovered
                                       ? Colors.white.withValues(alpha: 0.8)
                                       : const Color(0xFF6B7280),
                                 ),
@@ -8949,10 +11080,59 @@ class _ConfigureTaxPreferencesDialogState
                         );
                       },
                       onChanged: (val) {
-                        if (val != null)
-                          setState(() => _selectedTreatment = val['label']!);
+                        if (val != null) {
+                          setState(() {
+                            _selectedTreatment = val['label']!;
+                          });
+                        }
                       },
                     ),
+                    if (_isRegistered) ...[
+                      const SizedBox(height: 20),
+                      const Text.rich(
+                        TextSpan(
+                          children: [
+                            TextSpan(
+                              text: 'GSTIN',
+                              style: TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w500,
+                                color: Colors.redAccent,
+                                fontFamily: 'Inter',
+                              ),
+                            ),
+                            TextSpan(
+                              text: '*',
+                              style: TextStyle(
+                                color: Colors.redAccent,
+                                fontFamily: 'Inter',
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      SizedBox(
+                        height: 32,
+                        child: CustomTextField(
+                          controller: _gstinCtrl,
+                          hintText: 'Enter GSTIN',
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      GestureDetector(
+                        onTap: () {},
+                        child: const Text(
+                          'Get Taxpayer details',
+                          style: TextStyle(
+                            fontSize: 11,
+                            color: Color(0xFF2563EB),
+                            fontWeight: FontWeight.w500,
+                            fontFamily: 'Inter',
+                          ),
+                        ),
+                      ),
+                    ],
                     const SizedBox(height: 20),
                     const Text(
                       'Make it permanent?',
@@ -8994,7 +11174,7 @@ class _ConfigureTaxPreferencesDialogState
                   children: [
                     ElevatedButton(
                       onPressed: () =>
-                          widget.onUpdate(_selectedTreatment, _makePermanent),
+                          widget.onUpdate(_selectedTreatment, _gstinCtrl.text.trim(), _makePermanent),
                       style: ElevatedButton.styleFrom(
                         backgroundColor: const Color(0xFF19A05E),
                         foregroundColor: Colors.white,
@@ -9051,8 +11231,9 @@ class _OpenPurchaseOrdersPopover extends StatelessWidget {
           child: CustomPaint(
             size: const Size(14, 8),
             painter: _TrianglePainter(
-              color: const Color(0xFF3481F4),
+              color: Colors.white,
               isUp: true,
+              hasBorder: true,
             ),
           ),
         ),
@@ -9061,7 +11242,7 @@ class _OpenPurchaseOrdersPopover extends StatelessWidget {
           decoration: BoxDecoration(
             color: Colors.white,
             borderRadius: BorderRadius.circular(8),
-            border: Border.all(color: const Color(0xFF3481F4), width: 1.5),
+            border: Border.all(color: const Color(0xFFDDDDDD), width: 1.0),
             boxShadow: [
               BoxShadow(
                 color: Colors.black.withValues(alpha: 0.1),
@@ -9271,556 +11452,7 @@ class _DashedBorderPainter extends CustomPainter {
       oldDelegate.isHovered != isHovered;
 }
 
-// ═════════════════════════════════════════════════════════════════════════════
-// VENDOR DETAILS SIDEBAR
-// ═════════════════════════════════════════════════════════════════════════════
-class _VendorSidebar extends StatefulWidget {
-  final Vendor vendor;
-  final VoidCallback onClose;
 
-  const _VendorSidebar({required this.vendor, required this.onClose});
-
-  @override
-  State<_VendorSidebar> createState() => _VendorSidebarState();
-}
-
-class _VendorSidebarState extends State<_VendorSidebar>
-    with SingleTickerProviderStateMixin {
-  late AnimationController _controller;
-  late Animation<Offset> _offsetAnimation;
-  bool _isContactPersonsOpen = false;
-  bool _isAddressOpen = true;
-
-  @override
-  void initState() {
-    super.initState();
-    _controller = AnimationController(
-      duration: const Duration(milliseconds: 300),
-      vsync: this,
-    );
-    _offsetAnimation = Tween<Offset>(
-      begin: const Offset(1, 0),
-      end: Offset.zero,
-    ).animate(CurvedAnimation(parent: _controller, curve: Curves.easeOut));
-    _controller.forward();
-  }
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
-
-  void _handleClose() {
-    _controller.reverse().then((_) => widget.onClose());
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Stack(
-      children: [
-        Positioned.fill(
-          child: GestureDetector(
-            onTap: _handleClose,
-            child: Container(color: Colors.black.withValues(alpha: 0.2)),
-          ),
-        ),
-        SlideTransition(
-          position: _offsetAnimation,
-          child: Align(
-            alignment: Alignment.centerRight,
-            child: Container(
-              width: 450,
-              height: double.infinity,
-              decoration: const BoxDecoration(
-                color: Color(0xFFF9FAFB),
-                boxShadow: [
-                  BoxShadow(
-                    color: Colors.black12,
-                    blurRadius: 10,
-                    offset: Offset(-2, 0),
-                  ),
-                ],
-              ),
-              child: Material(
-                color: Colors.transparent,
-                child: Column(
-                  children: [
-                    _buildHeader(),
-                    const Divider(height: 1),
-                    _buildTabs(),
-                    Expanded(
-                      child: SingleChildScrollView(
-                        padding: const EdgeInsets.all(24),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            _buildFinancialSummary(),
-                            const SizedBox(height: 24),
-                            _buildContactDetails(),
-                            const SizedBox(height: 24),
-                            _buildCollapsibleSection(
-                              title: 'Contact Persons',
-                              count: widget.vendor.contactPersons?.length ?? 0,
-                              isOpen: _isContactPersonsOpen,
-                              onToggle: () => setState(
-                                () => _isContactPersonsOpen =
-                                    !_isContactPersonsOpen,
-                              ),
-                              child: _buildContactPersonsList(),
-                            ),
-                            const SizedBox(height: 16),
-                            _buildCollapsibleSection(
-                              title: 'Address',
-                              isOpen: _isAddressOpen,
-                              onToggle: () => setState(
-                                () => _isAddressOpen = !_isAddressOpen,
-                              ),
-                              child: _buildAddressSection(),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _buildHeader() {
-    final initials = widget.vendor.displayName.isNotEmpty
-        ? widget.vendor.displayName[0].toUpperCase()
-        : '?';
-    return Padding(
-      padding: const EdgeInsets.all(16),
-      child: Row(
-        children: [
-          Container(
-            width: 40,
-            height: 40,
-            decoration: BoxDecoration(
-              color: const Color(0xFFE5E7EB),
-              borderRadius: BorderRadius.circular(4),
-            ),
-            alignment: Alignment.center,
-            child: Text(
-              initials,
-              style: const TextStyle(
-                fontWeight: FontWeight.bold,
-                color: Color(0xFF6B7280),
-              ),
-            ),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Row(
-              children: [
-                Text(
-                  widget.vendor.displayName,
-                  style: const TextStyle(
-                    fontSize: 16,
-                    fontWeight: FontWeight.bold,
-                    color: Color(0xFF111827),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                const Icon(
-                  Icons.open_in_new,
-                  size: 14,
-                  color: Color(0xFF3B82F6),
-                ),
-              ],
-            ),
-          ),
-          GestureDetector(
-            onTap: _handleClose,
-            child: const Icon(Icons.close, size: 20, color: Colors.redAccent),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildTabs() {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 16),
-      child: Row(
-        children: [
-          _buildTabItem('Details', true),
-          _buildTabItem('Activity Log', false),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildTabItem(String title, bool isActive) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-      decoration: BoxDecoration(
-        border: isActive
-            ? const Border(
-                bottom: BorderSide(color: Color(0xFF3B82F6), width: 2),
-              )
-            : null,
-      ),
-      child: Text(
-        title,
-        style: TextStyle(
-          fontSize: 13,
-          fontWeight: isActive ? FontWeight.bold : FontWeight.normal,
-          color: isActive ? const Color(0xFF3B82F6) : const Color(0xFF6B7280),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildFinancialSummary() {
-    return Row(
-      children: [
-        Expanded(
-          child: Container(
-            padding: const EdgeInsets.all(16),
-            decoration: BoxDecoration(
-              color: Colors.white,
-              border: Border.all(color: const Color(0xFFE5E7EB)),
-              borderRadius: BorderRadius.circular(8),
-            ),
-            child: Column(
-              children: [
-                const Icon(
-                  Icons.warning_amber_rounded,
-                  size: 16,
-                  color: Colors.orange,
-                ),
-                const SizedBox(height: 8),
-                const Text(
-                  'Outstanding Payables',
-                  style: TextStyle(fontSize: 12, color: Color(0xFF6B7280)),
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  '₹0.00',
-                  style: const TextStyle(
-                    fontSize: 16,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-        const SizedBox(width: 12),
-        Expanded(
-          child: Container(
-            padding: const EdgeInsets.all(16),
-            decoration: BoxDecoration(
-              color: Colors.white,
-              border: Border.all(color: const Color(0xFFE5E7EB)),
-              borderRadius: BorderRadius.circular(8),
-            ),
-            child: Column(
-              children: [
-                const Icon(Icons.adjust, size: 16, color: Colors.green),
-                const SizedBox(height: 8),
-                const Text(
-                  'Unused Credits',
-                  style: TextStyle(fontSize: 12, color: Color(0xFF6B7280)),
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  '₹0.00',
-                  style: const TextStyle(
-                    fontSize: 16,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _buildContactDetails() {
-    return Container(
-      padding: const EdgeInsets.all(20),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        border: Border.all(color: const Color(0xFFE5E7EB)),
-        borderRadius: BorderRadius.circular(8),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const Text(
-            'Contact Details',
-            style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold),
-          ),
-          const SizedBox(height: 16),
-          _buildDetailRow('Currency', widget.vendor.currency ?? 'INR'),
-          _buildDetailRow(
-            'Payment Terms',
-            widget.vendor.paymentTerms ?? 'Net 360',
-          ),
-          _buildDetailRow(
-            'Portal Status',
-            widget.vendor.enablePortal == true ? 'Enabled' : 'Disabled',
-          ),
-          _buildDetailRow(
-            'Vendor Language',
-            widget.vendor.vendorLanguage ?? 'English',
-          ),
-          _buildDetailRow(
-            'GST Treatment',
-            widget.vendor.gstTreatment ?? 'Unregistered Business',
-          ),
-          _buildDetailRow(
-            'Source of Supply',
-            widget.vendor.sourceOfSupply ?? 'Kerala',
-            isLast: true,
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildDetailRow(String label, String value, {bool isLast = false}) {
-    return Padding(
-      padding: EdgeInsets.only(bottom: isLast ? 0 : 12),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            label,
-            style: const TextStyle(fontSize: 13, color: Color(0xFF6B7280)),
-          ),
-          const SizedBox(width: 16),
-          Expanded(
-            child: Text(
-              value,
-              textAlign: TextAlign.right,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(
-                fontSize: 13,
-                color: Color(0xFF111827),
-                fontWeight: FontWeight.w500,
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildCollapsibleSection({
-    required String title,
-    int? count,
-    required bool isOpen,
-    required VoidCallback onToggle,
-    required Widget child,
-  }) {
-    return Column(
-      children: [
-        GestureDetector(
-          onTap: onToggle,
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-            decoration: BoxDecoration(
-              color: Colors.white,
-              border: Border.all(color: const Color(0xFFE5E7EB)),
-              borderRadius: BorderRadius.circular(8),
-            ),
-            child: Row(
-              children: [
-                Text(
-                  title,
-                  style: const TextStyle(
-                    fontSize: 14,
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
-                if (count != null && count > 0) ...[
-                  const SizedBox(width: 8),
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 6,
-                      vertical: 2,
-                    ),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFFE5E7EB),
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                    child: Text(
-                      count.toString(),
-                      style: const TextStyle(
-                        fontSize: 11,
-                        color: Color(0xFF6B7280),
-                      ),
-                    ),
-                  ),
-                ],
-                const Spacer(),
-                Icon(
-                  isOpen ? Icons.keyboard_arrow_up : Icons.keyboard_arrow_down,
-                  size: 20,
-                  color: const Color(0xFF6B7280),
-                ),
-              ],
-            ),
-          ),
-        ),
-        if (isOpen) child,
-      ],
-    );
-  }
-
-  Widget _buildContactPersonsList() {
-    final list = widget.vendor.contactPersons ?? [];
-    return Container(
-      margin: const EdgeInsets.only(top: 8),
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        border: Border.all(color: const Color(0xFFE5E7EB)),
-        borderRadius: BorderRadius.circular(8),
-      ),
-      child: list.isEmpty
-          ? const Center(
-              child: Text(
-                'No contact persons',
-                style: TextStyle(fontSize: 12, color: Color(0xFF999999)),
-              ),
-            )
-          : Column(
-              children: list.map((p) {
-                return Padding(
-                  padding: const EdgeInsets.only(bottom: 12),
-                  child: Row(
-                    children: [
-                      Container(
-                        width: 32,
-                        height: 32,
-                        decoration: const BoxDecoration(
-                          color: Color(0xFFF3F4F6),
-                          shape: BoxShape.circle,
-                        ),
-                        alignment: Alignment.center,
-                        child: Text(
-                          p['firstName']?[0].toUpperCase() ?? '?',
-                          style: const TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            '${p['firstName'] ?? ''} ${p['lastName'] ?? ''}',
-                            style: const TextStyle(
-                              fontSize: 13,
-                              fontWeight: FontWeight.w500,
-                            ),
-                          ),
-                          if (p['email'] != null)
-                            Text(
-                              p['email'],
-                              style: const TextStyle(
-                                fontSize: 11,
-                                color: Color(0xFF6B7280),
-                              ),
-                            ),
-                        ],
-                      ),
-                    ],
-                  ),
-                );
-              }).toList(),
-            ),
-    );
-  }
-
-  Widget _buildAddressSection() {
-    return Container(
-      margin: const EdgeInsets.only(top: 8),
-      padding: const EdgeInsets.all(20),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        border: Border.all(color: const Color(0xFFE5E7EB)),
-        borderRadius: BorderRadius.circular(8),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          _buildAddressBlock('Billing Address', widget.vendor.billingAddress),
-          const SizedBox(height: 24),
-          _buildAddressBlock('Shipping Address', widget.vendor.shippingAddress),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildAddressBlock(String title, Map<String, dynamic>? address) {
-    String content = 'No address provided';
-    if (address != null) {
-      final List<String> lines = [];
-      if (address['attention'] != null &&
-          address['attention'].toString().trim().isNotEmpty)
-        lines.add(address['attention']);
-      if (address['street1'] != null &&
-          address['street1'].toString().trim().isNotEmpty)
-        lines.add(address['street1']);
-      if (address['street2'] != null &&
-          address['street2'].toString().trim().isNotEmpty)
-        lines.add(address['street2']);
-      final cityStateZip = [
-        address['city'],
-        address['state'],
-        address['zip'],
-      ].where((s) => s != null && s.toString().trim().isNotEmpty).join(', ');
-      if (cityStateZip.isNotEmpty) lines.add(cityStateZip);
-      if (address['country'] != null &&
-          address['country'].toString().trim().isNotEmpty)
-        lines.add(address['country']);
-
-      if (lines.isNotEmpty) {
-        content = lines.join('\n');
-      }
-    }
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          title,
-          style: const TextStyle(
-            fontSize: 12,
-            color: Color(0xFF6B7280),
-            fontWeight: FontWeight.w500,
-          ),
-        ),
-        const SizedBox(height: 12),
-        Text(
-          content,
-          style: const TextStyle(
-            fontSize: 13,
-            color: Color(0xFF111827),
-            height: 1.5,
-          ),
-        ),
-      ],
-    );
-  }
-}
 
 class _MathParser {
   _MathParser(this.input);
@@ -10012,7 +11644,7 @@ class _WarehouseStockDialogState extends ConsumerState<_WarehouseStockDialog> {
             child: Row(
               children: [
                 const Text(
-                  'Warehouse Locations',
+                  'Warehouse',
                   style: TextStyle(
                     fontSize: 16,
                     fontWeight: FontWeight.w700,
@@ -10032,7 +11664,9 @@ class _WarehouseStockDialogState extends ConsumerState<_WarehouseStockDialog> {
                     height: 32,
                     value: _stockView,
                     items: const ['stockOnHand', 'availableForSale'],
-                    displayStringForValue: (v) => v == 'stockOnHand' ? 'Stock on Hand' : 'Available for Sale',
+                    displayStringForValue: (v) => v == 'stockOnHand'
+                        ? 'Stock on Hand'
+                        : 'Available for Sale',
                     onChanged: (v) {
                       if (v == null) return;
                       setState(() => _stockView = v);
@@ -10042,7 +11676,9 @@ class _WarehouseStockDialogState extends ConsumerState<_WarehouseStockDialog> {
                     border: Border.all(color: _blue),
                     itemBuilder: (val, isSelected, isHovered) =>
                         _buildStandardLookupRow(
-                          val == 'stockOnHand' ? 'Stock on Hand' : 'Available for Sale',
+                          val == 'stockOnHand'
+                              ? 'Stock on Hand'
+                              : 'Available for Sale',
                           isSelected,
                           isHovered,
                         ),
@@ -10282,26 +11918,20 @@ class _WarehouseStockDialogState extends ConsumerState<_WarehouseStockDialog> {
     bool isHovered, {
     String? sublabel,
   }) {
-    Color bg = Colors.transparent;
     Color text = const Color(0xFF111827);
     Color subtext = const Color(0xFF6B7280);
-    Color check = const Color(0xFF2563EB);
 
     if (isHovered) {
-      bg = const Color(0xFF0088FF);
       text = Colors.white;
       subtext = Colors.white70;
-      check = Colors.white;
     } else if (isSelected) {
-      bg = const Color(0xFFEFF6FF);
-      text = const Color(0xFF2563EB);
-      subtext = const Color(0xFF2563EB).withValues(alpha: 0.7);
-      check = const Color(0xFF2563EB);
+      text = const Color(0xFF111827);
+      subtext = const Color(0xFF6B7280);
     }
 
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-      color: bg,
+      color: Colors.transparent,
       child: Row(
         children: [
           Expanded(
@@ -10323,10 +11953,7 @@ class _WarehouseStockDialogState extends ConsumerState<_WarehouseStockDialog> {
                   const SizedBox(height: 2),
                   Text(
                     sublabel,
-                    style: TextStyle(
-                      fontSize: 11,
-                      color: subtext,
-                    ),
+                    style: TextStyle(fontSize: 11, color: subtext),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                   ),
@@ -10334,12 +11961,6 @@ class _WarehouseStockDialogState extends ConsumerState<_WarehouseStockDialog> {
               ],
             ),
           ),
-          if (isSelected)
-            Icon(
-              Icons.check,
-              size: 16,
-              color: check,
-            ),
         ],
       ),
     );
@@ -10471,10 +12092,7 @@ class _TaxSelectionPopover extends ConsumerWidget {
   final String? selectedTaxId;
   final ValueChanged<TaxRate> onTaxSelected;
 
-  const _TaxSelectionPopover({
-    this.selectedTaxId,
-    required this.onTaxSelected,
-  });
+  const _TaxSelectionPopover({this.selectedTaxId, required this.onTaxSelected});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -10482,9 +12100,21 @@ class _TaxSelectionPopover extends ConsumerWidget {
     final taxes = itemsState.taxGroups;
 
     // Create dummy objects for special options
-    final nonTaxable = TaxRate(id: 'non_taxable', taxName: 'Non-Taxable', taxRate: 0);
-    final outOfScope = TaxRate(id: 'out_of_scope', taxName: 'Out of Scope', taxRate: 0);
-    final nonGst = TaxRate(id: 'non_gst', taxName: 'Non-GST Supply', taxRate: 0);
+    final nonTaxable = TaxRate(
+      id: 'non_taxable',
+      taxName: 'Non-Taxable',
+      taxRate: 0,
+    );
+    final outOfScope = TaxRate(
+      id: 'out_of_scope',
+      taxName: 'Out of Scope',
+      taxRate: 0,
+    );
+    final nonGst = TaxRate(
+      id: 'non_gst',
+      taxName: 'Non-GST Supply',
+      taxRate: 0,
+    );
 
     return Container(
       width: 280,
@@ -10518,13 +12148,15 @@ class _TaxSelectionPopover extends ConsumerWidget {
                   ),
                   _SpecialPopoverListItem(
                     title: "Out of Scope",
-                    description: "Supplies on which you don't charge any GST or include them in the returns.",
+                    description:
+                        "Supplies on which you don't charge any GST or include them in the returns.",
                     isSelected: selectedTaxId == 'out_of_scope',
                     onTap: () => onTaxSelected(outOfScope),
                   ),
                   _SpecialPopoverListItem(
                     title: "Non-GST Supply",
-                    description: "Supplies which do not come under GST such as petroleum products and liquor.",
+                    description:
+                        "Supplies which do not come under GST such as petroleum products and liquor.",
                     isSelected: selectedTaxId == 'non_gst',
                     onTap: () => onTaxSelected(nonGst),
                   ),
@@ -10574,7 +12206,8 @@ class _SpecialPopoverListItem extends StatefulWidget {
   });
 
   @override
-  State<_SpecialPopoverListItem> createState() => _SpecialPopoverListItemState();
+  State<_SpecialPopoverListItem> createState() =>
+      _SpecialPopoverListItemState();
 }
 
 class _SpecialPopoverListItemState extends State<_SpecialPopoverListItem> {
@@ -10610,7 +12243,11 @@ class _SpecialPopoverListItemState extends State<_SpecialPopoverListItem> {
             children: [
               Text(
                 widget.title,
-                style: TextStyle(fontSize: 13, color: text, fontWeight: FontWeight.w500),
+                style: TextStyle(
+                  fontSize: 13,
+                  color: text,
+                  fontWeight: FontWeight.w500,
+                ),
               ),
               if (widget.description != null) ...[
                 const SizedBox(height: 2),
@@ -10731,26 +12368,283 @@ class _AccountSelectionPopoverState extends State<_AccountSelectionPopover> {
                         style: const TextStyle(
                           fontSize: 11,
                           fontWeight: FontWeight.bold,
-                          color: _hintColor,
+                          color: _textPrimary,
                           letterSpacing: 0.5,
                         ),
                       ),
                     ),
                     // Items
-                    ...entry.value.map((acc) {
-                      final isSelected = acc.id == widget.selectedAccountId;
-                      return _PopoverListItem(
-                        label: acc.name,
-                        isSelected: isSelected,
-                        onTap: () => widget.onSelected(acc),
-                      );
-                    }),
+                    ...() {
+                      final List<Widget> items = [];
+                      final groupAccounts = entry.value;
+                      final accountMap = {for (var a in groupAccounts) a.id: a};
+                      
+                      // Find root nodes (either parentId is null, or parent is not in this group)
+                      final rootNodes = groupAccounts.where((a) => a.parentId == null || !accountMap.containsKey(a.parentId)).toList();
+                      
+                      void addNode(AccountNode node, int depth) {
+                        final isSelected = node.id == widget.selectedAccountId;
+                        items.add(
+                          _PopoverListItem(
+                            label: depth == 0 ? node.systemAccountName : node.name,
+                            indent: depth,
+                            isSelected: isSelected,
+                            onTap: () => widget.onSelected(node),
+                          )
+                        );
+                        
+                        // Add children
+                        final children = groupAccounts.where((a) => a.parentId == node.id).toList();
+                        for (var child in children) {
+                          addNode(child, depth + 1);
+                        }
+                      }
+                      
+                      for (var root in rootNodes) {
+                        addNode(root, 0);
+                      }
+                      
+                      return items;
+                    }(),
                   ];
                 }).toList(),
               ),
             ),
           ),
           const Divider(height: 1),
+        ],
+      ),
+    );
+  }
+}
+
+class _TdsSelectionPopover extends StatefulWidget {
+  final bool isTcs;
+  final List<Map<String, dynamic>> tdsRates;
+  final List<Map<String, dynamic>> tdsSections;
+  final List<Map<String, dynamic>> tdsGroups;
+  final String? selectedTdsId;
+  final ValueChanged<Map<String, dynamic>> onSelected;
+  final VoidCallback onManageTds;
+
+  const _TdsSelectionPopover({
+    this.isTcs = false,
+    required this.tdsRates,
+    required this.tdsSections,
+    required this.tdsGroups,
+    this.selectedTdsId,
+    required this.onSelected,
+    required this.onManageTds,
+  });
+
+  @override
+  State<_TdsSelectionPopover> createState() => _TdsSelectionPopoverState();
+}
+
+class _TdsSelectionPopoverState extends State<_TdsSelectionPopover> {
+  String _search = '';
+  final _searchCtrl = TextEditingController();
+
+  Map<String, List<Map<String, dynamic>>> get _grouped {
+    final Map<String, List<Map<String, dynamic>>> grouped = {};
+    
+    if (widget.isTcs) {
+      return grouped;
+    } else {
+      final Set<String> groupedRateIds = {};
+      for (var group in widget.tdsGroups) {
+        final groupName = group['group_name']?.toString() ?? 'Others';
+        final itemsList = group['tds_group_items'] as List<dynamic>? ?? [];
+        final List<Map<String, dynamic>> ratesInGroup = [];
+
+        for (var item in itemsList) {
+          final rateId = item['tds_rate_id']?.toString();
+          if (rateId != null) {
+            final match = widget.tdsRates.firstWhere(
+              (r) => r['id']?.toString() == rateId,
+              orElse: () => <String, dynamic>{},
+            );
+            if (match.isNotEmpty) {
+              final taxName = match['tax_name']?.toString() ?? '';
+              if (_search.isEmpty || taxName.toLowerCase().contains(_search.toLowerCase())) {
+                ratesInGroup.add(match);
+              }
+              groupedRateIds.add(rateId);
+            }
+          }
+        }
+        if (ratesInGroup.isNotEmpty) {
+          grouped[groupName] = ratesInGroup;
+        }
+      }
+
+      // Add remaining individual rates that are not in any group
+      final List<Map<String, dynamic>> individualRates = [];
+      for (var rate in widget.tdsRates) {
+        final rateId = rate['id']?.toString();
+        if (rateId != null && !groupedRateIds.contains(rateId)) {
+          final taxName = rate['tax_name']?.toString() ?? '';
+          if (_search.isEmpty || taxName.toLowerCase().contains(_search.toLowerCase())) {
+            individualRates.add(rate);
+          }
+        }
+      }
+      if (individualRates.isNotEmpty) {
+        grouped['Individual Rates'] = individualRates;
+      }
+    }
+    return grouped;
+  }
+
+  String _formatBaseRate(dynamic rate) {
+    if (rate == null) return '';
+    final d = double.tryParse(rate.toString());
+    if (d == null) return rate.toString();
+    if (d == d.toInt()) return '${d.toInt()}%';
+    return '$d%';
+  }
+
+  @override
+  void dispose() {
+    _searchCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final groups = _grouped;
+    return Container(
+      width: 320,
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(8),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.1),
+            blurRadius: 15,
+            offset: const Offset(0, 8),
+          ),
+        ],
+        border: Border.all(color: const Color(0xFFE5E7EB)),
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Padding(
+            padding: const EdgeInsets.all(12),
+            child: Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: _searchCtrl,
+                    autofocus: true,
+                    style: const TextStyle(fontSize: 13),
+                    decoration: InputDecoration(
+                      isDense: true,
+                      hintText: widget.isTcs ? 'Search TCS Rate' : 'Search TDS Rate',
+                      prefixIcon: const Icon(
+                        Icons.search,
+                        size: 16,
+                        color: _hintColor,
+                      ),
+                      border: InputBorder.none,
+                      contentPadding: const EdgeInsets.symmetric(vertical: 8),
+                    ),
+                    onChanged: (v) => setState(() => _search = v),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const Divider(height: 1),
+          Flexible(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxHeight: 300),
+              child: ListView(
+                shrinkWrap: true,
+                padding: const EdgeInsets.symmetric(vertical: 4),
+                children: widget.isTcs
+                    ? widget.tdsRates.where((rate) {
+                        final taxName = rate['tax_name']?.toString() ?? '';
+                        return _search.isEmpty || taxName.toLowerCase().contains(_search.toLowerCase());
+                      }).map((rate) {
+                        final isSelected = rate['id'] == widget.selectedTdsId;
+                        final baseRateStr = _formatBaseRate(rate['rate']);
+                        final displayLabel = "${rate['tax_name']} [$baseRateStr]";
+                        return _PopoverListItem(
+                          label: displayLabel,
+                          indent: 0,
+                          isSelected: isSelected,
+                          onTap: () => widget.onSelected(rate),
+                        );
+                      }).toList()
+                    : groups.entries.expand((entry) {
+                        return [
+                          // Group Header
+                          Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 16,
+                              vertical: 8,
+                            ),
+                            child: Text(
+                              entry.key,
+                              style: const TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.bold,
+                                color: _textPrimary,
+                                letterSpacing: 0.5,
+                              ),
+                            ),
+                          ),
+                          // Items
+                          ...entry.value.map((rate) {
+                            final isSelected = rate['id'] == widget.selectedTdsId;
+                            final baseRateStr = _formatBaseRate(rate['base_rate']);
+                            final displayLabel = "${rate['tax_name']} [$baseRateStr]";
+                            return _PopoverListItem(
+                              label: displayLabel,
+                              indent: 1,
+                              isSelected: isSelected,
+                              onTap: () => widget.onSelected(rate),
+                            );
+                          }),
+                        ];
+                      }).toList(),
+              ),
+            ),
+          ),
+          const Divider(height: 1),
+          InkWell(
+            onTap: widget.onManageTds,
+            hoverColor: const Color(0xFFF3F4F6),
+            child: SizedBox(
+              height: 36,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+                child: Row(
+                  children: [
+                    const Icon(
+                      Icons.settings,
+                      size: 14,
+                      color: Color(0xFF0088FF),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        widget.isTcs ? 'Manage TCS' : 'Manage TDS',
+                        style: const TextStyle(
+                          fontSize: 13,
+                          color: Color(0xFF0088FF),
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
         ],
       ),
     );
@@ -10769,7 +12663,7 @@ class _DiscountTypePopover extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      width: 120,
+      width: 60,
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(6),
@@ -10785,13 +12679,13 @@ class _DiscountTypePopover extends StatelessWidget {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          _PopoverListItem(
-            label: 'Percentage (%)',
+          _DiscountPopoverListItem(
+            label: '%',
             isSelected: selectedType == 'percentage',
             onTap: () => onSelected('percentage'),
           ),
-          _PopoverListItem(
-            label: 'Fixed Amount (₹)',
+          _DiscountPopoverListItem(
+            label: '₹',
             isSelected: selectedType == 'fixed',
             onTap: () => onSelected('fixed'),
           ),
@@ -10801,15 +12695,78 @@ class _DiscountTypePopover extends StatelessWidget {
   }
 }
 
+class _DiscountPopoverListItem extends StatefulWidget {
+  final String label;
+  final bool isSelected;
+  final VoidCallback onTap;
+
+  const _DiscountPopoverListItem({
+    required this.label,
+    required this.isSelected,
+    required this.onTap,
+  });
+
+  @override
+  State<_DiscountPopoverListItem> createState() => _DiscountPopoverListItemState();
+}
+
+class _DiscountPopoverListItemState extends State<_DiscountPopoverListItem> {
+  bool _hover = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final bg = _hover
+        ? const Color(0xFF3B82F6)
+        : widget.isSelected
+            ? const Color(0xFFF3F4F6)
+            : Colors.transparent;
+    final text = _hover
+        ? Colors.white
+        : const Color(0xFF111827);
+
+    return MouseRegion(
+      onEnter: (_) => setState(() => _hover = true),
+      onExit: (_) => setState(() => _hover = false),
+      child: InkWell(
+        onTap: widget.onTap,
+        child: Container(
+          width: double.infinity,
+          margin: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+          decoration: BoxDecoration(
+            color: bg,
+            borderRadius: BorderRadius.circular(4),
+          ),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Text(
+                widget.label,
+                style: TextStyle(
+                  fontSize: 14,
+                  color: text,
+                  fontWeight: widget.isSelected ? FontWeight.w600 : FontWeight.w500,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _PopoverListItem extends StatefulWidget {
   final String label;
   final bool isSelected;
   final VoidCallback onTap;
+  final int indent;
 
   const _PopoverListItem({
     required this.label,
     required this.isSelected,
     required this.onTap,
+    this.indent = 0,
   });
 
   @override
@@ -10821,12 +12778,12 @@ class _PopoverListItemState extends State<_PopoverListItem> {
 
   @override
   Widget build(BuildContext context) {
-    final bg = widget.isSelected || _hover
+    final bg = _hover
         ? const Color(0xFF3B82F6)
-        : Colors.transparent;
-    final text = widget.isSelected || _hover
-        ? Colors.white
-        : const Color(0xFF333333);
+        : widget.isSelected
+            ? const Color(0xFFF3F4F6)
+            : Colors.transparent;
+    final text = _hover ? Colors.white : const Color(0xFF111827);
 
     return MouseRegion(
       onEnter: (_) => setState(() => _hover = true),
@@ -10836,7 +12793,12 @@ class _PopoverListItemState extends State<_PopoverListItem> {
         child: Container(
           width: double.infinity,
           margin: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          padding: EdgeInsets.only(
+            left: 32.0 + (widget.indent * 16.0),
+            right: 12,
+            top: 8,
+            bottom: 8,
+          ),
           decoration: BoxDecoration(
             color: bg,
             borderRadius: BorderRadius.circular(4),
@@ -10849,7 +12811,6 @@ class _PopoverListItemState extends State<_PopoverListItem> {
                   style: TextStyle(fontSize: 13, color: text),
                 ),
               ),
-              if (widget.isSelected) Icon(Icons.check, size: 14, color: text),
             ],
           ),
         ),
@@ -10936,11 +12897,13 @@ class _HoverableToggleMenuItemState extends State<_HoverableToggleMenuItem> {
 
 class _HSNCodeEditPopover extends StatefulWidget {
   final String initialHsnCode;
+  final bool isService;
   final VoidCallback onCancel;
   final Function(String) onSave;
 
   const _HSNCodeEditPopover({
     required this.initialHsnCode,
+    this.isService = false,
     required this.onCancel,
     required this.onSave,
   });
@@ -10971,10 +12934,8 @@ class _HSNCodeEditPopoverState extends State<_HSNCodeEditPopover> {
     final result = await showDialog<HsnSacCode>(
       context: context,
       useSafeArea: false,
-      builder: (context) => HsnSacSearchModal(
-        type: 'HSN',
-        initialQuery: _ctrl.text,
-      ),
+      builder: (context) =>
+          HsnSacSearchModal(type: widget.isService ? 'SAC' : 'HSN', initialQuery: _ctrl.text),
     );
 
     if (result != null) {
@@ -11018,9 +12979,9 @@ class _HSNCodeEditPopoverState extends State<_HSNCodeEditPopover> {
             children: [
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 16, 16, 12),
-                child: const Text(
-                  'HSN Code',
-                  style: TextStyle(
+                child: Text(
+                  widget.isService ? 'SAC Code' : 'HSN Code',
+                  style: const TextStyle(
                     fontSize: 15,
                     fontWeight: FontWeight.w600,
                     color: _textPrimary,
@@ -11046,13 +13007,14 @@ class _HSNCodeEditPopoverState extends State<_HSNCodeEditPopover> {
                       borderRadius: BorderRadius.circular(4),
                       borderSide: const BorderSide(color: Color(0xFFD1D5DB)),
                     ),
-                    hintText: 'Enter HSN Code',
-                    hintStyle: const TextStyle(
-                      color: _hintColor,
-                      fontSize: 13,
-                    ),
+                    hintText: widget.isService ? 'Enter SAC Code' : 'Enter HSN Code',
+                    hintStyle: const TextStyle(color: _hintColor, fontSize: 13),
                     suffixIcon: IconButton(
-                      icon: const Icon(Icons.search, color: Color(0xFF6B7280), size: 20),
+                      icon: const Icon(
+                        Icons.search,
+                        color: Color(0xFF6B7280),
+                        size: 20,
+                      ),
                       onPressed: _openHsnSearch,
                       splashRadius: 16,
                     ),
@@ -11097,7 +13059,10 @@ class _HSNCodeEditPopoverState extends State<_HSNCodeEditPopover> {
                           borderRadius: BorderRadius.circular(4),
                         ),
                       ),
-                      child: const Text('Close', style: TextStyle(fontSize: 13)),
+                      child: const Text(
+                        'Close',
+                        style: TextStyle(fontSize: 13),
+                      ),
                     ),
                   ],
                 ),
@@ -11136,36 +13101,36 @@ Widget _buildIconAction(
   );
 }
 
-  Widget _buildSettingsOverlayItem({
-    required String label,
-    required bool showHighlight,
-    required ValueChanged<bool> onHover,
-    required VoidCallback onTap,
-  }) {
-    return InkWell(
-      onHover: onHover,
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(6),
-      child: Container(
-        width: double.infinity,
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-        decoration: BoxDecoration(
-          color: showHighlight ? const Color(0xFF3B82F6) : Colors.transparent,
-          borderRadius: BorderRadius.circular(6),
-        ),
-        child: Text(
-          label,
-          style: TextStyle(
-            fontSize: 13,
-            fontWeight: FontWeight.w500,
-            color: showHighlight
-                ? Colors.white
-                : const Color(0xFF1F2937).withValues(alpha: 0.8),
-          ),
+Widget _buildSettingsOverlayItem({
+  required String label,
+  required bool showHighlight,
+  required ValueChanged<bool> onHover,
+  required VoidCallback onTap,
+}) {
+  return InkWell(
+    onHover: onHover,
+    onTap: onTap,
+    borderRadius: BorderRadius.circular(6),
+    child: Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      decoration: BoxDecoration(
+        color: showHighlight ? const Color(0xFF3B82F6) : Colors.transparent,
+        borderRadius: BorderRadius.circular(6),
+      ),
+      child: Text(
+        label,
+        style: TextStyle(
+          fontSize: 13,
+          fontWeight: FontWeight.w500,
+          color: showHighlight
+              ? Colors.white
+              : const Color(0xFF1F2937).withValues(alpha: 0.8),
         ),
       ),
-    );
-  }
+    ),
+  );
+}
 
 class _MenuHoverItem extends StatefulWidget {
   final IconData icon;
@@ -11246,7 +13211,6 @@ class _MenuHoverItemNoIconState extends State<_MenuHoverItemNoIcon> {
     );
   }
 }
-
 
 class _TaxAmountEditPopover extends StatefulWidget {
   final Map<String, ({String name, double rate, double amount})> initialTaxes;
@@ -11338,7 +13302,10 @@ class _TaxAmountEditPopoverState extends State<_TaxAmountEditPopover> {
                   Expanded(
                     child: Text(
                       '${tax.name} [${tax.rate % 1 == 0 ? tax.rate.toInt().toString() : tax.rate.toStringAsFixed(1)}%]',
-                      style: const TextStyle(fontSize: 13, color: Color(0xFF4B5563)),
+                      style: const TextStyle(
+                        fontSize: 13,
+                        color: Color(0xFF4B5563),
+                      ),
                     ),
                   ),
                   SizedBox(
@@ -11348,21 +13315,30 @@ class _TaxAmountEditPopoverState extends State<_TaxAmountEditPopover> {
                       controller: ctrl,
                       textAlign: TextAlign.right,
                       style: const TextStyle(fontSize: 13),
-                      keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                      keyboardType: const TextInputType.numberWithOptions(
+                        decimal: true,
+                      ),
                       onChanged: (v) {
                         final amt = double.tryParse(v) ?? 0;
                         _editedAmounts[key] = amt;
                         _calculateTotal();
                       },
                       decoration: InputDecoration(
-                        contentPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                        contentPadding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 6,
+                        ),
                         enabledBorder: OutlineInputBorder(
                           borderRadius: BorderRadius.circular(4),
-                          borderSide: const BorderSide(color: Color(0xFFCBD5E1)),
+                          borderSide: const BorderSide(
+                            color: Color(0xFFCBD5E1),
+                          ),
                         ),
                         focusedBorder: OutlineInputBorder(
                           borderRadius: BorderRadius.circular(4),
-                          borderSide: const BorderSide(color: Color(0xFF0088FF)),
+                          borderSide: const BorderSide(
+                            color: Color(0xFF0088FF),
+                          ),
                         ),
                       ),
                     ),
@@ -11381,7 +13357,10 @@ class _TaxAmountEditPopoverState extends State<_TaxAmountEditPopover> {
               ),
               Text(
                 _total.toStringAsFixed(2),
-                style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold),
+                style: const TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.bold,
+                ),
               ),
             ],
           ),
@@ -11399,7 +13378,11 @@ class _TaxAmountEditPopoverState extends State<_TaxAmountEditPopover> {
               ),
               child: const Text(
                 'Update',
-                style: TextStyle(fontSize: 13, color: Colors.white, fontWeight: FontWeight.bold),
+                style: TextStyle(
+                  fontSize: 13,
+                  color: Colors.white,
+                  fontWeight: FontWeight.bold,
+                ),
               ),
             ),
           ),
@@ -11413,7 +13396,11 @@ class _DiscountTypeItem extends StatefulWidget {
   final String text;
   final bool isSelected;
   final VoidCallback onTap;
-  const _DiscountTypeItem({required this.text, required this.isSelected, required this.onTap});
+  const _DiscountTypeItem({
+    required this.text,
+    required this.isSelected,
+    required this.onTap,
+  });
 
   @override
   _DiscountTypeItemState createState() => _DiscountTypeItemState();
@@ -11433,9 +13420,7 @@ class _DiscountTypeItemState extends State<_DiscountTypeItem> {
           alignment: Alignment.center,
           height: 32,
           decoration: BoxDecoration(
-            color: _isHovered
-                ? const Color(0xFF0088FF)
-                : Colors.transparent,
+            color: _isHovered ? const Color(0xFF0088FF) : Colors.transparent,
           ),
           child: Text(
             widget.text,
@@ -11451,436 +13436,289 @@ class _DiscountTypeItemState extends State<_DiscountTypeItem> {
 }
 
 
-class _ItemDetailsSidebar extends ConsumerStatefulWidget {
-  final PurchaseOrderItem row;
-  final VoidCallback onClose;
-  final String? vendorName;
-  final int initialTabIndex;
+class _GstinPopover extends StatefulWidget {
+  final String gstin;
+  final ValueChanged<String> onUpdate;
+  final VoidCallback onCancel;
 
-  const _ItemDetailsSidebar({
-    required this.row,
-    required this.onClose,
-    this.vendorName,
-    this.initialTabIndex = 0,
+  const _GstinPopover({
+    required this.gstin,
+    required this.onUpdate,
+    required this.onCancel,
   });
 
   @override
-  ConsumerState<_ItemDetailsSidebar> createState() => _ItemDetailsSidebarState();
+  State<_GstinPopover> createState() => _GstinPopoverState();
 }
 
-class _ItemDetailsSidebarState extends ConsumerState<_ItemDetailsSidebar> {
-  late int _activeTabIndex;
+class _GstinPopoverState extends State<_GstinPopover> {
+  late TextEditingController _ctrl;
 
   @override
   void initState() {
     super.initState();
-    _activeTabIndex = widget.initialTabIndex;
+    _ctrl = TextEditingController(text: widget.gstin);
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      width: 400,
-      decoration: BoxDecoration(
-        color: Colors.white,
-        border: const Border(left: BorderSide(color: Color(0xFFE5E7EB))),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.05),
-            blurRadius: 10,
-            offset: const Offset(-4, 0),
-          ),
-        ],
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          // Header
-          Padding(
-            padding: const EdgeInsets.fromLTRB(20, 16, 12, 16),
-            child: Row(
-              children: [
-                const Text(
-                  'Item Details',
-                  style: TextStyle(
-                    fontSize: 16,
-                    fontWeight: FontWeight.w600,
-                    color: Color(0xFF111827),
-                  ),
-                ),
-                const Spacer(),
-                IconButton(
-                  onPressed: widget.onClose,
-                  icon: const Icon(
-                    Icons.close,
-                    size: 20,
-                    color: Color(0xFFEF4444),
-                  ),
-                  splashRadius: 20,
-                  padding: EdgeInsets.zero,
-                  constraints: const BoxConstraints(),
-                ),
-              ],
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Padding(
+          padding: const EdgeInsets.only(left: 30),
+          child: CustomPaint(
+            size: const Size(14, 8),
+            painter: _TrianglePainter(
+              color: Colors.white,
+              isUp: true,
+              hasBorder: true,
             ),
           ),
-          const Divider(height: 1),
-
-          // Item Info Card
-          Padding(
-            padding: const EdgeInsets.all(20),
-            child: Container(
-              padding: const EdgeInsets.all(16),
-              decoration: BoxDecoration(
-                color: const Color(0xFFF9FAFB),
-                borderRadius: BorderRadius.circular(8),
-                border: Border.all(color: const Color(0xFFF3F4F6)),
+        ),
+        Container(
+          width: 320,
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(color: const Color(0xFFDDDDDD)),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withValues(alpha: 0.1),
+                blurRadius: 8,
+                offset: const Offset(0, 4),
               ),
-              child: Row(
-                children: [
-                  Container(
-                    width: 64,
-                    height: 64,
-                    decoration: BoxDecoration(
-                      color: Colors.white,
-                      borderRadius: BorderRadius.circular(4),
-                      border: Border.all(color: const Color(0xFFE5E7EB)),
-                    ),
-                    child: const Icon(
-                      Icons.image_outlined,
-                      color: Color(0xFF9CA3AF),
-                      size: 32,
-                    ),
-                  ),
-                  const SizedBox(width: 16),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
+            ],
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Padding(
+                padding: const EdgeInsets.all(12),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
                       children: [
+                        const Icon(
+                          LucideIcons.alertTriangle,
+                          color: Color(0xFFEAB308),
+                          size: 16,
+                        ),
+                        const SizedBox(width: 8),
                         const Text(
-                          'Inventory Items',
+                          'Update GSTIN / UIN',
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.bold,
+                            color: Color(0xFF1F2937),
+                            fontFamily: 'Inter',
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    Row(
+                      children: [
+                        const SizedBox(width: 24),
+                        Expanded(
+                          child: RichText(
+                            text: const TextSpan(
+                              style: TextStyle(
+                                fontSize: 11,
+                                color: Color(0xFF4B5563),
+                                fontFamily: 'Inter',
+                                height: 1.4,
+                              ),
+                              children: [
+                                TextSpan(text: 'Updating the GSTIN will '),
+                                TextSpan(
+                                  text: 'overwrite the existing GSTIN ',
+                                  style: TextStyle(fontWeight: FontWeight.bold),
+                                ),
+                                TextSpan(text: 'for this vendor in the database.'),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    Row(
+                      children: [
+                        const SizedBox(width: 24),
+                        const Text(
+                          'Primary GSTIN',
                           style: TextStyle(
                             fontSize: 12,
                             color: Color(0xFF6B7280),
-                          ),
-                        ),
-                        const SizedBox(height: 4),
-                        Row(
-                          children: [
-                            Flexible(child: Text(widget.row.productName ?? "Select Item", style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: Color(0xFF111827)))),
-                            const SizedBox(width: 4),
-                            const Icon(
-                              Icons.open_in_new,
-                              size: 14,
-                              color: Color(0xFF2563EB),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 4),
-                        Text(
-                          '${widget.row.productType ?? 'goods'} • ${widget.row.itemCode ?? 'N/A'}',
-                          style: const TextStyle(
-                            fontSize: 12,
-                            color: Color(0xFF6B7280),
+                            fontWeight: FontWeight.w500,
+                            fontFamily: 'Inter',
                           ),
                         ),
                       ],
                     ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-
-          // Tabs
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 20),
-            child: Row(
-              children: [
-                _tabItem('ITEM DETAILS', 0),
-                const SizedBox(width: 24),
-                _tabItem('STOCK LOCATIONS', 1),
-                const SizedBox(width: 24),
-                _tabItem('TRANSACTIONS', 2),
-              ],
-            ),
-          ),
-          const Divider(height: 1),
-
-          // Tab Content
-          Expanded(child: _buildTabContent()),
-        ],
-      ),
-    );
-  }
-
-  Widget _tabItem(String label, int index) {
-    final bool isActive = _activeTabIndex == index;
-    return GestureDetector(
-      onTap: () => setState(() => _activeTabIndex = index),
-      child: Container(
-        padding: const EdgeInsets.symmetric(vertical: 12),
-        decoration: BoxDecoration(
-          border: isActive
-              ? const Border(
-                  bottom: BorderSide(color: Color(0xFF2563EB), width: 2),
-                )
-              : null,
-        ),
-        child: Text(
-          label,
-          style: TextStyle(
-            fontSize: 12,
-            fontWeight: isActive ? FontWeight.w600 : FontWeight.w500,
-            color: isActive ? const Color(0xFF2563EB) : const Color(0xFF6B7280),
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildTabContent() {
-    if (_activeTabIndex == 0) {
-      return _buildItemDetailsTab();
-    } else if (_activeTabIndex == 1) {
-      return _buildStockLocationsTab();
-    }
-
-    return Padding(
-      padding: const EdgeInsets.all(20),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              const Text(
-                'Sales Orders',
-                style: TextStyle(
-                  fontSize: 14,
-                  fontWeight: FontWeight.w600,
-                  color: Color(0xFF111827),
+                    const SizedBox(height: 12),
+                    const Text(
+                      'GSTIN / UIN',
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: Color(0xFF6B7280),
+                        fontFamily: 'Inter',
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    SizedBox(
+                      height: 32,
+                      child: CustomTextField(
+                        controller: _ctrl,
+                        hintText: 'Enter GSTIN',
+                      ),
+                    ),
+                  ],
                 ),
               ),
-              const Icon(Icons.arrow_drop_down, size: 20),
-              const Spacer(),
-              const Text(
-                'Status: ',
-                style: TextStyle(fontSize: 12, color: Color(0xFF6B7280)),
-              ),
-              const Text(
-                'All',
-                style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w600,
-                  color: Color(0xFF111827),
-                ),
-              ),
-              const Icon(Icons.arrow_drop_down, size: 18),
-            ],
-          ),
-          const SizedBox(height: 16),
-          Row(
-            children: [
-              SizedBox(
-                width: 18,
-                height: 18,
-                child: Checkbox(
-                  value: true,
-                  onChanged: (v) {},
-                  activeColor: const Color(0xFF2563EB),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(4),
-                  ),
-                ),
-              ),
-              const SizedBox(width: 8),
-              Text(
-                'Show only ${widget.vendorName ?? 'vendor'}\'s transactions',
-                style: const TextStyle(fontSize: 13, color: Color(0xFF374151)),
-              ),
-            ],
-          ),
-          const Expanded(
-            child: Center(
-              child: Text(
-                'No Sales Orders recorded yet.',
-                style: TextStyle(
-                  fontSize: 14,
-                  color: Color(0xFF9CA3AF),
-                  fontWeight: FontWeight.w500,
-                ),
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildItemDetailsTab() {
-    return Padding(
-      padding: const EdgeInsets.all(20),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              _infoBox('To Be Shipped', '0.00', Icons.local_shipping_outlined),
-              _infoBox('To Be Received', '11.00', Icons.arrow_downward),
-            ],
-          ),
-          const SizedBox(height: 24),
-          const Text(
-            'Sales Information',
-            style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold, color: Color(0xFF111827)),
-          ),
-          const SizedBox(height: 12),
-          _detailRow('Price', '₹${widget.row.rate.toStringAsFixed(2)}'),
-          _detailRow('Account', widget.row.accountName ?? 'Sales'),
-          const SizedBox(height: 24),
-          const Text(
-            'Purchase Information',
-            style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold, color: Color(0xFF111827)),
-          ),
-          const SizedBox(height: 12),
-          _detailRow('Price', '₹${widget.row.rate.toStringAsFixed(2)}'),
-          _detailRow('Account', widget.row.accountName ?? 'Cost of Goods Sold'),
-        ],
-      ),
-    );
-  }
-
-  Widget _infoBox(String title, String value, IconData icon) {
-    return Container(
-      width: 160,
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: const Color(0xFFF9FAFB),
-        borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: const Color(0xFFE5E7EB)),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Icon(icon, size: 16, color: const Color(0xFF2563EB)),
-              const SizedBox(width: 8),
-              Text(title, style: const TextStyle(fontSize: 12, color: Color(0xFF6B7280))),
-            ],
-          ),
-          const SizedBox(height: 8),
-          Text(value, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: Color(0xFF111827))),
-        ],
-      ),
-    );
-  }
-
-  Widget _detailRow(String label, String value) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 4),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(label, style: const TextStyle(fontSize: 13, color: Color(0xFF6B7280))),
-          const SizedBox(width: 16),
-          Flexible(
-            child: Text(
-              value,
-              textAlign: TextAlign.end,
-              style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w500, color: Color(0xFF111827)),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildStockLocationsTab() {
-    final stockAsync = ref.watch(itemWarehouseStocksProvider(widget.row.productId));
-    return stockAsync.when(
-      loading: () => const Padding(
-        padding: EdgeInsets.all(16),
-        child: TableSkeleton(rows: 6, columns: 3, showHeader: false),
-      ),
-      error: (e, _) => Center(child: Text('Error: $e')),
-      data: (stocks) {
-        return Padding(
-          padding: const EdgeInsets.all(20),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Text(
-                'Physical Stock',
-                style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold, color: Color(0xFF111827)),
-              ),
-              const SizedBox(height: 12),
-              Table(
-                columnWidths: const {
-                  0: FlexColumnWidth(2),
-                  1: FlexColumnWidth(1),
-                  2: FlexColumnWidth(1),
-                  3: FlexColumnWidth(1),
-                },
-                children: [
-                  TableRow(
-                    decoration: const BoxDecoration(color: Color(0xFFF9FAFB)),
-                    children: [
-                      _tableHeaderCell('LOCATION NAME'),
-                      _tableHeaderCell('STOCK ON HAND'),
-                      _tableHeaderCell('COMMITTED STOCK'),
-                      _tableHeaderCell('AVAILABLE FOR SALE'),
-                    ],
-                  ),
-                  ...stocks.map((wh) {
-                    return TableRow(
-                      children: [
-                        Padding(
-                          padding: const EdgeInsets.all(8.0),
-                          child: Row(
-                            children: [
-                              Flexible(
-                                child: Text(wh.name, style: const TextStyle(fontSize: 12)),
-                              ),
-                            ],
-                          ),
+              const Divider(height: 1),
+              Padding(
+                padding: const EdgeInsets.all(12),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.end,
+                  children: [
+                    OutlinedButton(
+                      onPressed: widget.onCancel,
+                      style: OutlinedButton.styleFrom(
+                        side: const BorderSide(color: Color(0xFFDDDDDD)),
+                        padding: const EdgeInsets.symmetric(horizontal: 16),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(4),
                         ),
-                        _tableCell(wh.physical.onHand.toStringAsFixed(2)),
-                        _tableCell(wh.physical.committed.toStringAsFixed(2)),
-                        _tableCell(wh.physical.available.toStringAsFixed(2)),
-                      ],
-                    );
-                  }).toList(),
-                ],
+                      ),
+                      child: const Text(
+                        'Cancel',
+                        style: TextStyle(color: Color(0xFF333333), fontSize: 12, fontFamily: 'Inter'),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    ElevatedButton(
+                      onPressed: () => widget.onUpdate(_ctrl.text.trim()),
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: const Color(0xFF19A05E),
+                        foregroundColor: Colors.white,
+                        elevation: 0,
+                        padding: const EdgeInsets.symmetric(horizontal: 16),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(4),
+                        ),
+                      ),
+                      child: const Text(
+                        'Save',
+                        style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12, fontFamily: 'Inter'),
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ],
           ),
-        );
-      },
+        ),
+      ],
     );
   }
+}
 
-  Widget _tableHeaderCell(String text) {
-    return Padding(
-      padding: const EdgeInsets.all(8.0),
-      child: Text(
-        text,
-        style: const TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Color(0xFF6B7280)),
-      ),
-    );
-  }
+class _HoverBorderContainer extends StatefulWidget {
+  final Widget child;
+  final bool isSelected;
+  const _HoverBorderContainer({required this.child, this.isSelected = false});
 
-  Widget _tableCell(String text) {
-    return Padding(
-      padding: const EdgeInsets.all(8.0),
-      child: Text(
-        text,
-        style: const TextStyle(fontSize: 12, color: Color(0xFF111827)),
+  @override
+  State<_HoverBorderContainer> createState() => _HoverBorderContainerState();
+}
+
+class _HoverBorderContainerState extends State<_HoverBorderContainer> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    return MouseRegion(
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: Container(
+        height: 32,
+        decoration: BoxDecoration(
+          color: Colors.transparent,
+          borderRadius: BorderRadius.circular(4),
+          border: Border.all(
+            color: (_hovered || widget.isSelected) ? const Color(0xFF3B82F6) : Colors.transparent,
+            width: 1,
+          ),
+        ),
+        child: widget.child,
       ),
     );
   }
 }
 
+class _TaxAmountField extends StatefulWidget {
+  final String value;
+  const _TaxAmountField({required this.value});
 
+  @override
+  State<_TaxAmountField> createState() => _TaxAmountFieldState();
+}
 
+class _TaxAmountFieldState extends State<_TaxAmountField> {
+  bool _isHovered = false;
+  bool _isFocused = false;
+
+  @override
+  Widget build(BuildContext context) {
+    return Focus(
+      onFocusChange: (focus) => setState(() => _isFocused = focus),
+      child: MouseRegion(
+        onEnter: (_) => setState(() => _isHovered = true),
+        onExit: (_) => setState(() => _isHovered = false),
+        child: Container(
+          width: 100,
+          height: 32,
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(6),
+            border: Border.all(
+              color: _isFocused
+                  ? const Color(0xFF3B82F6)
+                  : (_isHovered ? const Color(0xFF3B82F6) : const Color(0xFFD1D5DB)),
+              width: _isFocused ? 1.5 : 1,
+            ),
+          ),
+          child: TextField(
+            controller: TextEditingController(text: widget.value),
+            textAlign: TextAlign.right,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            style: const TextStyle(fontSize: 13, color: Color(0xFF1F2937)),
+            decoration: const InputDecoration(
+              border: InputBorder.none,
+              enabledBorder: InputBorder.none,
+              focusedBorder: InputBorder.none,
+              disabledBorder: InputBorder.none,
+              errorBorder: InputBorder.none,
+              focusedErrorBorder: InputBorder.none,
+              isDense: true,
+              filled: true,
+              fillColor: Colors.transparent,
+              contentPadding: EdgeInsets.fromLTRB(10, 8, 10, 8),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}

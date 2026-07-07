@@ -1,28 +1,37 @@
 part of '../items_report_body.dart';
 
 extension _ItemsReportBodyActions on _ItemsReportBodyState {
+  String _resolveOrgSystemId(BuildContext context) {
+    final routeOrgId =
+        GoRouterState.of(context).pathParameters['orgSystemId']?.trim() ?? '';
+    if (routeOrgId.isNotEmpty) return routeOrgId;
+    final user = ref.read(authUserProvider);
+    final userOrgId = (user?.orgSystemId ?? '').trim();
+    return userOrgId;
+  }
+
   bool get _canViewItems {
     final user = ref.watch(authUserProvider);
     return user != null &&
-        PermissionService.hasModuleAction(user, 'item', action: 'view');
+        CapabilityService.canUserAction(user, 'items.item.view', action: 'view');
   }
 
   bool get _canCreateItems {
     final user = ref.watch(authUserProvider);
     return user != null &&
-        PermissionService.hasModuleAction(user, 'item', action: 'create');
+        CapabilityService.canUserAction(user, 'items.item.create', action: 'create');
   }
 
   bool get _canEditItems {
     final user = ref.watch(authUserProvider);
     return user != null &&
-        PermissionService.hasModuleAction(user, 'item', action: 'edit');
+        CapabilityService.canUserAction(user, 'items.item.edit', action: 'edit');
   }
 
   bool get _canDeleteItems {
     final user = ref.watch(authUserProvider);
     return user != null &&
-        PermissionService.hasModuleAction(user, 'item', action: 'delete');
+        CapabilityService.canUserAction(user, 'items.item.delete', action: 'delete');
   }
 
   // -----------------------------------------------------------
@@ -369,7 +378,12 @@ extension _ItemsReportBodyActions on _ItemsReportBodyState {
                             ),
                           ),
                           onPressed: () {
-                            context.pushNamed(AppRoutes.itemsCreate);
+                            context.goNamed(
+                              AppRoutes.itemsCreate,
+                              pathParameters: {
+                                'orgSystemId': _resolveOrgSystemId(context),
+                              },
+                            );
                           },
                         ),
                       ),
@@ -524,8 +538,8 @@ extension _ItemsReportBodyActions on _ItemsReportBodyState {
                 onSelected: (action) => _handleSelectionOverflow(context, action),
               ).withAnyModulePermission(
                 const [
-                  ModulePermissionCheck(moduleKey: 'item', action: 'edit'),
-                  ModulePermissionCheck(moduleKey: 'item', action: 'delete'),
+                  ModulePermissionCheck(moduleKey: 'items.item.edit', action: 'edit'),
+                  ModulePermissionCheck(moduleKey: 'items.item.delete', action: 'delete'),
                 ],
                 hideInsteadOfDisable: true,
               ),

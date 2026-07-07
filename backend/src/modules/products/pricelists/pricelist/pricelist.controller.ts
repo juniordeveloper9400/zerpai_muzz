@@ -21,7 +21,6 @@ const HEADER_FIELDS = [
   "description",
   "currency",
   "pricing_scheme",
-  "details",
   "round_off_preference",
   "status",
   "price_list_type",
@@ -199,8 +198,24 @@ export class PriceListController {
     return Boolean(tenant?.branchId);
   }
 
-  private assertWriteAllowed(tenant: TenantContext) {
+  private async assertWriteAllowed(tenant: TenantContext, body?: any, priceListId?: string) {
     if (this.isBranchViewOnlyTenant(tenant)) {
+      let scope = body?.price_scope ?? body?.priceScope;
+      
+      if (!scope && priceListId) {
+        const { data } = await this.supabaseService
+          .getClient()
+          .from("price_lists")
+          .select("price_scope")
+          .eq("id", priceListId)
+          .maybeSingle();
+        scope = data?.price_scope;
+      }
+
+      if (scope === "BRANCH") {
+        return;
+      }
+
       throw new BadRequestException(
         "Branch users can only view assigned branch price lists.",
       );
@@ -237,7 +252,7 @@ export class PriceListController {
     if (this.isBranchViewOnlyTenant(tenant)) {
       const { data, error } = await sb
         .from("branch_price_list_assignments")
-        .select("price_list_id, price_lists(*)")
+        .select("price_list_id, price_lists(*, price_list_items(*, products(product_name, item_code, selling_price), price_list_volume_ranges(*)))")
         .eq("branch_entity_id", entityId);
       if (error) throw error;
 
@@ -261,10 +276,14 @@ export class PriceListController {
         .filter((id: string) => id.length > 0);
       const assignments = await this.loadBranchAssignments(sb, ids);
 
-      return priceLists.map((row: any) => ({
-        ...row,
-        branch_entity_ids: assignments.get(row.id?.toString?.() ?? "") ?? [],
-      }));
+      return priceLists.map((row: any) => {
+        const items = row.price_list_items ?? [];
+        const { price_list_items, ...header } = row;
+        return {
+          ...buildPriceListResponse(header, items),
+          branch_entity_ids: assignments.get(row.id?.toString?.() ?? "") ?? [],
+        };
+      });
     }
 
     const visibleEntityIds = new Set<string>([entityId]);
@@ -283,7 +302,7 @@ export class PriceListController {
 
     const { data, error } = await sb
       .from("price_lists")
-      .select("*")
+      .select("*, price_list_items(*, products(product_name, item_code, selling_price), price_list_volume_ranges(*))")
       .in("entity_id", Array.from(visibleEntityIds))
       .order("created_at", { ascending: false });
 
@@ -292,10 +311,14 @@ export class PriceListController {
       .map((row: any) => row?.id?.toString?.() ?? "")
       .filter((id: string) => id.length > 0);
     const assignments = await this.loadBranchAssignments(sb, ids);
-    return (data ?? []).map((row: any) => ({
-      ...row,
-      branch_entity_ids: assignments.get(row.id?.toString?.() ?? "") ?? [],
-    }));
+    return (data ?? []).map((row: any) => {
+      const items = row.price_list_items ?? [];
+      const { price_list_items, ...header } = row;
+      return {
+        ...buildPriceListResponse(header, items),
+        branch_entity_ids: assignments.get(row.id?.toString?.() ?? "") ?? [],
+      };
+    });
   }
 
   private async ensureBranchCanView(
@@ -337,8 +360,8 @@ export class PriceListController {
         .insert({
           price_list_id: priceListId,
           product_id: rate.item_id,
-          custom_rate: rate.custom_rate ?? null,
-          discount_percentage: rate.discount_percentage ?? null,
+          custom_rate: rate.custom_rate ?? rate.customRate ?? null,
+          discount_percentage: rate.discount_percentage ?? rate.discountPercentage ?? null,
           is_active: rate.is_active ?? true,
         })
         .select("id")
@@ -351,13 +374,13 @@ export class PriceListController {
         .delete()
         .eq("price_list_item_id", priceListItemId);
 
-      const volRanges: any[] = rate.volume_ranges ?? [];
+      const volRanges: any[] = rate.volume_ranges ?? rate.volumeRanges ?? [];
       if (volRanges.length > 0) {
         const rangeRows = volRanges.map((r: any) => ({
           price_list_item_id: priceListItemId,
-          start_quantity: r.start_quantity ?? 1,
-          end_quantity: r.end_quantity ?? null,
-          rate: r.custom_rate ?? r.rate ?? 0,
+          start_quantity: r.start_quantity ?? r.startQuantity ?? 1,
+          end_quantity: r.end_quantity ?? r.endQuantity ?? null,
+          rate: r.custom_rate ?? r.rate ?? r.customRate ?? 0,
         }));
         const { error: rangeErr } = await sb
           .from("price_list_volume_ranges")
@@ -370,25 +393,147 @@ export class PriceListController {
   private async saveBranchAssignments(
     sb: ReturnType<SupabaseService["getClient"]>,
     priceListId: string,
-    branchEntityIds: string[] = [],
+    branchNamesOrIds: string[] = [],
   ) {
+    const fs = require("fs");
+    const path = require("path");
+    const logDir = path.join(process.cwd(), "logs");
+    const logPath = path.join(logDir, "branch_assignments_debug.log");
+
+    try {
+      if (!fs.existsSync(logDir)) {
+        fs.mkdirSync(logDir, { recursive: true });
+      }
+    } catch (e) {
+      console.error("Failed to create log dir", e);
+    }
+
+    const log = (msg: string) => {
+      try {
+        fs.appendFileSync(logPath, `[${new Date().toISOString()}] ${msg}\n`);
+      } catch (e) {
+        console.error("Failed to write to log", e);
+      }
+    };
+
+    log(`saveBranchAssignments called with priceListId: ${priceListId}, branchNamesOrIds: ${JSON.stringify(branchNamesOrIds)}`);
+
     const { error: deleteErr } = await sb
       .from("branch_price_list_assignments")
       .delete()
       .eq("price_list_id", priceListId);
-    if (deleteErr) throw deleteErr;
+    if (deleteErr) {
+      log(`Delete existing assignments error: ${deleteErr.message}`);
+      throw deleteErr;
+    }
 
-    if (branchEntityIds.length === 0) return;
+    if (branchNamesOrIds.length === 0) {
+      log("No branchNamesOrIds provided, returning.");
+      return;
+    }
 
-    const rows = Array.from(new Set(branchEntityIds)).map((branchEntityId) => ({
-      price_list_id: priceListId,
-      branch_entity_id: branchEntityId,
-    }));
+    const uniqueList = Array.from(new Set(branchNamesOrIds.map(x => x.trim()))).filter(x => x.length > 0);
+    if (uniqueList.length === 0) {
+      log("uniqueList is empty after trim, returning.");
+      return;
+    }
+
+    // Fetch all branch entities from organisation_branch_master robustly
+    const { data: masterBranches, error: fetchMasterErr } = await sb
+      .from("organisation_branch_master")
+      .select("id, name, type, ref_id");
+
+    if (fetchMasterErr) {
+      log(`Fetch organisation_branch_master error: ${fetchMasterErr.message}`);
+      throw fetchMasterErr;
+    }
+
+    // Fetch all branch details from branches table to resolve local names
+    const { data: realBranches, error: fetchRealErr } = await sb
+      .from("branches")
+      .select("id, name");
+
+    if (fetchRealErr) {
+      log(`Fetch branches error: ${fetchRealErr.message}`);
+      throw fetchRealErr;
+    }
+
+    log(`Fetched master branches: ${JSON.stringify(masterBranches)}`);
+    log(`Fetched real branches: ${JSON.stringify(realBranches)}`);
+
+    const rows = [];
+    for (const nameOrId of uniqueList) {
+      // 1. Try to find a match in the branches table (by name or by id)
+      const branchMatch = (realBranches ?? []).find(
+        (b) =>
+          b.id === nameOrId ||
+          (b.name && b.name.trim().toLowerCase() === nameOrId.toLowerCase()) ||
+          (b.name && b.name.trim().toLowerCase().includes(nameOrId.toLowerCase())) ||
+          (b.name && nameOrId.toLowerCase().includes(b.name.trim().toLowerCase()))
+      );
+
+      if (branchMatch) {
+        // Find corresponding master branch entity
+        const masterMatch = (masterBranches ?? []).find(
+          (m) => m.ref_id === branchMatch.id
+        );
+
+        log(`Matched "${nameOrId}" to branch: name="${branchMatch.name}", branches.id="${branchMatch.id}", master.id="${masterMatch?.id ?? 'none'}"`);
+
+        rows.push({
+          price_list_id: priceListId,
+          branch_entity_id: masterMatch ? masterMatch.id : branchMatch.id,
+          branch_id: branchMatch.id,
+        });
+      } else {
+        // 2. Try to find match in organisation_branch_master as fallback
+        const masterMatch = (masterBranches ?? []).find(
+          (b) =>
+            b.id === nameOrId ||
+            b.ref_id === nameOrId ||
+            (b.name && b.name.trim().toLowerCase() === nameOrId.toLowerCase())
+        );
+
+        if (masterMatch) {
+          log(`Matched "${nameOrId}" via master fallback: id="${masterMatch.id}", ref_id="${masterMatch.ref_id}"`);
+          rows.push({
+            price_list_id: priceListId,
+            branch_entity_id: masterMatch.id,
+            branch_id: masterMatch.ref_id || masterMatch.id,
+          });
+        } else {
+          // 3. Fallback for UUID
+          const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(nameOrId);
+          if (isUuid) {
+            log(`"${nameOrId}" is valid UUID, using fallback.`);
+            rows.push({
+              price_list_id: priceListId,
+              branch_entity_id: nameOrId,
+              branch_id: nameOrId,
+            });
+          } else {
+            log(`"${nameOrId}" not resolved, skipped.`);
+          }
+        }
+      }
+    }
+
+    if (rows.length === 0) {
+      log("No resolved rows to insert, returning.");
+      return;
+    }
+
+    log(`Inserting rows into branch_price_list_assignments: ${JSON.stringify(rows)}`);
 
     const { error: insertErr } = await sb
       .from("branch_price_list_assignments")
       .insert(rows);
-    if (insertErr) throw insertErr;
+    if (insertErr) {
+      log(`Insert assignments error: ${insertErr.message}`);
+      throw insertErr;
+    }
+
+    log("Successfully saved branch assignments.");
   }
 
   private async loadBranchAssignments(
@@ -498,7 +643,7 @@ export class PriceListController {
   @Post()
   async create(@Body() body: any, @Tenant() tenant: TenantContext) {
     try {
-      this.assertWriteAllowed(tenant);
+      await this.assertWriteAllowed(tenant, body);
       const entityId = this.getTenantEntityId(tenant);
       const headerPayload = this.buildHeaderPayload(body, entityId);
       const sb = this.supabaseService.getClient();
@@ -535,7 +680,7 @@ export class PriceListController {
     @Tenant() tenant: TenantContext,
   ) {
     try {
-      this.assertWriteAllowed(tenant);
+      await this.assertWriteAllowed(tenant, body, id);
       const entityId = this.getTenantEntityId(tenant);
       const sb = this.supabaseService.getClient();
       const { data: existing, error: existingErr } = await sb
@@ -579,7 +724,7 @@ export class PriceListController {
 
   @Delete(":id")
   async remove(@Param("id") id: string, @Tenant() tenant: TenantContext) {
-    this.assertWriteAllowed(tenant);
+    await this.assertWriteAllowed(tenant, null, id);
     const entityId = this.getTenantEntityId(tenant);
     const { error } = await this.supabaseService
       .getClient()
@@ -594,7 +739,7 @@ export class PriceListController {
 
   @Patch(":id/deactivate")
   async deactivate(@Param("id") id: string, @Tenant() tenant: TenantContext) {
-    this.assertWriteAllowed(tenant);
+    await this.assertWriteAllowed(tenant, null, id);
     const entityId = this.getTenantEntityId(tenant);
     const { data, error } = await this.supabaseService
       .getClient()

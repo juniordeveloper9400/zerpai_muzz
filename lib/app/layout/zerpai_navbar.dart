@@ -6,6 +6,7 @@ import 'package:go_router/go_router.dart';
 import 'package:web/web.dart' as web;
 
 import 'package:flutter/material.dart';
+import 'package:dio/dio.dart';
 import 'package:zerpai_erp/core/theme/app_theme.dart';
 import 'package:zerpai_erp/app/navigation/search_registry.dart';
 import 'package:zerpai_erp/app/navigation/sidebar_builder.dart';
@@ -15,6 +16,7 @@ import 'package:zerpai_erp/shared/services/recent_history_service.dart';
 import 'package:zerpai_erp/modules/pricelists/pricelist/models/pricelist_model.dart';
 import 'package:zerpai_erp/modules/auth/controller/auth_controller.dart';
 import 'package:zerpai_erp/modules/auth/models/user_model.dart';
+import 'package:zerpai_erp/core/auth/platform_admin_override.dart';
 import 'package:zerpai_erp/core/providers/app_branding_provider.dart';
 import 'package:zerpai_erp/app/providers/org_settings_provider.dart';
 import 'package:zerpai_erp/core/services/api_client.dart';
@@ -40,6 +42,30 @@ class _LocationOption {
     required this.entityId,
     required this.label,
   });
+}
+
+bool _isBranchScopedSettingsUser(User? user) {
+  if (user == null) return false;
+  final role = user.role.trim().toLowerCase();
+  final activeTenantType = (user.activeTenantType ?? '').trim().toUpperCase();
+  return role == 'branch_admin' ||
+      role == 'data_entry' ||
+      activeTenantType == 'BRANCH' ||
+      user.accessibleBranchIds.isNotEmpty;
+}
+
+String? _resolveBranchProfileRoute(User? user) {
+  if (!_isBranchScopedSettingsUser(user)) return null;
+  final branchId =
+      ((user?.activeTenantType ?? '').trim().toUpperCase() == 'BRANCH'
+          ? user?.activeTenantId?.trim()
+          : null) ??
+      user?.defaultBusinessBranchId?.trim() ??
+      ((user?.accessibleBranchIds.isNotEmpty ?? false)
+          ? user!.accessibleBranchIds.first.trim()
+          : '');
+  if (branchId.isEmpty) return null;
+  return '/settings/branches/$branchId/profile';
 }
 
 class ZerpaiNavbar extends ConsumerStatefulWidget {
@@ -177,16 +203,29 @@ class _ZerpaiNavbarState extends ConsumerState<ZerpaiNavbar> {
       _locationLoading = true;
     });
 
-    final options = <_LocationOption>[
-      _LocationOption(
-        value: 'ORG:${user.orgId}',
-        tenantId: user.orgId,
-        tenantType: 'ORG',
-        routeSystemId: user.orgSystemId,
-        entityId: user.orgEntityId ?? '',
-        label: user.orgName.isNotEmpty ? user.orgName : 'Organization',
-      ),
-    ];
+    final role = user.role.trim().toLowerCase();
+    final isPrivilegedUser =
+        user.role.trim().toLowerCase() == 'admin' ||
+        isPlatformAdminOverride(user);
+    final isBranchScopedUser =
+        role == 'branch_admin' ||
+        ((user.activeTenantType ?? '').trim().toUpperCase() == 'BRANCH') ||
+        user.accessibleBranchIds.isNotEmpty;
+    final canShowOrgOption = isPrivilegedUser && !isBranchScopedUser;
+    final options = <_LocationOption>[];
+
+    if (canShowOrgOption) {
+      options.add(
+        _LocationOption(
+          value: 'ORG:${user.orgId}',
+          tenantId: user.orgId,
+          tenantType: 'ORG',
+          routeSystemId: user.orgSystemId,
+          entityId: user.orgEntityId ?? '',
+          label: user.orgName.isNotEmpty ? user.orgName : 'Organization',
+        ),
+      );
+    }
 
     try {
       final response = await ref
@@ -209,9 +248,7 @@ class _ZerpaiNavbarState extends ConsumerState<ZerpaiNavbar> {
           continue;
         }
 
-        if (user.role != 'admin' &&
-            user.accessibleBranchIds.isNotEmpty &&
-            !user.accessibleBranchIds.contains(branchId)) {
+        if (!isPrivilegedUser && !user.accessibleBranchIds.contains(branchId)) {
           continue;
         }
 
@@ -236,12 +273,86 @@ class _ZerpaiNavbarState extends ConsumerState<ZerpaiNavbar> {
           ),
         );
       }
+
+      // Fallback: branch-scoped users may have delayed/empty accessible list
+      // from profile hydration. Keep active/default branch selectable to avoid
+      // empty switcher and zero-context dashboard.
+      if (!isPrivilegedUser && options.isEmpty) {
+        final candidateBranchIds = <String>{
+          if ((user.activeTenantType ?? '').trim().toUpperCase() == 'BRANCH' &&
+              (user.activeTenantId ?? '').trim().isNotEmpty)
+            user.activeTenantId!.trim(),
+          if ((user.defaultBusinessBranchId ?? '').trim().isNotEmpty)
+            user.defaultBusinessBranchId!.trim(),
+        };
+
+        for (final raw in rows) {
+          final branch = Map<String, dynamic>.from(raw);
+          final branchId = (branch['id'] ?? '').toString().trim();
+          if (!candidateBranchIds.contains(branchId)) continue;
+          final branchSystemId = (branch['system_id'] ?? '').toString().trim();
+          final displayName = (branch['display_name'] ?? branch['name'] ?? '')
+              .toString()
+              .trim();
+          final entityId = (branch['entity_id'] ?? '').toString().trim();
+          if (branchSystemId.isEmpty) continue;
+          options.add(
+            _LocationOption(
+              value: 'BRANCH:$branchId',
+              tenantId: branchId,
+              tenantType: 'BRANCH',
+              routeSystemId: branchSystemId,
+              entityId: entityId,
+              label: displayName.isNotEmpty ? displayName : branchSystemId,
+            ),
+          );
+        }
+      }
     } catch (_) {
       // Fallback to org-only option.
     }
 
     if (!mounted) {
       return;
+    }
+
+    if (options.isEmpty) {
+      final fallbackTenantType = (user.activeTenantType ?? '')
+          .trim()
+          .toUpperCase();
+      final fallbackTenantId = (user.activeTenantId ?? '').trim();
+      final fallbackRouteSystemId =
+          (user.activeTenantRouteSystemId ?? '').trim().isNotEmpty
+          ? user.activeTenantRouteSystemId!.trim()
+          : (user.routeSystemId.trim().isNotEmpty
+                ? user.routeSystemId.trim()
+                : user.orgSystemId.trim());
+      final fallbackEntityId = (user.activeEntityId ?? '').trim().isNotEmpty
+          ? user.activeEntityId!.trim()
+          : (user.orgEntityId ?? '').trim();
+
+      final allowOrgFallback = fallbackTenantType == 'ORG'
+          ? canShowOrgOption
+          : true;
+      if (allowOrgFallback &&
+          (fallbackTenantType == 'ORG' || fallbackTenantType == 'BRANCH') &&
+          fallbackTenantId.isNotEmpty &&
+          fallbackRouteSystemId.isNotEmpty) {
+        options.add(
+          _LocationOption(
+            value: '$fallbackTenantType:$fallbackTenantId',
+            tenantId: fallbackTenantId,
+            tenantType: fallbackTenantType,
+            routeSystemId: fallbackRouteSystemId,
+            entityId: fallbackEntityId,
+            label: fallbackTenantType == 'BRANCH'
+                ? (fallbackRouteSystemId)
+                : (user.orgName.isNotEmpty
+                      ? user.orgName
+                      : fallbackRouteSystemId),
+          ),
+        );
+      }
     }
 
     final savedValue =
@@ -251,14 +362,43 @@ class _ZerpaiNavbarState extends ConsumerState<ZerpaiNavbar> {
     final hasSaved =
         savedValue != null &&
         options.any((option) => option.value == savedValue);
+    final selectedValue = hasSaved
+        ? savedValue
+        : (options.isNotEmpty ? options.first.value : null);
+    _LocationOption? selectedOption;
+    if (selectedValue != null) {
+      for (final option in options) {
+        if (option.value == selectedValue) {
+          selectedOption = option;
+          break;
+        }
+      }
+    }
 
     setState(() {
       _locationOptions = options;
-      _selectedLocationValue = hasSaved
-          ? savedValue
-          : (options.isNotEmpty ? options.first.value : null);
+      _selectedLocationValue = selectedValue;
       _locationLoading = false;
     });
+
+    // Self-heal stale route system ids after login/profile hydration.
+    // This keeps URL/profile system id aligned with selected branch system id.
+    if (selectedOption != null &&
+        selectedOption.routeSystemId.trim().isNotEmpty &&
+        (selectedOption.routeSystemId.trim() !=
+                (user.activeTenantRouteSystemId ?? '').trim() ||
+            selectedOption.entityId.trim().isNotEmpty &&
+                selectedOption.entityId.trim() !=
+                    (user.activeEntityId ?? '').trim())) {
+      await ref
+          .read(authControllerProvider.notifier)
+          .setActiveTenant(
+            id: selectedOption.tenantId,
+            type: selectedOption.tenantType,
+            routeSystemId: selectedOption.routeSystemId,
+            entityId: selectedOption.entityId,
+          );
+    }
   }
 
   Future<void> _onLocationChanged(String? value, BuildContext context) async {
@@ -274,16 +414,10 @@ class _ZerpaiNavbarState extends ConsumerState<ZerpaiNavbar> {
     final option = selected.first;
 
     // Persist default branch to DB (fire-and-forget, non-blocking)
-    if (option.entityId.isNotEmpty) {
+    if (option.tenantType == 'BRANCH' && option.tenantId.isNotEmpty) {
       final user = ref.read(authUserProvider);
       if (user != null) {
-        final apiClient = ref.read(apiClientProvider);
-        unawaited(
-          apiClient.patch(
-            '/users/${user.id}/default-branch',
-            data: {'entity_id': option.entityId},
-          ),
-        );
+        unawaited(_persistDefaultBranch(user.id, option.tenantId));
       }
     }
 
@@ -338,10 +472,61 @@ class _ZerpaiNavbarState extends ConsumerState<ZerpaiNavbar> {
     }
   }
 
+  Future<void> _persistDefaultBranch(String userId, String entityId) async {
+    if (userId.trim().isEmpty || entityId.trim().isEmpty) {
+      return;
+    }
+    try {
+      final apiClient = ref.read(apiClientProvider);
+      await apiClient.patch(
+        '/users/$userId/default-branch',
+        data: {'entity_id': entityId},
+      );
+    } on DioException catch (e) {
+      // Best-effort persistence only: never break tenant switch UX.
+      // Backend can return envelope-level errors with HTTP 200/4xx while auth
+      // refresh is in-flight; swallow and retry naturally on later switches.
+      if (kDebugMode) {
+        final status = e.response?.statusCode;
+        debugPrint(
+          '⚠️ default-branch persist skipped '
+          '(status=${status ?? 'n/a'}): ${e.message}',
+        );
+      }
+      return;
+    } catch (_) {
+      // Keep switch flow resilient; persistence retries on next switch/session.
+      return;
+    }
+  }
+
   Future<void> _handleSignOut(BuildContext context) async {
     await ref.read(authControllerProvider.notifier).logout();
     if (!mounted) return;
     context.go(AppRoutes.authLogin);
+  }
+
+  String _effectiveProfileSystemId(User? currentUser) {
+    final selectedValue = _selectedLocationValue;
+    if (selectedValue != null && selectedValue.isNotEmpty) {
+      for (final option in _locationOptions) {
+        if (option.value == selectedValue &&
+            option.routeSystemId.trim().isNotEmpty) {
+          return option.routeSystemId.trim();
+        }
+      }
+    }
+
+    final active = (currentUser?.activeTenantRouteSystemId ?? '').trim();
+    if (active.isNotEmpty) return active;
+
+    final route = (currentUser?.routeSystemId ?? '').trim();
+    if (route.isNotEmpty) return route;
+
+    final org = (currentUser?.orgSystemId ?? '').trim();
+    if (org.isNotEmpty) return org;
+
+    return '-';
   }
 
   void _syncSearchContext(String currentPath) {
@@ -441,9 +626,17 @@ class _ZerpaiNavbarState extends ConsumerState<ZerpaiNavbar> {
               : currentUser?.role == 'admin'
               ? 'Admin'
               : 'User');
-    final currentPath = GoRouterState.of(
-      context,
-    ).uri.path.replaceFirst(RegExp(r'^/\d{10,20}'), '');
+    final profileSystemId = _effectiveProfileSystemId(currentUser);
+    String pathStr = '';
+    try {
+      pathStr = GoRouterState.of(context).uri.path;
+    } catch (_) {
+      pathStr = GoRouter.of(context).routeInformationProvider.value.uri.path;
+    }
+    final currentPath = pathStr.replaceFirst(RegExp(r'^/\d{10,20}'), '');
+    final hideSearch =
+        currentPath.startsWith('/purchases/bills') ||
+        currentPath.startsWith('/purchases/purchase-orders');
     final isSettingsRoute =
         currentPath == AppRoutes.settings ||
         currentPath.startsWith('${AppRoutes.settings}/');
@@ -461,624 +654,728 @@ class _ZerpaiNavbarState extends ConsumerState<ZerpaiNavbar> {
         color: Colors.white,
         border: Border(bottom: BorderSide(color: Colors.grey.shade200)),
       ),
-      child: Row(
-        children: [
-          if (!isSettingsRoute) ...[
-            MenuAnchor(
-              builder: (context, controller, child) {
-                return IconButton(
-                  icon: const Icon(Icons.history, color: Colors.grey),
-                  onPressed: () {
-                    if (controller.isOpen) {
-                      controller.close();
-                    } else {
-                      controller.open();
-                    }
-                  },
-                  tooltip: 'Recent Items',
-                );
-              },
-              menuChildren: [
-                if (recentItems.isEmpty)
-                  const Padding(
-                    padding: EdgeInsets.all(16.0),
-                    child: Text(
-                      'No recent items',
-                      style: TextStyle(fontSize: 13, color: Colors.grey),
-                    ),
-                  )
-                else
-                  ...recentItems.map(
-                    (item) => MenuItemButton(
+      child: LayoutBuilder(
+        builder: (context, navbarConstraints) {
+          final navbarWidth = navbarConstraints.maxWidth;
+          final isCompactNavbar = navbarWidth < 900;
+          final isVeryCompactNavbar = navbarWidth < 640;
+          final isUltraCompactNavbar = navbarWidth < 520;
+          final searchMaxWidth = isUltraCompactNavbar
+              ? 140.0
+              : isVeryCompactNavbar
+              ? 180.0
+              : isCompactNavbar
+              ? 220.0
+              : 280.0;
+          final searchMinWidth = isUltraCompactNavbar ? 44.0 : 120.0;
+          final sectionGap = isUltraCompactNavbar ? 8.0 : 16.0;
+          final iconGap = isCompactNavbar ? 8.0 : 12.0;
+
+          return Row(
+            children: [
+              if (!isSettingsRoute && !hideSearch) ...[
+                MenuAnchor(
+                  builder: (context, controller, child) {
+                    return IconButton(
+                      icon: const Icon(Icons.history, color: Colors.grey),
                       onPressed: () {
-                        if (item.extraData != null) {
-                          if (item.type == 'Price List') {
-                            context.push(
-                              item.route,
-                              extra: PriceList.fromJson(item.extraData),
-                            );
-                          } else {
-                            context.push(item.route, extra: item.extraData);
-                          }
+                        if (controller.isOpen) {
+                          controller.close();
                         } else {
-                          context.push(item.route);
+                          controller.open();
                         }
                       },
-                      leadingIcon: Icon(
-                        _getIconForType(item.type),
-                        size: 18,
-                        color: AppTheme.primaryBlue,
-                      ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            item.title,
-                            style: const TextStyle(
-                              fontSize: 13,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                          Text(
-                            item.type,
-                            style: const TextStyle(
-                              fontSize: 11,
-                              color: AppTheme.textSecondary,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-              ],
-              style: MenuStyle(
-                backgroundColor: WidgetStateProperty.all(Colors.white),
-                surfaceTintColor: WidgetStateProperty.all(Colors.white),
-                elevation: WidgetStateProperty.all(4),
-                side: WidgetStateProperty.all(
-                  const BorderSide(color: AppTheme.borderColor),
-                ),
-                maximumSize: WidgetStateProperty.all(const Size(400, 400)),
-              ),
-            ),
-            const SizedBox(width: 8),
-            Expanded(
-              child: Container(
-                height: 36,
-                constraints: const BoxConstraints(maxWidth: 280, minWidth: 120),
-                decoration: BoxDecoration(
-                  color: AppTheme.bgLight,
-                  borderRadius: BorderRadius.circular(4),
-                  border: Border.all(
-                    color: AppTheme.primaryBlue.withValues(alpha: 0.3),
-                  ),
-                ),
-                child: LayoutBuilder(
-                  builder: (context, constraints) {
-                    if (constraints.maxWidth < 40) {
-                      return const SizedBox.shrink();
-                    }
-                    final isUltraCompact = constraints.maxWidth < 96;
-                    return Row(
-                      children: [
-                        MenuAnchor(
-                          builder: (context, controller, child) {
-                            return InkWell(
-                              onTap: () {
-                                if (controller.isOpen) {
-                                  controller.close();
-                                } else {
-                                  controller.open();
-                                }
-                              },
-                              child: Padding(
-                                padding: EdgeInsets.symmetric(
-                                  horizontal: isUltraCompact ? 4.0 : 8.0,
-                                ),
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    const Icon(
-                                      Icons.search,
-                                      size: 20,
-                                      color: Colors.black54,
-                                    ),
-                                    const SizedBox(width: 2),
-                                    Icon(
-                                      controller.isOpen
-                                          ? Icons.keyboard_arrow_up
-                                          : Icons.keyboard_arrow_down,
-                                      size: 16,
-                                      color: Colors.blue,
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            );
+                      tooltip: 'Recent Items',
+                    );
+                  },
+                  menuChildren: [
+                    if (recentItems.isEmpty)
+                      const Padding(
+                        padding: EdgeInsets.all(16.0),
+                        child: Text(
+                          'No recent items',
+                          style: TextStyle(fontSize: 13, color: Colors.grey),
+                        ),
+                      )
+                    else
+                      ...recentItems.map(
+                        (item) => MenuItemButton(
+                          onPressed: () {
+                            if (item.extraData != null) {
+                              if (item.type == 'Price List') {
+                                context.push(
+                                  item.route,
+                                  extra: PriceList.fromJson(item.extraData),
+                                );
+                              } else {
+                                context.push(item.route, extra: item.extraData);
+                              }
+                            } else {
+                              context.push(item.route);
+                            }
                           },
-                          menuChildren: [
-                            SizedBox(
-                              height: 300,
-                              width: 220,
-                              child: SingleChildScrollView(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    ...visibleSearchCategories.map(
-                                      (category) => MenuItemButton(
-                                        style: MenuItemButton.styleFrom(
-                                          backgroundColor:
-                                              _selectedCategory == category
-                                              ? AppTheme.primaryBlue
-                                              : null,
-                                          foregroundColor:
-                                              _selectedCategory == category
-                                              ? Colors.white
-                                              : AppTheme.textPrimary,
-                                        ),
-                                        onPressed: () =>
-                                            _updatePlaceholder(category),
-                                        child: Container(
-                                          width: 180,
-                                          padding: const EdgeInsets.symmetric(
-                                            vertical: 2,
-                                          ),
-                                          child: Row(
-                                            mainAxisAlignment:
-                                                MainAxisAlignment.spaceBetween,
-                                            children: [
-                                              Text(
-                                                category,
-                                                style: TextStyle(
-                                                  fontSize: 13,
-                                                  fontWeight:
-                                                      _selectedCategory ==
-                                                          category
-                                                      ? FontWeight.w600
-                                                      : FontWeight.normal,
-                                                ),
-                                              ),
-                                              if (_selectedCategory == category)
-                                                const Icon(
-                                                  Icons.check,
-                                                  size: 14,
-                                                  color: Colors.white,
-                                                ),
-                                            ],
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-                                    const Divider(),
-                                    MenuItemButton(
-                                      onPressed: () {},
-                                      leadingIcon: const Icon(
-                                        Icons.search,
-                                        size: 16,
-                                        color: AppTheme.primaryBlue,
-                                      ),
-                                      trailingIcon: Container(
-                                        padding: const EdgeInsets.symmetric(
-                                          horizontal: 4,
-                                          vertical: 2,
-                                        ),
-                                        decoration: BoxDecoration(
-                                          color: AppTheme.bgLight,
-                                          borderRadius: BorderRadius.circular(
-                                            4,
-                                          ),
-                                        ),
-                                        child: const Text(
-                                          'Alt + /',
-                                          style: TextStyle(
-                                            fontSize: 10,
-                                            color: AppTheme.textSecondary,
-                                          ),
-                                        ),
-                                      ),
-                                      child: const Text(
-                                        'Advanced Search',
-                                        style: TextStyle(fontSize: 13),
-                                      ),
-                                    ),
-                                    MenuItemButton(
-                                      onPressed: () {},
-                                      leadingIcon: const Icon(
-                                        Icons.search_outlined,
-                                        size: 16,
-                                        color: AppTheme.primaryBlue,
-                                      ),
-                                      trailingIcon: Container(
-                                        padding: const EdgeInsets.symmetric(
-                                          horizontal: 4,
-                                          vertical: 2,
-                                        ),
-                                        decoration: BoxDecoration(
-                                          color: AppTheme.bgLight,
-                                          borderRadius: BorderRadius.circular(
-                                            4,
-                                          ),
-                                        ),
-                                        child: const Text(
-                                          'Ctrl + /',
-                                          style: TextStyle(
-                                            fontSize: 10,
-                                            color: AppTheme.textSecondary,
-                                          ),
-                                        ),
-                                      ),
-                                      child: const Text(
-                                        'Search across Zerpai',
-                                        style: TextStyle(fontSize: 13),
-                                      ),
-                                    ),
-                                  ],
+                          leadingIcon: Icon(
+                            _getIconForType(item.type),
+                            size: 18,
+                            color: AppTheme.primaryBlue,
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                item.title,
+                                style: const TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w600,
                                 ),
                               ),
-                            ),
-                          ],
-                          style: MenuStyle(
-                            backgroundColor: WidgetStateProperty.all(
-                              Colors.white,
-                            ),
-                            surfaceTintColor: WidgetStateProperty.all(
-                              Colors.white,
-                            ),
-                            elevation: WidgetStateProperty.all(4),
-                            side: WidgetStateProperty.all(
-                              const BorderSide(color: AppTheme.borderColor),
-                            ),
-                            maximumSize: WidgetStateProperty.all(
-                              const Size(400, 400),
-                            ),
+                              Text(
+                                item.type,
+                                style: const TextStyle(
+                                  fontSize: 11,
+                                  color: AppTheme.textSecondary,
+                                ),
+                              ),
+                            ],
                           ),
                         ),
-                        if (!isUltraCompact) ...[
-                          Container(
-                            width: 1,
-                            height: 20,
-                            color: Colors.grey.shade300,
-                            margin: const EdgeInsets.only(right: 8),
-                          ),
-                          Expanded(
-                            child: TextField(
-                              focusNode: ZerpaiNavbar.globalSearchFocusNode,
-                              onSubmitted: (value) {
-                                if (value.trim().isEmpty) return;
-                                final route =
-                                    _categoryRoutes[_selectedCategory];
-                                if (route != null) {
-                                  context.go(
-                                    Uri(
-                                      path: route,
-                                      queryParameters: {'q': value.trim()},
-                                    ).toString(),
-                                  );
-                                }
-                                FocusScope.of(context).unfocus();
+                      ),
+                  ],
+                  style: MenuStyle(
+                    backgroundColor: WidgetStateProperty.all(Colors.white),
+                    surfaceTintColor: WidgetStateProperty.all(Colors.white),
+                    elevation: WidgetStateProperty.all(4),
+                    side: WidgetStateProperty.all(
+                      const BorderSide(color: AppTheme.borderColor),
+                    ),
+                    maximumSize: WidgetStateProperty.all(const Size(400, 400)),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Container(
+                    height: 36,
+                    constraints: BoxConstraints(
+                      maxWidth: searchMaxWidth,
+                      minWidth: searchMinWidth,
+                    ),
+                    decoration: BoxDecoration(
+                      color: AppTheme.bgLight,
+                      borderRadius: BorderRadius.circular(4),
+                      border: Border.all(
+                        color: AppTheme.primaryBlue.withValues(alpha: 0.3),
+                      ),
+                    ),
+                    child: LayoutBuilder(
+                      builder: (context, constraints) {
+                        if (constraints.maxWidth < 40) {
+                          return const SizedBox.shrink();
+                        }
+                        final isUltraCompact = constraints.maxWidth < 96;
+                        return Row(
+                          children: [
+                            MenuAnchor(
+                              builder: (context, controller, child) {
+                                return InkWell(
+                                  onTap: () {
+                                    if (controller.isOpen) {
+                                      controller.close();
+                                    } else {
+                                      controller.open();
+                                    }
+                                  },
+                                  child: Padding(
+                                    padding: EdgeInsets.symmetric(
+                                      horizontal: isUltraCompact ? 4.0 : 8.0,
+                                    ),
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        const Icon(
+                                          Icons.search,
+                                          size: 20,
+                                          color: Colors.black54,
+                                        ),
+                                        const SizedBox(width: 2),
+                                        Icon(
+                                          controller.isOpen
+                                              ? Icons.keyboard_arrow_up
+                                              : Icons.keyboard_arrow_down,
+                                          size: 16,
+                                          color: Colors.blue,
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                );
                               },
-                              textInputAction: TextInputAction.search,
-                              decoration: InputDecoration(
-                                hintText: _searchPlaceholder,
-                                border: InputBorder.none,
-                                isDense: true,
-                                contentPadding: EdgeInsets.zero,
-                                hintStyle: const TextStyle(
-                                  fontSize: 13,
-                                  color: Colors.black45,
+                              menuChildren: [
+                                SizedBox(
+                                  height: 300,
+                                  width: 220,
+                                  child: SingleChildScrollView(
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        ...visibleSearchCategories.map(
+                                          (category) => MenuItemButton(
+                                            style: MenuItemButton.styleFrom(
+                                              backgroundColor:
+                                                  _selectedCategory == category
+                                                  ? AppTheme.primaryBlue
+                                                  : null,
+                                              foregroundColor:
+                                                  _selectedCategory == category
+                                                  ? Colors.white
+                                                  : AppTheme.textPrimary,
+                                            ),
+                                            onPressed: () =>
+                                                _updatePlaceholder(category),
+                                            child: Container(
+                                              width: 180,
+                                              padding:
+                                                  const EdgeInsets.symmetric(
+                                                    vertical: 2,
+                                                  ),
+                                              child: Row(
+                                                mainAxisAlignment:
+                                                    MainAxisAlignment
+                                                        .spaceBetween,
+                                                children: [
+                                                  Text(
+                                                    category,
+                                                    style: TextStyle(
+                                                      fontSize: 13,
+                                                      fontWeight:
+                                                          _selectedCategory ==
+                                                              category
+                                                          ? FontWeight.w600
+                                                          : FontWeight.normal,
+                                                    ),
+                                                  ),
+                                                  if (_selectedCategory ==
+                                                      category)
+                                                    const Icon(
+                                                      Icons.check,
+                                                      size: 14,
+                                                      color: Colors.white,
+                                                    ),
+                                                ],
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                        const Divider(),
+                                        MenuItemButton(
+                                          onPressed: () {},
+                                          leadingIcon: const Icon(
+                                            Icons.search,
+                                            size: 16,
+                                            color: AppTheme.primaryBlue,
+                                          ),
+                                          trailingIcon: Container(
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: 4,
+                                              vertical: 2,
+                                            ),
+                                            decoration: BoxDecoration(
+                                              color: AppTheme.bgLight,
+                                              borderRadius:
+                                                  BorderRadius.circular(4),
+                                            ),
+                                            child: const Text(
+                                              'Alt + /',
+                                              style: TextStyle(
+                                                fontSize: 10,
+                                                color: AppTheme.textSecondary,
+                                              ),
+                                            ),
+                                          ),
+                                          child: const Text(
+                                            'Advanced Search',
+                                            style: TextStyle(fontSize: 13),
+                                          ),
+                                        ),
+                                        MenuItemButton(
+                                          onPressed: () {},
+                                          leadingIcon: const Icon(
+                                            Icons.search_outlined,
+                                            size: 16,
+                                            color: AppTheme.primaryBlue,
+                                          ),
+                                          trailingIcon: Container(
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: 4,
+                                              vertical: 2,
+                                            ),
+                                            decoration: BoxDecoration(
+                                              color: AppTheme.bgLight,
+                                              borderRadius:
+                                                  BorderRadius.circular(4),
+                                            ),
+                                            child: const Text(
+                                              'Ctrl + /',
+                                              style: TextStyle(
+                                                fontSize: 10,
+                                                color: AppTheme.textSecondary,
+                                              ),
+                                            ),
+                                          ),
+                                          child: const Text(
+                                            'Search across Zerpai',
+                                            style: TextStyle(fontSize: 13),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              ],
+                              style: MenuStyle(
+                                backgroundColor: WidgetStateProperty.all(
+                                  Colors.white,
+                                ),
+                                surfaceTintColor: WidgetStateProperty.all(
+                                  Colors.white,
+                                ),
+                                elevation: WidgetStateProperty.all(4),
+                                side: WidgetStateProperty.all(
+                                  const BorderSide(color: AppTheme.borderColor),
+                                ),
+                                maximumSize: WidgetStateProperty.all(
+                                  const Size(400, 400),
                                 ),
                               ),
-                              style: const TextStyle(fontSize: 13),
                             ),
-                          ),
-                        ],
-                      ],
-                    );
-                  },
-                ),
-              ),
-            ),
-          ],
-
-          const Spacer(),
-
-          // Right Actions Section - Fixed Layout
-          Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              // PWA Install Button
-              if (_canInstall)
-                Padding(
-                  padding: const EdgeInsets.only(right: 12),
-                  child: TextButton.icon(
-                    onPressed: _installApp,
-                    icon: const Icon(Icons.download, size: 16),
-                    label: const Text('Install App'),
-                    style: TextButton.styleFrom(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 12,
-                        vertical: 6,
-                      ),
-                      backgroundColor:
-                          AppTheme.infoBg, // Migrated from 0xFFEFF6FF
+                            if (!isUltraCompact) ...[
+                              Container(
+                                width: 1,
+                                height: 20,
+                                color: Colors.grey.shade300,
+                                margin: const EdgeInsets.only(right: 8),
+                              ),
+                              Expanded(
+                                child: TextField(
+                                  focusNode: ZerpaiNavbar.globalSearchFocusNode,
+                                  onSubmitted: (value) {
+                                    if (value.trim().isEmpty) return;
+                                    final route =
+                                        _categoryRoutes[_selectedCategory];
+                                    if (route != null) {
+                                      context.go(
+                                        Uri(
+                                          path: route,
+                                          queryParameters: {'q': value.trim()},
+                                        ).toString(),
+                                      );
+                                    }
+                                    FocusScope.of(context).unfocus();
+                                  },
+                                  textInputAction: TextInputAction.search,
+                                  decoration: InputDecoration(
+                                    hintText: _searchPlaceholder,
+                                    border: InputBorder.none,
+                                    isDense: true,
+                                    contentPadding: EdgeInsets.zero,
+                                    hintStyle: const TextStyle(
+                                      fontSize: 13,
+                                      color: Colors.black45,
+                                    ),
+                                  ),
+                                  style: const TextStyle(fontSize: 13),
+                                ),
+                              ),
+                            ],
+                          ],
+                        );
+                      },
                     ),
                   ),
                 ),
+              ],
 
-              // Upgrade Button
-              TextButton(
-                onPressed: () {},
-                style: TextButton.styleFrom(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 6,
-                  ),
-                  minimumSize: Size.zero,
-                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                ),
-                child: const Text(
-                  'Upgrade',
-                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w500),
-                ),
-              ),
+              if (!isUltraCompactNavbar) const Spacer(),
+              if (isUltraCompactNavbar) const SizedBox(width: 8),
 
-              Container(
-                width: 1,
-                height: 24,
-                color: Colors.grey.shade300,
-                margin: const EdgeInsets.symmetric(horizontal: 12),
-              ),
-
-              // Org Switcher - Fixed width to prevent overflow
-              ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 160),
-                child: FormDropdown<String>(
-                  height: 32,
-                  padding: const EdgeInsets.symmetric(horizontal: 8),
-                  value: _selectedLocationValue,
-                  items: _locationOptions
-                      .map((option) => option.value)
-                      .toList(),
-                  displayStringForValue: (value) {
-                    final option = _locationOptions.firstWhere(
-                      (item) => item.value == value,
-                      orElse: () => const _LocationOption(
-                        value: '',
-                        tenantId: '',
-                        tenantType: '',
-                        routeSystemId: '',
-                        entityId: '',
-                        label: '',
+              // Right Actions Section - Fixed Layout
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  // PWA Install Button
+                  if (_canInstall && !isCompactNavbar)
+                    Padding(
+                      padding: const EdgeInsets.only(right: 12),
+                      child: TextButton.icon(
+                        onPressed: _installApp,
+                        icon: const Icon(Icons.download, size: 16),
+                        label: const Text('Install App'),
+                        style: TextButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 6,
+                          ),
+                          backgroundColor:
+                              AppTheme.infoBg, // Migrated from 0xFFEFF6FF
+                        ),
                       ),
-                    );
-                    if (option.value.isNotEmpty) {
-                      return option.label;
-                    }
-                    return value;
-                  },
-                  hint: _locationLoading ? 'Loading...' : 'Select Location',
-                  onChanged: (value) {
-                    if (_locationLoading) {
-                      return;
-                    }
-                    _onLocationChanged(value, context);
-                  },
-                ),
-              ),
-            ],
-          ),
+                    ),
 
-          const SizedBox(width: 16),
+                  // Upgrade Button
+                  if (!isCompactNavbar)
+                    TextButton(
+                      onPressed: () {},
+                      style: TextButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 6,
+                        ),
+                        minimumSize: Size.zero,
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      ),
+                      child: const Text(
+                        'Upgrade',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                    ),
 
-          // Quick Add Button (Green Plus)
-          MenuAnchor(
-            builder: (context, controller, child) {
-              return Container(
-                height: 32,
-                width: 32,
-                decoration: BoxDecoration(
-                  color: ref.watch(appBrandingProvider).accentColor,
-                  borderRadius: BorderRadius.circular(4),
-                ),
-                child: IconButton(
-                  padding: EdgeInsets.zero,
-                  icon: const Icon(Icons.add, color: Colors.white, size: 20),
-                  onPressed: () {
-                    if (controller.isOpen) {
-                      controller.close();
-                    } else {
-                      controller.open();
-                    }
-                  },
-                  tooltip: 'Quick Create',
-                ),
-              );
-            },
-            menuChildren: [
-              const MenuItemButton(
-                onPressed: null,
-                child: Text(
-                  'SALES',
-                  style: TextStyle(
-                    fontSize: 11,
-                    fontWeight: FontWeight.bold,
-                    color: AppTheme.textMuted,
-                  ),
-                ),
-              ),
-              MenuItemButton(
-                onPressed: () => context.push(AppRoutes.salesInvoicesCreate),
-                child: const Text('Invoice', style: TextStyle(fontSize: 13)),
-              ),
-              MenuItemButton(
-                onPressed: () {},
-                child: const Text(
-                  'Bill Of Supply',
-                  style: TextStyle(fontSize: 13),
-                ),
-              ),
-              MenuItemButton(
-                onPressed: () =>
-                    context.push(AppRoutes.salesPaymentsReceivedCreate),
-                child: const Text(
-                  'Customer Payment',
-                  style: TextStyle(fontSize: 13),
-                ),
-              ),
-              MenuItemButton(
-                onPressed: () =>
-                    context.push(AppRoutes.salesRetainerInvoicesCreate),
-                child: const Text(
-                  'Retainer Invoice',
-                  style: TextStyle(fontSize: 13),
-                ),
-              ),
-              MenuItemButton(
-                onPressed: () => context.push(AppRoutes.salesOrdersCreate),
-                child: const Text(
-                  'Sales Order',
-                  style: TextStyle(fontSize: 13),
-                ),
-              ),
-              MenuItemButton(
-                onPressed: () {},
-                child: const Text('Package', style: TextStyle(fontSize: 13)),
-              ),
-              MenuItemButton(
-                onPressed: () =>
-                    context.push(AppRoutes.salesDeliveryChallansCreate),
-                child: const Text(
-                  'Delivery Challan',
-                  style: TextStyle(fontSize: 13),
-                ),
-              ),
-              MenuItemButton(
-                onPressed: () => context.push(AppRoutes.salesCreditNotesCreate),
-                child: const Text(
-                  'Credit Note',
-                  style: TextStyle(fontSize: 13),
-                ),
-              ),
-            ],
-            style: MenuStyle(
-              backgroundColor: WidgetStateProperty.all(Colors.white),
-              surfaceTintColor: WidgetStateProperty.all(Colors.white),
-              elevation: WidgetStateProperty.all(4),
-              side: WidgetStateProperty.all(
-                const BorderSide(color: AppTheme.borderColor),
-              ),
-              maximumSize: WidgetStateProperty.all(const Size(400, 400)),
-            ),
-          ),
+                  if (!isCompactNavbar)
+                    Container(
+                      width: 1,
+                      height: 24,
+                      color: Colors.grey.shade300,
+                      margin: const EdgeInsets.symmetric(horizontal: 12),
+                    ),
 
-          const SizedBox(width: 16),
-
-          // User/Team Icon
-          const Icon(Icons.people_outline, color: Colors.black54, size: 22),
-          const SizedBox(width: 12),
-
-          // Notification
-          Stack(
-            children: [
-              const Icon(
-                Icons.notifications_none,
-                color: Colors.black54,
-                size: 22,
-              ),
-              Positioned(
-                right: 0,
-                top: 0,
-                child: Container(
-                  padding: const EdgeInsets.all(2),
-                  decoration: const BoxDecoration(
-                    color: Colors.red,
-                    shape: BoxShape.circle,
-                  ),
-                  constraints: const BoxConstraints(
-                    minWidth: 12,
-                    minHeight: 12,
-                  ),
-                  child: const Text(
-                    '3',
-                    style: TextStyle(color: Colors.white, fontSize: 8),
-                    textAlign: TextAlign.center,
-                  ),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(width: 12),
-
-          // Settings
-          InkWell(
-            onTap: () => context.go(AppRoutes.settings),
-            borderRadius: BorderRadius.circular(12),
-            child: Container(
-              padding: const EdgeInsets.all(8),
-              decoration: BoxDecoration(
-                color: isSettingsRoute ? AppTheme.bgLight : Colors.transparent,
-                borderRadius: BorderRadius.circular(12),
-                border: isSettingsRoute
-                    ? Border.all(color: AppTheme.borderColor)
-                    : null,
-              ),
-              child: Icon(
-                Icons.settings_outlined,
-                color: isSettingsRoute ? AppTheme.textPrimary : Colors.black54,
-                size: 22,
-              ),
-            ),
-          ),
-          const SizedBox(width: 12),
-
-          // Account Menu
-          Builder(
-            builder: (context) {
-              final orgSettingsAsync = ref.watch(orgSettingsProvider);
-              final logoUrl = orgSettingsAsync.whenOrNull(
-                data: (settings) => settings?.logoUrl,
-              );
-              final orgName =
-                  orgSettingsAsync.whenOrNull(
-                    data: (settings) => settings?.name,
-                  ) ??
-                  currentUser?.orgName ??
-                  '';
-              final fallbackLabel = orgName.trim().isNotEmpty
-                  ? orgName.trim().substring(0, 1).toUpperCase()
-                  : 'O';
-              final displayName =
-                  currentUser?.fullName.trim().isNotEmpty == true
-                  ? currentUser!.fullName.trim()
-                  : orgName;
-              final email = currentUser?.email ?? '';
-
-              return MenuAnchor(
-                builder: (context, controller, child) {
-                  return InkWell(
-                    onTap: () {
-                      if (controller.isOpen) {
-                        controller.close();
-                      } else {
-                        controller.open();
-                      }
-                    },
-                    borderRadius: BorderRadius.circular(16),
-                    child: Container(
-                      width: 32,
+                  // Org Switcher - Fixed width to prevent overflow
+                  ConstrainedBox(
+                    constraints: BoxConstraints(
+                      maxWidth: isUltraCompactNavbar
+                          ? 112
+                          : isVeryCompactNavbar
+                          ? 128
+                          : 160,
+                    ),
+                    child: FormDropdown<String>(
                       height: 32,
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                      value: _selectedLocationValue,
+                      items: _locationOptions
+                          .map((option) => option.value)
+                          .toList(),
+                      displayStringForValue: (value) {
+                        final option = _locationOptions.firstWhere(
+                          (item) => item.value == value,
+                          orElse: () => const _LocationOption(
+                            value: '',
+                            tenantId: '',
+                            tenantType: '',
+                            routeSystemId: '',
+                            entityId: '',
+                            label: '',
+                          ),
+                        );
+                        if (option.value.isNotEmpty) {
+                          return option.label;
+                        }
+                        return value;
+                      },
+                      hint: _locationLoading ? 'Loading...' : 'Select Location',
+                      onChanged: (value) {
+                        if (_locationLoading) {
+                          return;
+                        }
+                        _onLocationChanged(value, context);
+                      },
+                    ),
+                  ),
+                ],
+              ),
+
+              SizedBox(width: sectionGap),
+
+              // Quick Add Button (Green Plus)
+              MenuAnchor(
+                builder: (context, controller, child) {
+                  return Container(
+                    height: 32,
+                    width: 32,
+                    decoration: BoxDecoration(
+                      color: ref.watch(appBrandingProvider).accentColor,
+                      borderRadius: BorderRadius.circular(4),
+                    ),
+                    child: IconButton(
+                      padding: EdgeInsets.zero,
+                      icon: const Icon(
+                        Icons.add,
                         color: Colors.white,
-                        border: Border.all(color: AppTheme.borderColor),
+                        size: 20,
                       ),
-                      clipBehavior: Clip.antiAlias,
-                      child: logoUrl != null && logoUrl.isNotEmpty
-                          ? Image.network(
-                              logoUrl,
-                              fit: BoxFit.cover,
-                              errorBuilder: (context, error, stackTrace) {
-                                return Center(
+                      onPressed: () {
+                        if (controller.isOpen) {
+                          controller.close();
+                        } else {
+                          controller.open();
+                        }
+                      },
+                      tooltip: 'Quick Create',
+                    ),
+                  );
+                },
+                menuChildren: [
+                  const MenuItemButton(
+                    onPressed: null,
+                    child: Text(
+                      'SALES',
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.bold,
+                        color: AppTheme.textMuted,
+                      ),
+                    ),
+                  ),
+                  MenuItemButton(
+                    onPressed: () =>
+                        context.push(AppRoutes.salesInvoicesCreate),
+                    child: const Text(
+                      'Invoice',
+                      style: TextStyle(fontSize: 13),
+                    ),
+                  ),
+                  MenuItemButton(
+                    onPressed: () {},
+                    child: const Text(
+                      'Bill Of Supply',
+                      style: TextStyle(fontSize: 13),
+                    ),
+                  ),
+                  MenuItemButton(
+                    onPressed: () =>
+                        context.push(AppRoutes.salesPaymentsReceivedCreate),
+                    child: const Text(
+                      'Customer Payment',
+                      style: TextStyle(fontSize: 13),
+                    ),
+                  ),
+                  MenuItemButton(
+                    onPressed: () =>
+                        context.push(AppRoutes.salesRetainerInvoicesCreate),
+                    child: const Text(
+                      'Retainer Invoice',
+                      style: TextStyle(fontSize: 13),
+                    ),
+                  ),
+                  MenuItemButton(
+                    onPressed: () => context.push(AppRoutes.salesOrdersCreate),
+                    child: const Text(
+                      'Sales Order',
+                      style: TextStyle(fontSize: 13),
+                    ),
+                  ),
+                  MenuItemButton(
+                    onPressed: () {},
+                    child: const Text(
+                      'Package',
+                      style: TextStyle(fontSize: 13),
+                    ),
+                  ),
+                  MenuItemButton(
+                    onPressed: () =>
+                        context.push(AppRoutes.salesDeliveryChallansCreate),
+                    child: const Text(
+                      'Delivery Challan',
+                      style: TextStyle(fontSize: 13),
+                    ),
+                  ),
+                  MenuItemButton(
+                    onPressed: () =>
+                        context.push(AppRoutes.salesCreditNotesCreate),
+                    child: const Text(
+                      'Credit Note',
+                      style: TextStyle(fontSize: 13),
+                    ),
+                  ),
+                ],
+                style: MenuStyle(
+                  backgroundColor: WidgetStateProperty.all(Colors.white),
+                  surfaceTintColor: WidgetStateProperty.all(Colors.white),
+                  elevation: WidgetStateProperty.all(4),
+                  side: WidgetStateProperty.all(
+                    const BorderSide(color: AppTheme.borderColor),
+                  ),
+                  maximumSize: WidgetStateProperty.all(const Size(400, 400)),
+                ),
+              ),
+
+              SizedBox(width: sectionGap),
+
+              // User/Team Icon
+              if (!isVeryCompactNavbar) ...[
+                const Icon(
+                  Icons.people_outline,
+                  color: Colors.black54,
+                  size: 22,
+                ),
+                SizedBox(width: iconGap),
+              ],
+
+              // Notification
+              Stack(
+                children: [
+                  const Icon(
+                    Icons.notifications_none,
+                    color: Colors.black54,
+                    size: 22,
+                  ),
+                  Positioned(
+                    right: 0,
+                    top: 0,
+                    child: Container(
+                      padding: const EdgeInsets.all(2),
+                      decoration: const BoxDecoration(
+                        color: Colors.red,
+                        shape: BoxShape.circle,
+                      ),
+                      constraints: const BoxConstraints(
+                        minWidth: 12,
+                        minHeight: 12,
+                      ),
+                      child: const Text(
+                        '3',
+                        style: TextStyle(color: Colors.white, fontSize: 8),
+                        textAlign: TextAlign.center,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              SizedBox(width: iconGap),
+
+              // Settings
+              InkWell(
+                onTap: () => context.go(AppRoutes.settings),
+                borderRadius: BorderRadius.circular(12),
+                child: Container(
+                  padding: const EdgeInsets.all(8),
+                  decoration: BoxDecoration(
+                    color: isSettingsRoute
+                        ? AppTheme.bgLight
+                        : Colors.transparent,
+                    borderRadius: BorderRadius.circular(12),
+                    border: isSettingsRoute
+                        ? Border.all(color: AppTheme.borderColor)
+                        : null,
+                  ),
+                  child: Icon(
+                    Icons.settings_outlined,
+                    color: isSettingsRoute
+                        ? AppTheme.textPrimary
+                        : Colors.black54,
+                    size: 22,
+                  ),
+                ),
+              ),
+              SizedBox(width: iconGap),
+
+              // Account Menu
+              Builder(
+                builder: (context) {
+                  final orgSettingsAsync = ref.watch(orgSettingsProvider);
+                  final logoUrl = orgSettingsAsync.whenOrNull(
+                    data: (settings) => settings?.logoUrl,
+                  );
+                  final orgName =
+                      orgSettingsAsync.whenOrNull(
+                        data: (settings) => settings?.name,
+                      ) ??
+                      currentUser?.orgName ??
+                      '';
+                  final fallbackLabel = orgName.trim().isNotEmpty
+                      ? orgName.trim().substring(0, 1).toUpperCase()
+                      : 'O';
+                  final selectedLocationLabel = (() {
+                    final selectedValue = _selectedLocationValue;
+                    if (selectedValue == null || selectedValue.isEmpty) {
+                      return '';
+                    }
+                    final selected = _locationOptions.where(
+                      (option) => option.value == selectedValue,
+                    );
+                    if (selected.isEmpty) {
+                      return '';
+                    }
+                    return selected.first.label.trim();
+                  })();
+                  final normalizedRole = (currentUser?.role ?? '')
+                      .toString()
+                      .trim()
+                      .toLowerCase();
+                  final isBranchScopedIdentity =
+                      normalizedRole == 'branch_admin' ||
+                      normalizedRole == 'data_entry' ||
+                      ((currentUser?.activeTenantType ?? '')
+                              .trim()
+                              .toUpperCase() ==
+                          'BRANCH') ||
+                      (currentUser?.accessibleBranchIds.isNotEmpty ?? false);
+                  final firstOptionLabel = _locationOptions.isNotEmpty
+                      ? _locationOptions.first.label.trim()
+                      : '';
+                  final fallbackDisplayName =
+                      currentUser?.fullName.trim().isNotEmpty == true
+                      ? currentUser!.fullName.trim()
+                      : orgName;
+                  final displayName = selectedLocationLabel.isNotEmpty
+                      ? selectedLocationLabel
+                      : (isBranchScopedIdentity
+                            ? (firstOptionLabel.isNotEmpty
+                                  ? firstOptionLabel
+                                  : (currentUser?.activeTenantRouteSystemId ??
+                                        ''))
+                            : fallbackDisplayName);
+                  final email = currentUser?.email ?? '';
+
+                  return MenuAnchor(
+                    builder: (context, controller, child) {
+                      return InkWell(
+                        onTap: () {
+                          if (controller.isOpen) {
+                            controller.close();
+                          } else {
+                            controller.open();
+                          }
+                        },
+                        borderRadius: BorderRadius.circular(16),
+                        child: Container(
+                          width: 32,
+                          height: 32,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: Colors.white,
+                            border: Border.all(color: AppTheme.borderColor),
+                          ),
+                          clipBehavior: Clip.antiAlias,
+                          child: logoUrl != null && logoUrl.isNotEmpty
+                              ? Image.network(
+                                  logoUrl,
+                                  fit: BoxFit.cover,
+                                  errorBuilder: (context, error, stackTrace) {
+                                    return Center(
+                                      child: Text(
+                                        fallbackLabel,
+                                        style: const TextStyle(
+                                          color: AppTheme.textPrimary,
+                                          fontSize: 12,
+                                          fontWeight: FontWeight.w700,
+                                        ),
+                                      ),
+                                    );
+                                  },
+                                )
+                              : Center(
                                   child: Text(
                                     fallbackLabel,
                                     style: const TextStyle(
@@ -1087,152 +1384,152 @@ class _ZerpaiNavbarState extends ConsumerState<ZerpaiNavbar> {
                                       fontWeight: FontWeight.w700,
                                     ),
                                   ),
-                                );
-                              },
-                            )
-                          : Center(
-                              child: Text(
-                                fallbackLabel,
-                                style: const TextStyle(
-                                  color: AppTheme.textPrimary,
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w700,
                                 ),
-                              ),
-                            ),
-                    ),
-                  );
-                },
-                style: MenuStyle(
-                  backgroundColor: WidgetStateProperty.all(Colors.white),
-                  surfaceTintColor: WidgetStateProperty.all(Colors.white),
-                  padding: WidgetStateProperty.all(EdgeInsets.zero),
-                  elevation: WidgetStateProperty.all(8),
-                  side: WidgetStateProperty.all(
-                    const BorderSide(color: AppTheme.borderLight),
-                  ),
-                ),
-                menuChildren: [
-                  SizedBox(
-                    width: 300,
-                    child: Padding(
-                      padding: const EdgeInsets.all(16),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Row(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      displayName.isEmpty
-                                          ? 'My Account'
-                                          : displayName,
-                                      style: const TextStyle(
-                                        fontSize: 13,
-                                        fontWeight: FontWeight.w600,
-                                        color: AppTheme.textPrimary,
-                                      ),
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                    ),
-                                    const SizedBox(height: 2),
-                                    Text(
-                                      email,
-                                      style: const TextStyle(
-                                        fontSize: 12,
-                                        color: AppTheme.textSecondary,
-                                      ),
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                    ),
-                                  ],
-                                ),
-                              ),
-                              IconButton(
-                                onPressed: () =>
-                                    MenuController.maybeOf(context)?.close(),
-                                icon: const Icon(
-                                  Icons.close,
-                                  color: AppTheme.errorRed,
-                                  size: 18,
-                                ),
-                                constraints: const BoxConstraints(),
-                                padding: EdgeInsets.zero,
-                                splashRadius: 16,
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 10),
-                          Text(
-                            'Role: $roleLabel • System ID: ${currentUser?.routeSystemId.isNotEmpty == true ? currentUser?.routeSystemId : (currentUser?.orgSystemId ?? '-')}',
-                            style: const TextStyle(
-                              fontSize: 12,
-                              color: AppTheme.textSecondary,
-                            ),
-                          ),
-                          const SizedBox(height: 12),
-                          const Divider(height: 1, color: AppTheme.borderLight),
-                          const SizedBox(height: 12),
-                          Row(
-                            children: [
-                              TextButton(
-                                onPressed: () {
-                                  MenuController.maybeOf(context)?.close();
-                                  context.go(AppRoutes.settingsOrgProfile);
-                                },
-                                style: TextButton.styleFrom(
-                                  padding: EdgeInsets.zero,
-                                  minimumSize: Size.zero,
-                                  tapTargetSize:
-                                      MaterialTapTargetSize.shrinkWrap,
-                                ),
-                                child: const Text(
-                                  'My Account',
-                                  style: TextStyle(
-                                    fontSize: 13,
-                                    color: AppTheme.primaryBlue,
-                                  ),
-                                ),
-                              ),
-                              const Spacer(),
-                              TextButton.icon(
-                                onPressed: () {
-                                  MenuController.maybeOf(context)?.close();
-                                  _handleSignOut(context);
-                                },
-                                style: TextButton.styleFrom(
-                                  foregroundColor: AppTheme.errorRed,
-                                  padding: EdgeInsets.zero,
-                                  minimumSize: Size.zero,
-                                  tapTargetSize:
-                                      MaterialTapTargetSize.shrinkWrap,
-                                ),
-                                icon: const Icon(Icons.logout, size: 16),
-                                label: const Text(
-                                  'Sign Out',
-                                  style: TextStyle(fontSize: 13),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ],
+                        ),
+                      );
+                    },
+                    style: MenuStyle(
+                      backgroundColor: WidgetStateProperty.all(Colors.white),
+                      surfaceTintColor: WidgetStateProperty.all(Colors.white),
+                      padding: WidgetStateProperty.all(EdgeInsets.zero),
+                      elevation: WidgetStateProperty.all(8),
+                      side: WidgetStateProperty.all(
+                        const BorderSide(color: AppTheme.borderLight),
                       ),
                     ),
-                  ),
-                ],
-              );
-            },
-          ),
-          const SizedBox(width: 12),
+                    menuChildren: [
+                      SizedBox(
+                        width: 300,
+                        child: Padding(
+                          padding: const EdgeInsets.all(16),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Row(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          displayName.isEmpty
+                                              ? 'My Account'
+                                              : displayName,
+                                          style: const TextStyle(
+                                            fontSize: 13,
+                                            fontWeight: FontWeight.w600,
+                                            color: AppTheme.textPrimary,
+                                          ),
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                        ),
+                                        const SizedBox(height: 2),
+                                        Text(
+                                          email,
+                                          style: const TextStyle(
+                                            fontSize: 12,
+                                            color: AppTheme.textSecondary,
+                                          ),
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                  IconButton(
+                                    onPressed: () => MenuController.maybeOf(
+                                      context,
+                                    )?.close(),
+                                    icon: const Icon(
+                                      Icons.close,
+                                      color: AppTheme.errorRed,
+                                      size: 18,
+                                    ),
+                                    constraints: const BoxConstraints(),
+                                    padding: EdgeInsets.zero,
+                                    splashRadius: 16,
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 10),
+                              Text(
+                                'Role: $roleLabel • System ID: $profileSystemId',
+                                style: const TextStyle(
+                                  fontSize: 12,
+                                  color: AppTheme.textSecondary,
+                                ),
+                              ),
+                              const SizedBox(height: 12),
+                              const Divider(
+                                height: 1,
+                                color: AppTheme.borderLight,
+                              ),
+                              const SizedBox(height: 12),
+                              Row(
+                                children: [
+                                  TextButton(
+                                    onPressed: () {
+                                      MenuController.maybeOf(context)?.close();
+                                      context.go(
+                                        _resolveBranchProfileRoute(
+                                              currentUser,
+                                            ) ??
+                                            AppRoutes.settingsOrgProfile,
+                                      );
+                                    },
+                                    style: TextButton.styleFrom(
+                                      padding: EdgeInsets.zero,
+                                      minimumSize: Size.zero,
+                                      tapTargetSize:
+                                          MaterialTapTargetSize.shrinkWrap,
+                                    ),
+                                    child: const Text(
+                                      'My Account',
+                                      style: TextStyle(
+                                        fontSize: 13,
+                                        color: AppTheme.primaryBlue,
+                                      ),
+                                    ),
+                                  ),
+                                  const Spacer(),
+                                  TextButton.icon(
+                                    onPressed: () {
+                                      MenuController.maybeOf(context)?.close();
+                                      _handleSignOut(context);
+                                    },
+                                    style: TextButton.styleFrom(
+                                      foregroundColor: AppTheme.errorRed,
+                                      padding: EdgeInsets.zero,
+                                      minimumSize: Size.zero,
+                                      tapTargetSize:
+                                          MaterialTapTargetSize.shrinkWrap,
+                                    ),
+                                    icon: const Icon(Icons.logout, size: 16),
+                                    label: const Text(
+                                      'Sign Out',
+                                      style: TextStyle(fontSize: 13),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ],
+                  );
+                },
+              ),
+              SizedBox(width: iconGap),
 
-          // App Grid
-          const Icon(Icons.apps, color: Colors.black54, size: 22),
-        ],
+              // App Grid
+              const Icon(Icons.apps, color: Colors.black54, size: 22),
+            ],
+          );
+        },
       ),
     );
   }

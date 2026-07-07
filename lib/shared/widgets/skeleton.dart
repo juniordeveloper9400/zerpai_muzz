@@ -1223,3 +1223,387 @@ class DocumentDetailSkeleton extends StatelessWidget {
     );
   }
 }
+
+/// Skeleton for the Credit Note full-table layout:
+/// toolbar → table header → shimmer rows
+class CreditNoteTableSkeleton extends StatelessWidget {
+  const CreditNoteTableSkeleton({super.key});
+
+  // Flex ratios matching the credit note column widths — no fixed pixel widths
+  static const List<int> _flex = [8, 11, 11, 11, 16, 11, 8, 9, 9, 10, 10];
+
+  static List<Widget> _headerCells() => _flex
+      .map((f) => Expanded(
+            flex: f,
+            child: const Padding(
+              padding: EdgeInsets.only(right: 12),
+              child: Skeleton(height: 12),
+            ),
+          ))
+      .toList();
+
+  static List<Widget> _dataCells(int rowIndex) => _flex
+      .map((f) => Expanded(
+            flex: f,
+            child: Padding(
+              padding: const EdgeInsets.only(right: 12),
+              child: FractionallySizedBox(
+                widthFactor: rowIndex.isEven ? 0.85 : 0.65,
+                alignment: Alignment.centerLeft,
+                child: const Skeleton(height: 13),
+              ),
+            ),
+          ))
+      .toList();
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        // Toolbar
+        const Padding(
+          padding: EdgeInsets.fromLTRB(24, 16, 24, 14),
+          child: Row(
+            children: [
+              Skeleton(width: 140, height: 26, borderRadius: 6),
+              SizedBox(width: 8),
+              Skeleton(width: 14, height: 14, borderRadius: 7),
+              Spacer(),
+              Skeleton(width: 200, height: 32, borderRadius: 4),
+              SizedBox(width: 12),
+              Skeleton(width: 74, height: 32, borderRadius: 4),
+              SizedBox(width: 8),
+              Skeleton(width: 32, height: 32, borderRadius: 4),
+            ],
+          ),
+        ),
+        const Divider(height: 1, color: AppTheme.borderLight),
+        // Table header
+        Container(
+          height: 44,
+          color: AppTheme.bgLight,
+          padding: const EdgeInsets.symmetric(horizontal: 14),
+          child: Row(
+            children: [
+              const Skeleton(width: 14, height: 14, borderRadius: 2),
+              const SizedBox(width: 28),
+              ..._headerCells(),
+            ],
+          ),
+        ),
+        const Divider(height: 1, color: AppTheme.borderColor),
+        // Rows
+        Expanded(
+          child: ListView.separated(
+            physics: const NeverScrollableScrollPhysics(),
+            itemCount: 12,
+            separatorBuilder: (_, __) =>
+                const Divider(height: 1, color: AppTheme.bgDisabled),
+            itemBuilder: (_, i) => Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
+              child: Row(
+                children: [
+                  const Skeleton(width: 14, height: 14, borderRadius: 2),
+                  const SizedBox(width: 28),
+                  ..._dataCells(i),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// Skeleton for the Vendor Credit add/edit form.
+/// Shown while initial page data (customers, items) is loading.
+class VendorCreditAddSkeleton extends StatelessWidget {
+  const VendorCreditAddSkeleton({super.key});
+
+  static const double _labelWidth = 150.0;
+  static const double _gap = 16.0;
+  static const double _fieldH = 32.0;
+  static const double _rowBottomPad = 14.0;
+
+  Widget _row({required double fieldWidth, double labelW = _labelWidth}) =>
+      Padding(
+        padding: const EdgeInsets.only(bottom: _rowBottomPad),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            Skeleton(width: labelW, height: 14),
+            const SizedBox(width: _gap),
+            Skeleton(width: fieldWidth, height: _fieldH),
+          ],
+        ),
+      );
+
+  @override
+  Widget build(BuildContext context) {
+    return SingleChildScrollView(
+      padding: const EdgeInsets.fromLTRB(40, 24, 40, 32),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          // ── Vendor header band ──────────────────────────────────────────
+          Container(
+            padding: const EdgeInsets.symmetric(vertical: 16, horizontal: 0),
+            decoration: BoxDecoration(
+              color: AppTheme.bgLight,
+              borderRadius: BorderRadius.circular(6),
+            ),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  // Vendor Name
+                  _row(fieldWidth: 500),
+                  // Credit Note#
+                  _row(fieldWidth: 330),
+                  // Order Number
+                  _row(fieldWidth: 330),
+                  // Vendor Credit Date
+                  _row(fieldWidth: 330),
+                  // Subject
+                  _row(fieldWidth: 434),
+                  // Reverse charge checkbox placeholder
+                  Padding(
+                    padding: EdgeInsets.only(
+                      left: _labelWidth + _gap,
+                      bottom: _rowBottomPad,
+                    ),
+                    child: Row(
+                      children: [
+                        const Skeleton(width: 16, height: 16, borderRadius: 2),
+                        const SizedBox(width: 8),
+                        const Skeleton(width: 260, height: 14),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+
+          const SizedBox(height: 32),
+
+          // ── Toolbar (discount + price list) ────────────────────────────
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 8),
+            child: Row(
+              children: const [
+                Skeleton(width: 180, height: 36, borderRadius: 4),
+                SizedBox(width: 24),
+                Skeleton(width: 180, height: 36, borderRadius: 4),
+              ],
+            ),
+          ),
+
+          const SizedBox(height: 16),
+
+          // ── Items table ─────────────────────────────────────────────────
+          // Table header bar
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+            decoration: BoxDecoration(
+              color: AppTheme.bgLight,
+              borderRadius: const BorderRadius.only(
+                topLeft: Radius.circular(6),
+                topRight: Radius.circular(6),
+              ),
+              border: Border.all(color: AppTheme.borderLight),
+            ),
+            child: Row(
+              children: const [
+                Skeleton(width: 80, height: 14),
+                Spacer(),
+                Skeleton(width: 100, height: 28, borderRadius: 4),
+                SizedBox(width: 8),
+                Skeleton(width: 32, height: 28, borderRadius: 4),
+              ],
+            ),
+          ),
+          // Column headers
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+            decoration: BoxDecoration(
+              color: AppTheme.backgroundColor,
+              border: Border(
+                left: BorderSide(color: AppTheme.borderLight),
+                right: BorderSide(color: AppTheme.borderLight),
+                bottom: BorderSide(color: AppTheme.borderLight),
+              ),
+            ),
+            child: Row(
+              children: const [
+                SizedBox(width: 40),
+                Expanded(flex: 14, child: Skeleton(height: 12)),
+                SizedBox(width: 12),
+                Expanded(flex: 6, child: Skeleton(height: 12)),
+                SizedBox(width: 12),
+                Expanded(flex: 4, child: Skeleton(height: 12)),
+                SizedBox(width: 12),
+                Expanded(flex: 4, child: Skeleton(height: 12)),
+                SizedBox(width: 12),
+                Expanded(flex: 4, child: Skeleton(height: 12)),
+                SizedBox(width: 12),
+                Expanded(flex: 4, child: Skeleton(height: 12)),
+              ],
+            ),
+          ),
+          // Two skeleton item rows
+          ...List.generate(2, (i) => Container(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+            decoration: BoxDecoration(
+              color: AppTheme.backgroundColor,
+              border: Border(
+                left: BorderSide(color: AppTheme.borderLight),
+                right: BorderSide(color: AppTheme.borderLight),
+                bottom: BorderSide(color: AppTheme.borderLight),
+              ),
+            ),
+            child: Row(
+              children: [
+                const SizedBox(width: 40),
+                Expanded(
+                  flex: 14,
+                  child: FractionallySizedBox(
+                    widthFactor: i == 0 ? 0.7 : 0.5,
+                    alignment: Alignment.centerLeft,
+                    child: const Skeleton(height: 14),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(flex: 6, child: Skeleton(height: 14)),
+                const SizedBox(width: 12),
+                Expanded(flex: 4, child: Skeleton(height: 14)),
+                const SizedBox(width: 12),
+                Expanded(flex: 4, child: Skeleton(height: 14)),
+                const SizedBox(width: 12),
+                Expanded(flex: 4, child: Skeleton(height: 14)),
+                const SizedBox(width: 12),
+                Expanded(flex: 4, child: Skeleton(height: 14)),
+              ],
+            ),
+          )),
+          // Table bottom cap
+          Container(
+            height: 8,
+            decoration: BoxDecoration(
+              color: AppTheme.backgroundColor,
+              borderRadius: const BorderRadius.only(
+                bottomLeft: Radius.circular(6),
+                bottomRight: Radius.circular(6),
+              ),
+              border: Border(
+                left: BorderSide(color: AppTheme.borderLight),
+                right: BorderSide(color: AppTheme.borderLight),
+                bottom: BorderSide(color: AppTheme.borderLight),
+              ),
+            ),
+          ),
+
+          const SizedBox(height: 32),
+
+          // ── Totals area (right-aligned) ─────────────────────────────────
+          Align(
+            alignment: Alignment.centerRight,
+            child: SizedBox(
+              width: 300,
+              child: Column(
+                children: List.generate(
+                  3,
+                  (i) => Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 6),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Skeleton(width: i == 2 ? 70.0 : 55.0, height: i == 2 ? 18.0 : 13.0),
+                        Skeleton(width: 65, height: i == 2 ? 18.0 : 13.0),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Skeleton for the Credit Note compact list layout (narrow panel).
+/// Set [showToolbar] to false to render only the shimmer list items
+/// (used when the toolbar is already rendered above).
+class CreditNoteListSkeleton extends StatelessWidget {
+  final bool showToolbar;
+  const CreditNoteListSkeleton({super.key, this.showToolbar = true});
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        // Toolbar (optional)
+        if (showToolbar)
+          Container(
+            height: 64,
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            decoration: const BoxDecoration(
+              border: Border(bottom: BorderSide(color: AppTheme.borderLight)),
+            ),
+            child: const Row(
+              children: [
+                Skeleton(width: 120, height: 20, borderRadius: 4),
+                SizedBox(width: 6),
+                Skeleton(width: 12, height: 12, borderRadius: 6),
+                Spacer(),
+                Skeleton(width: 160, height: 28, borderRadius: 4),
+                SizedBox(width: 8),
+                Skeleton(width: 28, height: 28, borderRadius: 4),
+                SizedBox(width: 8),
+                Skeleton(width: 28, height: 28, borderRadius: 4),
+              ],
+            ),
+          ),
+        // List items
+        Expanded(
+          child: ListView.separated(
+            physics: const NeverScrollableScrollPhysics(),
+            itemCount: 14,
+            separatorBuilder: (_, __) =>
+                const Divider(height: 1, color: AppTheme.borderLight),
+            itemBuilder: (_, i) => Padding(
+              padding: const EdgeInsets.fromLTRB(14, 14, 14, 12),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Skeleton(width: 14, height: 14, borderRadius: 2),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Skeleton(width: i.isEven ? 130.0 : 110.0, height: 14),
+                        const SizedBox(height: 6),
+                        Skeleton(width: i.isEven ? 170.0 : 140.0, height: 12),
+                        const SizedBox(height: 7),
+                        Skeleton(width: i.isEven ? 58.0 : 48.0, height: 12),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  const Skeleton(width: 60, height: 14),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}

@@ -88,6 +88,9 @@ class AppTheme {
   static const Color tableHeaderBg = Color(
     0xFFF5F5F5,
   ); // Table header background
+  static const Color reportDropdownHeaderBg = Color(
+    0xFFF5F6FA,
+  ); // Report view dropdown section header background
   static const Color selectionActiveBg = Color(
     0xFFF0F7FF,
   ); // Selected card background
@@ -139,23 +142,8 @@ class AppTheme {
   // Custom font registration name in pubspec.yaml
   static const String _fontFamily = 'Inter';
   static const List<String> _fontFamilyFallback = <String>[
-    'NotoSansFallback',
     'NotoSansSymbols',
-    'NotoSansDevanagari',
-    'NotoSansBengali',
-    'NotoSansGujarati',
-    'NotoSansGurmukhi',
-    'NotoSansKannada',
-    'NotoSansMalayalam',
-    'NotoSansOriya',
-    'NotoSansTamil',
-    'NotoSansTelugu',
-    'Segoe UI',
-    'Segoe UI Symbol',
-    'Arial Unicode MS',
-    'Noto Sans',
     'Noto Color Emoji',
-    'sans-serif',
   ];
 
   static TextStyle _baseTextStyle({

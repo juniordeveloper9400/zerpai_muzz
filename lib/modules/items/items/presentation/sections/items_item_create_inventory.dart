@@ -91,6 +91,13 @@ extension _ItemCreateInventory on _ItemCreateScreenState {
 
   Widget _buildAdvancedInventory(ItemsState itemsState) {
     final controller = ref.read(itemsControllerProvider.notifier);
+    final inventoryAccounts = itemsState.accounts.where((account) {
+      final accountType = (account['account_type'] ?? account['accountType'] ?? '')
+          .toString()
+          .trim()
+          .toLowerCase();
+      return accountType == 'stock';
+    }).toList();
     final seenStorageLabels = <String>{};
     final uniqueStorageLocations = itemsState.storageLocations.where((storage) {
       final label =
@@ -170,7 +177,7 @@ extension _ItemCreateInventory on _ItemCreateScreenState {
                           "The account which tracks the inventory of this item",
                       child: FormDropdown<String>(
                         value: inventoryAccountId,
-                        items: itemsState.accounts
+                        items: inventoryAccounts
                             .map((a) => a['id'] as String)
                             .toList(),
                         hint: 'Select account',
@@ -183,7 +190,7 @@ extension _ItemCreateInventory on _ItemCreateScreenState {
                           return results.map((a) => a['id'] as String).toList();
                         },
                         displayStringForValue: (id) {
-                          final acc = itemsState.accounts
+                          final acc = inventoryAccounts
                               .where((a) => a['id'] == id)
                               .firstOrNull;
                           if (acc != null)
@@ -191,7 +198,7 @@ extension _ItemCreateInventory on _ItemCreateScreenState {
                           return itemsState.lookupCache[id] ?? id;
                         },
                         itemBuilder: (id, isSelected, isHovered) {
-                          final acc = itemsState.accounts
+                          final acc = inventoryAccounts
                               .where((a) => a['id'] == id)
                               .firstOrNull;
                           final label =
@@ -327,17 +334,6 @@ extension _ItemCreateInventory on _ItemCreateScreenState {
                         settingsLabel: 'Manage Storage',
                       ),
                     ),
-                    const SizedBox(height: 20),
-                    _zerpaiField(
-                      label: "Reorder Point",
-                      tooltip:
-                          "For the current branch, trigger reorder planning when available stock reaches or falls below this quantity.",
-                      child: _zerpaiTextField(
-                        controller: reorderPointCtrl,
-                        keyboardType: TextInputType.number,
-                        hint: 'Enter reorder point',
-                      ),
-                    ),
                   ],
                 ),
               ),
@@ -428,19 +424,6 @@ extension _ItemCreateInventory on _ItemCreateScreenState {
                         },
                         errorText:
                             itemsState.validationErrors['valuationMethod'],
-                      ),
-                    ),
-                    const SizedBox(height: 20),
-                    _zerpaiField(
-                      label: "Lock Unit Pack",
-                      tooltip:
-                          "Sets a fixed unit pack for purchase and opening stock, making those fields read-only in transactions. Example: If set to 10, purchases will be fixed at 10 units per pack and cannot be edited.",
-                      child: _zerpaiTextField(
-                        controller: lockUnitPackCtrl,
-                        keyboardType: const TextInputType.numberWithOptions(
-                          decimal: true,
-                        ),
-                        hint: 'Enter lock unit pack',
                       ),
                     ),
                     const SizedBox(height: 20),
@@ -546,6 +529,28 @@ extension _ItemCreateInventory on _ItemCreateScreenState {
                   ],
                 ),
               ),
+            ],
+          ),
+
+          const SizedBox(height: 20),
+
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: _zerpaiField(
+                  label: "Reorder Point",
+                  tooltip:
+                      "For the current branch, trigger reorder planning when available stock reaches or falls below this quantity.",
+                  child: _zerpaiTextField(
+                    controller: reorderPointCtrl,
+                    keyboardType: TextInputType.number,
+                    hint: 'Enter reorder point',
+                  ),
+                ),
+              ),
+              const SizedBox(width: 48),
+              const Expanded(child: SizedBox()),
             ],
           ),
 

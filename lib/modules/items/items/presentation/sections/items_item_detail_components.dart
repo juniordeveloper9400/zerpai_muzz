@@ -13,7 +13,7 @@ extension _ItemDetailComponents on _ItemDetailScreenState {
     if (user?.orgSystemId.isNotEmpty == true) {
       return user!.orgSystemId;
     }
-    return '0000000000';
+    return '';
   }
 
   Widget _buildItemSidebar(ItemsState state) {
@@ -240,10 +240,10 @@ extension _ItemDetailComponents on _ItemDetailScreenState {
     final user = ref.watch(authUserProvider);
     final canCreateItems =
         user != null &&
-        PermissionService.hasModuleAction(user, 'item', action: 'create');
+        CapabilityService.canUserAction(user, 'items.item.create', action: 'create');
     final canViewItems =
         user != null &&
-        PermissionService.hasModuleAction(user, 'item', action: 'view');
+        CapabilityService.canUserAction(user, 'items.item.view', action: 'view');
 
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
@@ -282,7 +282,7 @@ extension _ItemDetailComponents on _ItemDetailScreenState {
               width: 32,
               height: 32,
               child: ElevatedButton(
-                onPressed: () => context.pushNamed(
+                onPressed: () => context.goNamed(
                   AppRoutes.itemsCreate,
                   pathParameters: {'orgSystemId': _resolveOrgSystemId()},
                 ),
@@ -327,7 +327,7 @@ extension _ItemDetailComponents on _ItemDetailScreenState {
     final user = ref.watch(authUserProvider);
     final canEditItems =
         user != null &&
-        PermissionService.hasModuleAction(user, 'item', action: 'edit');
+        CapabilityService.canUserAction(user, 'items.item.edit', action: 'edit');
 
     final bool allSelected = _selectedItemIds.length == totalItems;
 
@@ -510,13 +510,13 @@ extension _ItemDetailComponents on _ItemDetailScreenState {
     final user = ref.watch(authUserProvider);
     final canEditItems =
         user != null &&
-        PermissionService.hasModuleAction(user, 'item', action: 'edit');
+        CapabilityService.canUserAction(user, 'items.item.edit', action: 'edit');
     final canDeleteItems =
         user != null &&
-        PermissionService.hasModuleAction(user, 'item', action: 'delete');
+        CapabilityService.canUserAction(user, 'items.item.delete', action: 'delete');
     final canCreateAssemblies =
         user != null &&
-        PermissionService.hasModuleAction(user, 'assemblies', action: 'create');
+        CapabilityService.canUserAction(user, 'inventory.assembly.create', action: 'create');
     final canMutateItems = canEditItems || canDeleteItems;
 
     return Container(
@@ -613,7 +613,7 @@ extension _ItemDetailComponents on _ItemDetailScreenState {
                     extra: item,
                   );
                 } else {
-                  context.pushNamed(
+                  context.goNamed(
                     AppRoutes.itemsCreate,
                     pathParameters: {'orgSystemId': _resolveOrgSystemId()},
                     extra: item,
@@ -723,15 +723,15 @@ extension _ItemDetailComponents on _ItemDetailScreenState {
     final user = ref.read(authUserProvider);
     final canEditItems =
         user != null &&
-        PermissionService.hasModuleAction(user, 'item', action: 'edit');
+        CapabilityService.canUserAction(user, 'items.item.edit', action: 'edit');
     final canDeleteItems =
         user != null &&
-        PermissionService.hasModuleAction(user, 'item', action: 'delete');
+        CapabilityService.canUserAction(user, 'items.item.delete', action: 'delete');
 
     switch (action) {
       case 'clone':
         if (!canEditItems) return;
-        context.pushNamed(
+        context.goNamed(
           AppRoutes.itemsCreate,
           pathParameters: {'orgSystemId': _resolveOrgSystemId()},
           extra: {'cloneItem': item},

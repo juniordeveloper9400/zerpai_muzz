@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/gestures.dart';
 import 'package:flutter/foundation.dart';
 import 'dart:async';
 import 'dart:collection';
@@ -144,9 +143,7 @@ class _FormDropdownState<T> extends State<FormDropdown<T>> {
 
   static const double _fieldHeight = 40.0;
   double get _rowHeight =>
-      widget.itemEstimatedHeight ??
-      widget.itemHeight ??
-      40.0;
+      widget.itemEstimatedHeight ?? widget.itemHeight ?? 40.0;
   double get _maxOverlayHeight => widget.menuMaxHeight ?? 320.0;
   static const double _searchBlockHeight = 56.0;
   static const double _settingsRowHeight = 40.0;
@@ -249,7 +246,8 @@ class _FormDropdownState<T> extends State<FormDropdown<T>> {
     }
 
     final indexedMatches =
-        baseItems.toList()
+        baseItems
+            .toList()
             .asMap()
             .entries
             .where((entry) => _matchesQuery(entry.value, normalized))
@@ -447,37 +445,39 @@ class _FormDropdownState<T> extends State<FormDropdown<T>> {
     }
   }
 
-  Offset _calculateOverlayOffset(Size fieldSize, double overlayHeight) {
-    if (!mounted) return Offset(0, fieldSize.height + 4);
-
-    final overlay = Overlay.of(context);
-    final overlayBox = overlay.context.findRenderObject() as RenderBox?;
+  bool _shouldShowBelow(Size fieldSize, double overlayHeight) {
+    if (!mounted) return true;
     final targetBox = context.findRenderObject() as RenderBox?;
+    if (targetBox == null || !targetBox.hasSize) return true;
 
-    if (overlayBox == null ||
-        !overlayBox.hasSize ||
-        targetBox == null ||
-        !targetBox.hasSize) {
-      return Offset(0, fieldSize.height + 4);
+    final targetGlobal = targetBox.localToGlobal(Offset.zero);
+    final double screenHeight = MediaQuery.of(context).size.height;
+    final double spaceBelow = screenHeight - (targetGlobal.dy + fieldSize.height) - 16;
+    final double spaceAbove = targetGlobal.dy - 16;
+
+    if (widget.forceDownward) return true;
+
+    if (spaceBelow < overlayHeight && spaceAbove > spaceBelow) {
+      return false;
+    }
+    return true;
+  }
+
+  Offset _calculateOverlayOffset(Size fieldSize, bool showBelow) {
+    if (!mounted) return const Offset(0, 4);
+
+    final targetBox = context.findRenderObject() as RenderBox?;
+    if (targetBox == null || !targetBox.hasSize) {
+      return const Offset(0, 4);
     }
 
-    final targetGlobal = targetBox.localToGlobal(
-      Offset.zero,
-      ancestor: overlayBox,
-    );
+    final targetGlobal = targetBox.localToGlobal(Offset.zero);
+    final double screenWidth = MediaQuery.of(context).size.width;
 
-    final double spaceBelow =
-        overlayBox.size.height - (targetGlobal.dy + fieldSize.height);
-    final double spaceAbove = targetGlobal.dy;
-    final bool showAbove =
-        !widget.forceDownward && spaceBelow < overlayHeight && spaceAbove > spaceBelow;
-    final rightOverflow =
-        (targetGlobal.dx + fieldSize.width) - overlayBox.size.width;
+    final rightOverflow = (targetGlobal.dx + fieldSize.width) - screenWidth;
+    final double xOffset = rightOverflow > 0 ? -(rightOverflow + 8) : 0;
 
-    return Offset(
-      rightOverflow > 0 ? -(rightOverflow + 8) : 0,
-      showAbove ? -(overlayHeight + 4) : fieldSize.height + 4,
-    );
+    return Offset(xOffset, showBelow ? 4 : -4);
   }
 
   Widget _buildDropdownOverlay() {
@@ -488,27 +488,16 @@ class _FormDropdownState<T> extends State<FormDropdown<T>> {
 
     final size = renderObject.size;
 
-    // Compute available space below the field and clamp max overlay height
-    double effectiveMaxHeight = _maxOverlayHeight;
-    final overlay = Overlay.of(context);
-    final overlayBox = overlay.context.findRenderObject() as RenderBox?;
-    if (overlayBox != null && overlayBox.hasSize) {
-      final targetGlobal = renderObject.localToGlobal(Offset.zero, ancestor: overlayBox);
-      final double spaceBelow = overlayBox.size.height - (targetGlobal.dy + size.height) - 8;
-      if (widget.forceDownward && spaceBelow < effectiveMaxHeight) {
-        effectiveMaxHeight = math.max(60, spaceBelow);
-      }
-    }
-
     final bool isSearchActive =
-      widget.showSearch && _searchCtrl.text.trim().isNotEmpty;
+        widget.showSearch && _searchCtrl.text.trim().isNotEmpty;
 
-    final double searchRowHeight = widget.itemEstimatedHeight ??
-      widget.itemHeight ??
-      (widget.itemBuilder != null ? 56.0 : _rowHeight);
+    final double searchRowHeight =
+        widget.itemEstimatedHeight ??
+        widget.itemHeight ??
+        (widget.itemBuilder != null ? 56.0 : _rowHeight);
     final double effectiveRowHeight = isSearchActive
-      ? searchRowHeight
-      : _rowHeight;
+        ? searchRowHeight
+        : _rowHeight;
 
     final bool showCustomValueAction =
         widget.showCustomValueAction &&
@@ -533,36 +522,61 @@ class _FormDropdownState<T> extends State<FormDropdown<T>> {
     }
 
     const double _borderWidth = 2.0; // 1px top + 1px bottom from Border.all
+    final double idealHeight = reservedHeight + (_filteredItems.isEmpty ? 64.0 : (_filteredItems.length * effectiveRowHeight)) + _borderWidth;
+
+    // Compute available space below/above the field and clamp max overlay height
+    double effectiveMaxHeight = _maxOverlayHeight;
+    final targetGlobal = renderObject.localToGlobal(Offset.zero);
+    final double screenHeight = MediaQuery.of(context).size.height;
+    final double spaceBelow = screenHeight - (targetGlobal.dy + size.height) - 16;
+    final double spaceAbove = targetGlobal.dy - 16;
+
+    final bool showBelow = _shouldShowBelow(size, idealHeight);
+
+    if (showBelow) {
+      if (spaceBelow < effectiveMaxHeight) {
+        effectiveMaxHeight = math.max(60.0, spaceBelow);
+      }
+    } else {
+      if (spaceAbove < effectiveMaxHeight) {
+        effectiveMaxHeight = math.max(60.0, spaceAbove);
+      }
+    }
+
     final double effectiveMaxHeightInner = effectiveMaxHeight - _borderWidth;
-    final double maxListHeight = math.max(effectiveRowHeight, effectiveMaxHeightInner);
-    final double availableListHeight = (effectiveMaxHeightInner - reservedHeight)
-        .clamp(effectiveRowHeight, maxListHeight)
-        .toDouble();
+    final double maxListHeight = math.max(
+      effectiveRowHeight,
+      effectiveMaxHeightInner,
+    );
+    final double availableListHeight =
+        (effectiveMaxHeightInner - reservedHeight)
+            .clamp(effectiveRowHeight, maxListHeight)
+            .toDouble();
     final bool isEmptyState = _filteredItems.isEmpty;
     final bool hasMaxVisibleItems =
-      widget.maxVisibleItems != null && widget.maxVisibleItems! > 0;
+        widget.maxVisibleItems != null && widget.maxVisibleItems! > 0;
     final int itemCount = _filteredItems.length;
     final int cappedVisibleCount = hasMaxVisibleItems
-      ? itemCount.clamp(1, math.max(1, widget.maxVisibleItems!))
-      : math.max(1, itemCount);
+        ? itemCount.clamp(1, math.max(1, widget.maxVisibleItems!))
+        : math.max(1, itemCount);
 
     final double dynamicHeight = (_filteredItems.length * effectiveRowHeight)
-      .clamp(effectiveRowHeight, availableListHeight)
-      .toDouble();
+        .clamp(effectiveRowHeight, availableListHeight)
+        .toDouble();
     final double cappedHeight = (cappedVisibleCount * effectiveRowHeight)
-      .clamp(effectiveRowHeight, availableListHeight)
-      .toDouble();
+        .clamp(effectiveRowHeight, availableListHeight)
+        .toDouble();
     final double listHeight = (!isSearchActive && hasMaxVisibleItems)
-      ? cappedHeight
-      : dynamicHeight;
+        ? cappedHeight
+        : dynamicHeight;
     final double emptyStateHeight = availableListHeight
         .clamp(64.0, 80.0)
         .toDouble();
-    final double contentListHeight = isEmptyState ? emptyStateHeight : listHeight;
+    final double contentListHeight = isEmptyState
+        ? emptyStateHeight
+        : listHeight;
     final bool shouldShowListScrollbar =
-      (_filteredItems.length * effectiveRowHeight) > contentListHeight;
-    final double overlayHeight =
-        (reservedHeight + contentListHeight + _borderWidth).clamp(0, effectiveMaxHeight).toDouble();
+        (_filteredItems.length * effectiveRowHeight) > contentListHeight;
 
     return Stack(
       children: [
@@ -575,7 +589,9 @@ class _FormDropdownState<T> extends State<FormDropdown<T>> {
         ),
         CompositedTransformFollower(
           link: _layerLink,
-          offset: _calculateOverlayOffset(size, overlayHeight),
+          targetAnchor: showBelow ? Alignment.bottomLeft : Alignment.topLeft,
+          followerAnchor: showBelow ? Alignment.topLeft : Alignment.bottomLeft,
+          offset: _calculateOverlayOffset(size, showBelow),
           showWhenUnlinked: false,
           child: Material(
             elevation: 6,
@@ -611,7 +627,8 @@ class _FormDropdownState<T> extends State<FormDropdown<T>> {
                           style: const TextStyle(fontSize: 13),
                           decoration: InputDecoration(
                             isDense: true,
-                            hintText: widget.placeholder ?? widget.hint ?? 'Search',
+                            hintText:
+                                widget.placeholder ?? widget.hint ?? 'Search',
                             hintStyle: const TextStyle(
                               color: AppTheme.textMuted,
                               fontSize: 13,
@@ -695,8 +712,8 @@ class _FormDropdownState<T> extends State<FormDropdown<T>> {
                       ),
                     )
                   else if (widget.listBuilder != null)
-                    SizedBox(
-                      height: listHeight,
+                    ConstrainedBox(
+                      constraints: BoxConstraints(maxHeight: listHeight),
                       child: Scrollbar(
                         controller: _listScrollCtrl,
                         thumbVisibility: shouldShowListScrollbar,
@@ -704,126 +721,130 @@ class _FormDropdownState<T> extends State<FormDropdown<T>> {
                         radius: const Radius.circular(3),
                         child: SingleChildScrollView(
                           controller: _listScrollCtrl,
+                          physics: const ClampingScrollPhysics(),
                           child: widget.listBuilder!(_filteredItems, (item) {
-                        final int index = _filteredItems.indexOf(item);
-                        final bool isSelected = widget.multiSelect
-                          ? widget.selectedValues.contains(item)
-                            : item == widget.value;
-                        final bool isHovered = _hoveredIndex == index;
-                        final bool enabled =
-                            widget.isItemEnabled?.call(item) ?? true;
+                            final int index = _filteredItems.indexOf(item);
+                            final bool isSelected = widget.multiSelect
+                                ? widget.selectedValues.contains(item)
+                                : item == widget.value;
+                            final bool isHovered = _hoveredIndex == index;
+                            final bool enabled =
+                                widget.isItemEnabled?.call(item) ?? true;
 
-                        return MouseRegion(
-                          onEnter: (_) {
-                            if (!enabled) return;
-                            setState(() => _hoveredIndex = index);
-                            _markOverlayNeedsBuild();
-                          },
-                          onExit: (_) {
-                            if (!enabled) return;
-                            setState(() => _hoveredIndex = null);
-                            _markOverlayNeedsBuild();
-                          },
-                          child: Material(
-                            color: Colors.transparent,
-                            child: InkWell(
-                              onTap: enabled
-                                  ? () => _handleItemTap(item)
-                                  : null,
-                              hoverColor: AppTheme.infoBg,
-                              splashColor: Colors.transparent,
-                              highlightColor: Colors.transparent,
-                              child: widget.itemBuilder!(
-                                item,
-                                isSelected,
-                                isHovered,
+                            final Color itemBg = enabled
+                                ? (isHovered
+                                    ? const Color(0xFF3B82F6)
+                                    : (isSelected ? const Color(0xFFF3F4F6) : Colors.transparent))
+                                : Colors.transparent;
+
+                            return MouseRegion(
+                              onEnter: (_) {
+                                if (!enabled) return;
+                                setState(() => _hoveredIndex = index);
+                                _markOverlayNeedsBuild();
+                              },
+                              onExit: (_) {
+                                if (!enabled) return;
+                                setState(() => _hoveredIndex = null);
+                                _markOverlayNeedsBuild();
+                              },
+                              child: Material(
+                                color: Colors.transparent,
+                                child: InkWell(
+                                  onTap: enabled
+                                      ? () => _handleItemTap(item)
+                                      : null,
+                                  hoverColor: Colors.transparent,
+                                  splashColor: Colors.transparent,
+                                  highlightColor: Colors.transparent,
+                                  child: Container(
+                                    color: itemBg,
+                                    child: widget.itemBuilder!(
+                                      item,
+                                      isSelected,
+                                      isHovered,
+                                    ),
+                                  ),
+                                ),
                               ),
-                            ),
-                          ),
-                        );
-                      }),
+                            );
+                          }),
                         ),
-                      )
+                      ),
                     )
                   else
-                    SizedBox(
-                      height: listHeight,
+                    ConstrainedBox(
+                      constraints: BoxConstraints(maxHeight: listHeight),
                       child: Scrollbar(
                         controller: _listScrollCtrl,
                         thumbVisibility: shouldShowListScrollbar,
                         thickness: 6,
                         radius: const Radius.circular(3),
-                        child: Listener(
-                          onPointerSignal: (event) {
-                            if (event is PointerScrollEvent) {
-                              if (!_listScrollCtrl.hasClients) return;
+                        child: ListView.builder(
+                          controller: _listScrollCtrl,
+                          physics: const ClampingScrollPhysics(),
+                          shrinkWrap: true,
+                          padding: EdgeInsets.zero,
+                          itemCount: _filteredItems.length,
+                          itemBuilder: (context, index) {
+                            final item = _filteredItems[index];
+                            final bool isSelected = widget.multiSelect
+                                ? widget.selectedValues.contains(item)
+                                : item == widget.value;
+                            final bool isHovered = _hoveredIndex == index;
+                            final bool enabled =
+                                widget.isItemEnabled?.call(item) ?? true;
 
-                              final delta = event.scrollDelta.dy;
-                              final max =
-                                  _listScrollCtrl.position.maxScrollExtent;
-                              final min =
-                                  _listScrollCtrl.position.minScrollExtent;
+                            // ✅ If custom renderer exists, use it
+                            final Widget rowChild = widget.itemBuilder != null
+                                ? widget.itemBuilder!(
+                                    item,
+                                    isSelected,
+                                    isHovered,
+                                  )
+                                : _defaultRow(
+                                    item,
+                                    isSelected,
+                                    isHovered,
+                                    enabled,
+                                  );
 
-                              final next = (_listScrollCtrl.offset + delta)
-                                  .clamp(min, max);
-                              _listScrollCtrl.jumpTo(next);
-                            }
-                          },
-                          child: ListView.builder(
-                            controller: _listScrollCtrl,
-                            padding: EdgeInsets.zero,
-                            itemCount: _filteredItems.length,
-                            itemBuilder: (context, index) {
-                              final item = _filteredItems[index];
-                              final bool isSelected = widget.multiSelect
-                                  ? widget.selectedValues.contains(item)
-                                  : item == widget.value;
-                              final bool isHovered = _hoveredIndex == index;
-                              final bool enabled =
-                                  widget.isItemEnabled?.call(item) ?? true;
+                            final Color itemBg = enabled
+                                ? (isHovered
+                                    ? const Color(0xFF3B82F6)
+                                    : (isSelected ? const Color(0xFFF3F4F6) : Colors.transparent))
+                                : Colors.transparent;
 
-                              // ✅ If custom renderer exists, use it
-                              final Widget rowChild = widget.itemBuilder != null
-                                  ? widget.itemBuilder!(
-                                      item,
-                                      isSelected,
-                                      isHovered,
-                                    )
-                                  : _defaultRow(
-                                      item,
-                                      isSelected,
-                                      isHovered,
-                                      enabled,
-                                    );
-
-                              // If itemBuilder is provided, it should only render content.
-                              // We still need hover tracking + click wrapper.
-                              return MouseRegion(
-                                onEnter: (_) {
-                                  if (!enabled) return;
-                                  setState(() => _hoveredIndex = index);
-                                  _markOverlayNeedsBuild();
-                                },
-                                onExit: (_) {
-                                  if (!enabled) return;
-                                  setState(() => _hoveredIndex = null);
-                                  _markOverlayNeedsBuild();
-                                },
-                                child: Material(
-                                  color: Colors.transparent,
-                                  child: InkWell(
-                                    onTap: enabled
-                                        ? () => _handleItemTap(item)
-                                        : null,
-                                    hoverColor: AppTheme.infoBg,
-                                    splashColor: Colors.transparent,
-                                    highlightColor: Colors.transparent,
+                            // If itemBuilder is provided, it should only render content.
+                            // We still need hover tracking + click wrapper.
+                            return MouseRegion(
+                              onEnter: (_) {
+                                if (!enabled) return;
+                                setState(() => _hoveredIndex = index);
+                                _markOverlayNeedsBuild();
+                              },
+                              onExit: (_) {
+                                if (!enabled) return;
+                                setState(() => _hoveredIndex = null);
+                                _markOverlayNeedsBuild();
+                              },
+                              child: Material(
+                                color: Colors.transparent,
+                                child: InkWell(
+                                  onTap: enabled
+                                      ? () => _handleItemTap(item)
+                                      : null,
+                                  hoverColor: Colors.transparent,
+                                  splashColor: Colors.transparent,
+                                  highlightColor: Colors.transparent,
+                                  child: Container(
+                                    color: itemBg,
                                     child: rowChild,
                                   ),
                                 ),
-                              );
-                            },
-                          ),
+                              ),
+                            );
+                          },
                         ),
                       ),
                     ),
@@ -914,18 +935,15 @@ class _FormDropdownState<T> extends State<FormDropdown<T>> {
   }
 
   Widget _defaultRow(T item, bool isSelected, bool isHovered, bool enabled) {
-    Color bg = Colors.transparent;
     Color text = AppTheme.textPrimary; // Gray-900 default
 
     if (!enabled) {
       text = AppTheme.textMuted; // Gray-400
     } else {
       if (isHovered) {
-        bg = AppTheme.infoBlue;
         text = Colors.white;
       } else if (isSelected) {
-        bg = Colors.transparent;
-        text = AppTheme.textPrimary;
+        text = const Color(0xFF111827);
       }
     }
 
@@ -936,7 +954,7 @@ class _FormDropdownState<T> extends State<FormDropdown<T>> {
     return Container(
       height: _rowHeight,
       padding: const EdgeInsets.symmetric(horizontal: 12),
-      color: bg,
+      color: Colors.transparent,
       child: Row(
         children: [
           Expanded(
@@ -951,12 +969,6 @@ class _FormDropdownState<T> extends State<FormDropdown<T>> {
               overflow: TextOverflow.ellipsis,
             ),
           ),
-          if (enabled && isSelected)
-            Icon(
-              Icons.check,
-              size: 16,
-              color: isHovered ? Colors.white : AppTheme.primaryBlueDark,
-            ),
         ],
       ),
     );
@@ -976,68 +988,65 @@ class _FormDropdownState<T> extends State<FormDropdown<T>> {
       runSpacing: 6,
       children: widget.selectedValues.map((item) {
         final String label = widget.displayStringForValue != null
-              ? widget.displayStringForValue!(item)
-              : item.toString();
-          final bool canRemove =
-              widget.isSelectedValueRemovable?.call(item) ?? true;
-          final bool isHovered = _hoveredSelectedChips.contains(item);
+            ? widget.displayStringForValue!(item)
+            : item.toString();
+        final bool canRemove =
+            widget.isSelectedValueRemovable?.call(item) ?? true;
+        final bool isHovered = _hoveredSelectedChips.contains(item);
 
-          return MouseRegion(
-            onEnter: (_) => setState(() => _hoveredSelectedChips.add(item)),
-            onExit: (_) => setState(() => _hoveredSelectedChips.remove(item)),
-            child: Container(
-              margin: const EdgeInsets.only(right: 4),
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-              decoration: BoxDecoration(
-                color: isHovered ? Colors.white : AppTheme.bgDisabled,
-                borderRadius: BorderRadius.circular(4),
-                border: isHovered
-                    ? Border.all(color: AppTheme.borderColor)
-                    : null,
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 140),
-                    child: Text(
-                      label,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        fontSize: 12,
-                        color: AppTheme.textPrimary,
-                      ),
+        return MouseRegion(
+          onEnter: (_) => setState(() => _hoveredSelectedChips.add(item)),
+          onExit: (_) => setState(() => _hoveredSelectedChips.remove(item)),
+          child: Container(
+            margin: const EdgeInsets.only(right: 4),
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+            decoration: BoxDecoration(
+              color: isHovered ? Colors.white : AppTheme.bgDisabled,
+              borderRadius: BorderRadius.circular(4),
+              border: isHovered
+                  ? Border.all(color: AppTheme.borderColor)
+                  : null,
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 140),
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 12,
+                      color: AppTheme.textPrimary,
                     ),
                   ),
-                  if (canRemove) ...[
-                    const SizedBox(width: 4),
-                    GestureDetector(
-                      onTap: widget.enabled
-                          ? () {
-                              // Block the parent InkWell from toggling the
-                              // dropdown open after the chip is removed.
-                              _blockToggleOnce = true;
-                              final List<T> nextValues = List<T>.from(
-                                widget.selectedValues,
-                              )..remove(item);
-                              widget.onSelectedValuesChanged?.call(nextValues);
-                            }
-                          : null,
-                      child: Icon(
-                        Icons.close,
-                        size: 14,
-                        color: isHovered
-                            ? AppTheme.errorRed
-                            : AppTheme.textSecondary,
-                      ),
+                ),
+                if (canRemove) ...[
+                  const SizedBox(width: 4),
+                  GestureDetector(
+                    onTap: widget.enabled
+                        ? () {
+                            final List<T> nextValues = List<T>.from(
+                              widget.selectedValues,
+                            )..remove(item);
+                            widget.onSelectedValuesChanged?.call(nextValues);
+                          }
+                        : null,
+                    child: Icon(
+                      Icons.close,
+                      size: 14,
+                      color: isHovered
+                          ? AppTheme.errorRed
+                          : AppTheme.textSecondary,
                     ),
-                  ],
+                  ),
                 ],
-              ),
+              ],
             ),
-          );
-        }).toList(),
+          ),
+        );
+      }).toList(),
     );
   }
 
@@ -1055,6 +1064,19 @@ class _FormDropdownState<T> extends State<FormDropdown<T>> {
     final bool hasError = widget.errorText != null;
     final double effectiveHeight = widget.height ?? _fieldHeight;
 
+    final borderRadius = widget.borderRadius ?? BorderRadius.circular(4);
+    bool isUniform = widget.showLeftBorder && widget.showRightBorder;
+    if (widget.border != null) {
+      final b = widget.border;
+      if (b is Border) {
+        if (!b.isUniform) {
+          isUniform = false;
+        }
+      } else {
+        isUniform = false;
+      }
+    }
+
     final Widget field = CompositedTransformTarget(
       link: _layerLink,
       child: MouseRegion(
@@ -1063,92 +1085,121 @@ class _FormDropdownState<T> extends State<FormDropdown<T>> {
         child: InkWell(
           onTap: widget.enabled ? _toggleDropdown : null,
           hoverColor: Colors.transparent,
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 200),
-            height: widget.multiSelect ? null : effectiveHeight,
-            constraints: widget.multiSelect
-                ? BoxConstraints(minHeight: effectiveHeight)
-                : null,
-            padding: widget.padding ?? const EdgeInsets.symmetric(horizontal: 10),
-            decoration: BoxDecoration(
-              color: widget.fillColor ?? Colors.white,
-              borderRadius: widget.borderRadius ?? BorderRadius.circular(4),
-              border:
-                  widget.border ??
-                  Border(
-                    top: _getBorderSide(hasError),
-                    bottom: _getBorderSide(hasError),
-                    left: widget.showLeftBorder
-                        ? _getBorderSide(hasError)
-                        : BorderSide.none,
-                    right: widget.showRightBorder
-                        ? _getBorderSide(hasError)
-                        : BorderSide.none,
-                  ),
-            ),
-            child: Row(
-              children: [
-                if (widget.prefixWidget != null) ...[
-                  widget.prefixWidget!,
-                  const SizedBox(width: 8),
-                ],
-                Expanded(
-                  child: widget.multiSelect
-                      ? _buildMultiSelectValue()
-                      : Text(
-                          hasValue
-                              ? (widget.displayStringForValue != null
-                                    ? widget.displayStringForValue!(
-                                        widget.value as T,
-                                      )
-                                    : widget.value.toString())
-                              : (widget.hint ?? ''),
-                          textAlign: widget.textAlign,
-                          overflow: TextOverflow.ellipsis,
-                          style: widget.textStyle ??
-                              TextStyle(
-                                fontSize: 13,
-                                color: hasValue
-                                    ? AppTheme.textPrimary
-                                    : AppTheme.textMuted,
-                              ),
+          child: ClipRRect(
+            borderRadius: borderRadius,
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 200),
+              height: widget.multiSelect ? null : effectiveHeight,
+              constraints: widget.multiSelect
+                  ? BoxConstraints(minHeight: effectiveHeight)
+                  : null,
+              padding:
+                  widget.padding ?? const EdgeInsets.symmetric(horizontal: 10),
+              decoration: BoxDecoration(
+                color: widget.fillColor ?? Colors.white,
+                borderRadius: isUniform ? borderRadius : null,
+                border: (_isOpen || _isHoveredField || widget.isHovered)
+                    ? Border(
+                        top: BorderSide(
+                          color: hasError ? AppTheme.errorRed : const Color(0xFF3B82F6),
+                          width: AppTheme.inputActiveBorderWidth,
                         ),
-                ),
-                if (widget.onEdit != null && hasValue) ...[
-                  const SizedBox(width: 8),
-                  GestureDetector(
-                    onTap: () {
-                      _blockToggleOnce = true;
-                      widget.onEdit!();
-                    },
-                    child: const Icon(
-                      Icons.edit,
-                      size: 14,
-                      color: AppTheme.primaryBlueDark,
+                        bottom: BorderSide(
+                          color: hasError ? AppTheme.errorRed : const Color(0xFF3B82F6),
+                          width: AppTheme.inputActiveBorderWidth,
+                        ),
+                        left: widget.showLeftBorder
+                            ? BorderSide(
+                                color: hasError ? AppTheme.errorRed : const Color(0xFF3B82F6),
+                                width: AppTheme.inputActiveBorderWidth,
+                              )
+                            : BorderSide.none,
+                        right: widget.showRightBorder
+                            ? BorderSide(
+                                color: hasError ? AppTheme.errorRed : const Color(0xFF3B82F6),
+                                width: AppTheme.inputActiveBorderWidth,
+                              )
+                            : BorderSide.none,
+                      )
+                    : (widget.border ??
+                        Border(
+                          top: _getBorderSide(hasError),
+                          bottom: _getBorderSide(hasError),
+                          left: widget.showLeftBorder
+                              ? _getBorderSide(hasError)
+                              : BorderSide.none,
+                          right: widget.showRightBorder
+                              ? _getBorderSide(hasError)
+                              : BorderSide.none,
+                        )),
+              ),
+              child: Row(
+                children: [
+                  if (widget.prefixWidget != null) ...[
+                    widget.prefixWidget!,
+                    const SizedBox(width: 8),
+                  ],
+                  Expanded(
+                    child: widget.multiSelect
+                        ? _buildMultiSelectValue()
+                        : Text(
+                            hasValue
+                                ? (widget.displayStringForValue != null
+                                      ? widget.displayStringForValue!(
+                                          widget.value as T,
+                                        )
+                                      : widget.value.toString())
+                                : (widget.hint ?? ''),
+                            textAlign: widget.textAlign,
+                            overflow: TextOverflow.ellipsis,
+                            style: widget.textStyle ??
+                                TextStyle(
+                                  fontSize: 13,
+                                  color: hasValue
+                                      ? AppTheme.textPrimary
+                                      : AppTheme.textMuted,
+                                ),
+                          ),
+                  ),
+                  if (widget.onEdit != null && hasValue) ...[
+                    const SizedBox(width: 8),
+                    GestureDetector(
+                      onTap: () {
+                        _blockToggleOnce = true;
+                        widget.onEdit!();
+                      },
+                      child: const Icon(
+                        Icons.edit,
+                        size: 14,
+                        color: AppTheme.primaryBlueDark,
+                      ),
                     ),
-                  ),
-                ],
-                if (widget.allowClear && hasValue) ...[
-                  const SizedBox(width: 8),
-                  GestureDetector(
-                    onTap: _handleClear,
-                    child: const Icon(
-                      Icons.close,
-                      size: 14,
-                      color: AppTheme.errorRed,
+                  ],
+                  if (widget.allowClear && hasValue && (_isHoveredField || widget.isHovered)) ...[
+                    const SizedBox(width: 8),
+                    GestureDetector(
+                      onTap: _handleClear,
+                      child: const Icon(
+                        Icons.close,
+                        size: 14,
+                        color: AppTheme.errorRed,
+                      ),
                     ),
-                  ),
+                  ],
+                  if (widget.showArrowOnSelection || !hasValue) ...[
+                    const SizedBox(width: 6),
+                    Icon(
+                      _isOpen
+                          ? Icons.keyboard_arrow_up
+                          : Icons.keyboard_arrow_down,
+                      size: widget.iconSize ?? 18,
+                      color: _isOpen
+                          ? AppTheme.primaryBlueDark
+                          : AppTheme.textSecondary,
+                    ),
+                  ],
                 ],
-                if (widget.showArrowOnSelection || !hasValue) ...[
-                  const SizedBox(width: 6),
-                  Icon(
-                    _isOpen ? Icons.keyboard_arrow_up : Icons.keyboard_arrow_down,
-                    size: widget.iconSize ?? 18,
-                    color:
-                        _isOpen ? AppTheme.primaryBlueDark : AppTheme.textSecondary,
-                  ),
-                ],
-              ],
+              ),
             ),
           ),
         ),
@@ -1169,7 +1220,7 @@ class _FormDropdownState<T> extends State<FormDropdown<T>> {
           : hasError
           ? AppTheme.errorRed
           : (_isOpen || isHovered)
-          ? AppTheme.infoBlue
+          ? AppTheme.primaryBlue
           : AppTheme.borderColor,
       width: isActiveBorder
           ? AppTheme.inputActiveBorderWidth

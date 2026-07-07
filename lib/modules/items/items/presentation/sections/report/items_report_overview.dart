@@ -1,12 +1,13 @@
 // ignore_for_file: deprecated_member_use
 // FILE: lib/modules/items/items/presentation/sections/report/items_items_report_overview.dart
 
+import 'package:zerpai_erp/shared/utils/org_scope_resolver.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:zerpai_erp/modules/items/items/controllers/items_controller.dart';
 import 'package:zerpai_erp/modules/items/items/models/item_model.dart';
 import 'package:zerpai_erp/modules/auth/controller/auth_controller.dart';
-import 'package:zerpai_erp/modules/auth/services/permission_service.dart';
+import 'package:zerpai_erp/core/auth/capability_service.dart';
 import 'package:zerpai_erp/shared/widgets/zerpai_layout.dart';
 import 'package:go_router/go_router.dart';
 import 'package:zerpai_erp/core/routing/app_routes.dart';
@@ -54,8 +55,7 @@ class _ItemsReportScreenState extends ConsumerState<ItemsReportScreen> {
       queryParameters['filter'] = filterValue;
     }
     final orgSystemId =
-        GoRouterState.of(context).pathParameters['orgSystemId'] ??
-        '0000000000';
+        resolveOrgSystemId(context);
     context.goNamed(
       AppRoutes.itemsReport,
       pathParameters: {'orgSystemId': orgSystemId},
@@ -446,7 +446,7 @@ class _ItemsReportScreenState extends ConsumerState<ItemsReportScreen> {
     final user = ref.read(authUserProvider);
     final canViewItems =
         user != null &&
-        PermissionService.hasModuleAction(user, 'item', action: 'view');
+        CapabilityService.canUserAction(user, 'items.item.view', action: 'view');
     if (!canViewItems) {
       return;
     }
@@ -475,8 +475,7 @@ class _ItemsReportScreenState extends ConsumerState<ItemsReportScreen> {
 
     if (item.id != null) {
       final orgSystemId =
-          GoRouterState.of(context).pathParameters['orgSystemId'] ??
-          '0000000000';
+          resolveOrgSystemId(context);
       context.goNamed(
         AppRoutes.itemsDetail,
         pathParameters: {'orgSystemId': orgSystemId, 'id': item.id!},
@@ -490,7 +489,7 @@ class _ItemsReportScreenState extends ConsumerState<ItemsReportScreen> {
     final user = ref.watch(authUserProvider);
     final canViewItems =
         user != null &&
-        PermissionService.hasModuleAction(user, 'item', action: 'view');
+        CapabilityService.canUserAction(user, 'items.item.view', action: 'view');
 
     if (!canViewItems) {
       return ZerpaiLayout(
@@ -523,7 +522,7 @@ class _ItemsReportScreenState extends ConsumerState<ItemsReportScreen> {
     final user = ref.read(authUserProvider);
     final canEditItems =
         user != null &&
-        PermissionService.hasModuleAction(user, 'item', action: 'edit');
+        CapabilityService.canUserAction(user, 'items.item.edit', action: 'edit');
     if (!canEditItems) {
       return 0;
     }
@@ -546,7 +545,7 @@ class _ItemsReportScreenState extends ConsumerState<ItemsReportScreen> {
     final user = ref.read(authUserProvider);
     final canEditItems =
         user != null &&
-        PermissionService.hasModuleAction(user, 'item', action: 'edit');
+        CapabilityService.canUserAction(user, 'items.item.edit', action: 'edit');
     if (!canEditItems) {
       return 0;
     }
@@ -569,7 +568,7 @@ class _ItemsReportScreenState extends ConsumerState<ItemsReportScreen> {
     final user = ref.read(authUserProvider);
     final canDeleteItems =
         user != null &&
-        PermissionService.hasModuleAction(user, 'item', action: 'delete');
+        CapabilityService.canUserAction(user, 'items.item.delete', action: 'delete');
     if (!canDeleteItems) return 0;
 
     final controller = ref.read(itemsControllerProvider.notifier);

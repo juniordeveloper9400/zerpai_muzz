@@ -4,10 +4,17 @@ import '../models/user_model.dart';
 
 class PermissionService {
   static const Map<String, List<String>> _moduleAliases = {
+    'users': ['users_roles'],
     'shipments': ['sales_shipments'],
     'sales_shipments': ['shipments'],
     'ewaybill_perms': ['ewaybill_settings'],
     'ewaybill_settings': ['ewaybill_perms'],
+    'branch_price_lists': ['price_list'],
+    'price_list': ['branch_price_lists'],
+    'recurring_bills': ['bills'],
+    'bills': ['recurring_bills'],
+    'accountant_settings': ['general_prefs'],
+    'general_prefs': ['accountant_settings'],
   };
 
   /// Check exact module/action permission from the backend-delivered auth payload.

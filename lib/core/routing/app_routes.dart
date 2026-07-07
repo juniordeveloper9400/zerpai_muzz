@@ -8,6 +8,7 @@ class AppRoutes {
   static const String home = '/home';
   static const String settings = '/settings';
   static const String settingsOrgProfile = '/settings/orgprofile';
+  static const String settingsOrgProfileEdit = '/settings/orgprofile/edit';
   static const String settingsOrgBranding = '/settings/orgbranding';
   static const String settingsLocations = '/settings/locations';
   static const String settingsLocationsCreate = '/settings/locations/create';
@@ -134,6 +135,7 @@ class AppRoutes {
   // Sales — Invoices
   static const String salesInvoices = '/sales/invoices';
   static const String salesInvoicesCreate = '/sales/invoices/create';
+  static const String salesInvoicesEdit = '/sales/invoices/:id/edit';
   static const String salesInvoicesDetail = '/sales/invoices/:id';
 
   // Sales — Delivery Challans
@@ -152,6 +154,7 @@ class AppRoutes {
 
   // Sales — Returns
   static const String salesReturns = '/sales/returns';
+  static const String salesReturnsOverview = salesReturns;
   static const String salesReturnsCreate = '/sales/returns/create';
   static const String salesReturnsDetail = '/sales/returns/:id';
 
@@ -229,20 +232,30 @@ class AppRoutes {
   static const String itemMapping = '/items/mapping';
   static const String itemMappingCreate = '/items/mapping/create';
 
-  // Item Trade Setup
-  static const String itemTradeSetup = '/items/trade-setup';
-  static const String itemTradeSetupCreate = '/items/trade-setup/create';
-  static const String itemTradeSetupDetail = '/items/trade-setup/:id';
-
   // Other top-level modules
   static const String purchases = '/purchases';
   static const String documents = '/documents';
   static const String auditLogs = '/audit-logs';
 
+  // Procurement - Purchase Requests
+  static const String procurement = '/purchases/procurement';
+  static const String procurementPurchaseRequests =
+      '/purchases/procurement/purchase-requests';
+  static const String procurementPurchaseRequestsCreate =
+      '/purchases/procurement/purchase-requests/create';
+  static const String procurementPurchaseRequestOverview =
+      '/purchases/procurement/purchase-requests/:id';
+  static const String procurementRequestedItems =
+      '/purchases/procurement/purchase-requests/requested-items';
+
+  // Procurement - Approvals
+  static const String procurementApprovals = '/purchases/procurement/approvals';
+  static const String procurementApprovalsOverview =
+      '/purchases/procurement/approvals/overview';
+
   // Purchases - Vendors
   static const String vendors = '/purchases/vendors';
   static const String vendorsCreate = '/purchases/vendors/create';
-  static const String vendorsDetail = '/purchases/vendors/:id';
   static const String purchasesVendors = '/purchases/vendors'; // Legacy
   static const String purchasesVendorsCreate =
       '/purchases/vendors/create'; // Legacy
@@ -270,6 +283,11 @@ class AppRoutes {
       '/purchases/purchase-receives/create';
   static const String purchaseReceivesEdit =
       '/purchases/purchase-receives/edit/:id';
+  static const String purchaseReturns = '/purchases/purchase-returns';
+  static const String purchaseReturnsCreate =
+      '/purchases/purchase-returns/create';
+  static const String purchaseReturnsDetail =
+      '/purchases/purchase-returns/:id';
   static const String purchasesPurchaseOrders =
       '/purchases/purchase-orders'; // Legacy
   static const String purchasesPurchaseOrdersCreate =
@@ -278,6 +296,8 @@ class AppRoutes {
   // Purchases - Bills
   static const String bills = '/purchases/bills';
   static const String billsCreate = '/purchases/bills/create';
+  static const String billsDetail = '/purchases/bills/:id';
+  static const String billsEdit = '/purchases/bills/:id/edit';
 
   // Purchases - Recurring Bills
   static const String recurringBills = '/purchases/recurring-bills';
@@ -340,12 +360,6 @@ class AppRoutes {
   static const String accountantSettings = '/accountant/settings';
   static const String accountantTransactionsReport =
       '/accountant/transactions-report';
-
-  // Procurement
-  static const String procurementPurchaseRequests = '/procurement/purchase-requests';
-  static const String procurementPurchaseRequestsCreate = '/procurement/purchase-requests/create';
-  static const String procurementPurchaseRequestOverview = '/procurement/purchase-requests/:id';
-  static const String procurementRequestedItems = '/procurement/purchase-requests/requested-items';
-  static const String procurementApprovals = '/procurement/approvals';
-  static const String procurementApprovalsOverview = '/procurement/approvals/overview';
 }
+
+

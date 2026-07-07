@@ -8,6 +8,13 @@ class ApiEndpoints {
   static const String customers = 'customers';
   static const String salesOrders = 'sales-orders';
   static const String invoices = 'invoices';
+  static const String creditNotes = 'credit-notes';
+  static const String salesReturns = 'sales-returns';
+  static const String salesReturnsNextNumber = 'sales-returns/next-number';
+  static String salesReturnReceives(String salesReturnId) =>
+      'sales-returns/$salesReturnId/receives';
+  static String salesReturnReceive(String salesReturnId, String receiveId) =>
+      'sales-returns/$salesReturnId/receives/$receiveId';
 
   // Purchases endpoints
   static const String vendors = 'vendors';
@@ -17,6 +24,9 @@ class ApiEndpoints {
   static const String purchaseReceives = 'purchase-receives';
   static const String purchaseReceiveNextNumber =
       'purchase-receives/next-number';
+  static const String purchaseReturns = 'purchase-returns';
+  static const String purchaseReturnNextNumber =
+      'purchase-returns/next-number';
   static const String warehouses = 'warehouses-settings';
   static const String bills = 'bills';
 

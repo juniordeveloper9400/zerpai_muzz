@@ -91,7 +91,6 @@ standalone depending on the variant.
 | `ColumnCustomizerDialog` | `tables/column_customizer.dart` | Reorderable list dialog for table column customization (visibility, order, locking); uses `ColumnConfig` model |
 | `ColumnConfig` | `../models/column_config.dart` | Model for table column settings: id, label, isVisible, orderIndex, isLocked |
 | `ZModuleTable<T>` | `tables/z_module_table.dart` | Reusable module list table shell (Sales-Orders-style): header menu, select-all/row select, sortable headers, configurable columns, wrap/clip text toggle, row-cell builder hooks |
-| `ColResizeHandle` | `tables/col_resize_handle.dart` | 8 px draggable column-resize handle; place between header `SizedBox` cells. Hover shows border-gray divider, drag shows blue divider + resize cursor. `onResize(delta)` callback gives pixel delta to clamp into column width state. |
 
 ### Dialogs
 
@@ -99,6 +98,7 @@ standalone depending on the variant.
 |-------------------|------|-------------|
 | `showZerpaiConfirmationDialog()` | `dialogs/zerpai_confirmation_dialog.dart` | Standard confirmation dialog (warning / danger variants) |
 | `showUnsavedChangesDialog()` | `dialogs/unsaved_changes_dialog.dart` | Confirmation dialog specifically for unsaved changes prompts |
+| `AddressDialog` | `dialogs/address_dialog.dart` | Shared popup dialog for editing/creating billing, shipping, or warehouse addresses with inputs constraints, phone prefixes, and automatic lookup fallback matches |
 | `ManageListDialog` | `inputs/manage_list_dialog.dart` | Two-level dialog: view list → edit individual item |
 | `ManagePaymentTermsDialog` | `inputs/manage_payment_terms_dialog.dart` | Dialog for managing payment term schedules |
 | `ManageCategoriesDialog` | `inputs/manage_categories_dialog.dart` | Dialog for managing category hierarchy |

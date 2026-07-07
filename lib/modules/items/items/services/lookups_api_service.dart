@@ -118,9 +118,14 @@ class LookupsApiService {
     }
   }
 
-  Future<List<Map<String, dynamic>>> getCategories() async {
+  Future<List<Map<String, dynamic>>> getCategories({
+    bool useCache = true,
+  }) async {
     try {
-      final response = await _apiClient.get('/products/lookups/categories');
+      final response = await _apiClient.get(
+        '/products/lookups/categories',
+        useCache: useCache,
+      );
 
       if (response.statusCode == 200) {
         return List<Map<String, dynamic>>.from(response.data);
@@ -183,6 +188,7 @@ class LookupsApiService {
         return taxGroups;
       }
 
+
       return [];
     } catch (e) {
       return [];
@@ -218,14 +224,25 @@ class LookupsApiService {
   Future<List<Map<String, dynamic>>> getManufacturers() async {
     try {
       final response = await _apiClient.get('/products/lookups/manufacturers');
-
       if (response.statusCode == 200) {
         return List<Map<String, dynamic>>.from(response.data);
       }
-
       return [];
     } catch (e) {
-      // Silent in production
+      debugPrint('❌ Error loading manufacturers: $e');
+      return [];
+    }
+  }
+
+  Future<List<Map<String, dynamic>>> getGstTreatments() async {
+    try {
+      final response = await _apiClient.get('/lookups/gst-treatments');
+      if (response.statusCode == 200) {
+        return List<Map<String, dynamic>>.from(response.data);
+      }
+      return [];
+    } catch (e) {
+      debugPrint('❌ Error loading GST treatments: $e');
       return [];
     }
   }
@@ -320,6 +337,33 @@ class LookupsApiService {
   Future<List<Map<String, dynamic>>> syncVendors(
     List<Map<String, dynamic>> items,
   ) => _syncLookup('vendors', items);
+
+  Future<List<Map<String, dynamic>>> getReps() async {
+    try {
+      final response = await _apiClient.get('/products/lookups/reps');
+      if (response.statusCode == 200) {
+        return List<Map<String, dynamic>>.from(response.data);
+      }
+      return [];
+    } catch (e) {
+      return [];
+    }
+  }
+
+  Future<List<Map<String, dynamic>>> searchReps(String query) =>
+      searchLookups('reps', query);
+
+  Future<Map<String, dynamic>> createRep(Map<String, dynamic> payload) async {
+    final response = await _apiClient.post(
+      '/products/lookups/reps',
+      data: payload,
+    );
+    if ((response.statusCode == 200 || response.statusCode == 201) &&
+        response.data is Map) {
+      return Map<String, dynamic>.from(response.data as Map);
+    }
+    throw Exception('Failed to create rep');
+  }
 
   Future<List<Map<String, dynamic>>> getStorageLocations() async {
     try {
@@ -431,6 +475,33 @@ class LookupsApiService {
     List<Map<String, dynamic>> items,
   ) => _syncLookup('payment-terms', items);
 
+  Future<String?> getDefaultPaymentTermId() async {
+    try {
+      final response = await _apiClient.get(
+        '/products/lookups/payment-terms/default',
+        useCache: false,
+      );
+      if (response.statusCode == 200 && response.data is Map) {
+        return response.data['payment_terms_id']?.toString();
+      }
+      return null;
+    } catch (e) {
+      debugPrint('❌ Get Default Payment Term Error: $e');
+      return null;
+    }
+  }
+
+  Future<void> setDefaultPaymentTermId(String paymentTermsId) async {
+    try {
+      await _apiClient.post(
+        '/products/lookups/payment-terms/default',
+        data: {'payment_terms_id': paymentTermsId},
+      );
+    } catch (e) {
+      debugPrint('❌ Set Default Payment Term Error: $e');
+    }
+  }
+
   Future<List<Map<String, dynamic>>> getSalespersons() async {
     try {
       final response = await _apiClient.get('/products/lookups/salespersons');
@@ -482,6 +553,23 @@ class LookupsApiService {
   Future<List<Map<String, dynamic>>> syncDrugSchedules(
     List<Map<String, dynamic>> items,
   ) => _syncLookup('drug-schedules', items);
+  Future<List<Map<String, dynamic>>> syncProductTypes(
+    List<Map<String, dynamic>> items,
+  ) => _syncLookup('product-types', items);
+  Future<Map<String, dynamic>> createProductPackSize({
+    required String packName,
+    required String unitPack,
+  }) async {
+    final response = await _apiClient.post(
+      '/products/lookups/product-pack-sizes',
+      data: {'pack_name': packName, 'unit_pack': unitPack},
+    );
+    if ((response.statusCode == 200 || response.statusCode == 201) &&
+        response.data is Map) {
+      return Map<String, dynamic>.from(response.data as Map);
+    }
+    throw Exception('Failed to create product pack size');
+  }
   Future<Map<String, dynamic>> createDrugSchedule(String name) async {
     final response = await _apiClient.post(
       '/products/lookups/drug-schedules',
@@ -492,6 +580,18 @@ class LookupsApiService {
       return Map<String, dynamic>.from(response.data as Map);
     }
     throw Exception('Failed to create drug schedule');
+  }
+
+  Future<Map<String, dynamic>> createProductType(String name) async {
+    final response = await _apiClient.post(
+      '/products/lookups/product-types',
+      data: {'name': name},
+    );
+    if ((response.statusCode == 200 || response.statusCode == 201) &&
+        response.data is Map) {
+      return Map<String, dynamic>.from(response.data as Map);
+    }
+    throw Exception('Failed to create product type');
   }
 
   Future<List<Map<String, dynamic>>> getAccounts() async {
@@ -573,6 +673,30 @@ class LookupsApiService {
     }
   }
 
+  Future<List<Map<String, dynamic>>> getProductPackSizes() async {
+    try {
+      final response = await _apiClient.get('/products/lookups/product-pack-sizes');
+      if (response.statusCode == 200) {
+        return List<Map<String, dynamic>>.from(response.data);
+      }
+      return [];
+    } catch (e) {
+      return [];
+    }
+  }
+
+  Future<List<Map<String, dynamic>>> getProductTypes() async {
+    try {
+      final response = await _apiClient.get('/products/lookups/product-types');
+      if (response.statusCode == 200) {
+        return List<Map<String, dynamic>>.from(response.data);
+      }
+      return [];
+    } catch (e) {
+      return [];
+    }
+  }
+
   Future<List<Map<String, dynamic>>> _syncLookup(
     String endpoint,
     List<Map<String, dynamic>> items,
@@ -616,9 +740,57 @@ class LookupsApiService {
     }
   }
 
+  Future<List<Map<String, dynamic>>> syncTdsRates(
+    List<Map<String, dynamic>> items,
+  ) => _syncLookup('tds-rates', items);
+
+  Future<List<Map<String, dynamic>>> getTdsGroups() async {
+    try {
+      final response = await _apiClient.get('/products/lookups/tds-groups');
+      if (response.statusCode == 200) {
+        return List<Map<String, dynamic>>.from(response.data);
+      }
+      return [];
+    } catch (e) {
+      return [];
+    }
+  }
+
+  Future<List<Map<String, dynamic>>> syncTdsGroups(
+    List<Map<String, dynamic>> items,
+  ) => _syncLookup('tds-groups', items);
+
   Future<List<Map<String, dynamic>>> getTdsSections() async {
     try {
       final response = await _apiClient.get('/products/lookups/tds-sections');
+      if (response.statusCode == 200) {
+        return List<Map<String, dynamic>>.from(response.data);
+      }
+      return [];
+    } catch (e) {
+      return [];
+    }
+  }
+
+  Future<List<Map<String, dynamic>>> getTcsRates() async {
+    try {
+      final response = await _apiClient.get('/products/lookups/tcs-rates');
+      if (response.statusCode == 200) {
+        return List<Map<String, dynamic>>.from(response.data);
+      }
+      return [];
+    } catch (e) {
+      return [];
+    }
+  }
+
+  Future<List<Map<String, dynamic>>> syncTcsRates(
+    List<Map<String, dynamic>> items,
+  ) => _syncLookup('tcs-rates', items);
+
+  Future<List<Map<String, dynamic>>> getTcsNatures() async {
+    try {
+      final response = await _apiClient.get('/products/lookups/tcs-natures');
       if (response.statusCode == 200) {
         return List<Map<String, dynamic>>.from(response.data);
       }
@@ -649,6 +821,17 @@ class LookupsApiService {
       if (data is Map && data['data'] is List) return (data['data'] as List).cast<Map<String, dynamic>>();
       return [];
     } catch (e) {
+      final message = e.toString();
+      final endpointMissing =
+          message.contains('Cannot GET /api/v1/shipment-preferences') ||
+          message.contains('404') ||
+          message.contains('Not Found');
+      if (endpointMissing) {
+        debugPrint(
+          'ℹ Shipment preferences endpoint unavailable; continuing with empty list.',
+        );
+        return [];
+      }
       return [];
     }
   }
@@ -660,6 +843,17 @@ class LookupsApiService {
       if (data is List) return data.cast<Map<String, dynamic>>();
       return items;
     } catch (e) {
+      final message = e.toString();
+      final endpointMissing =
+          message.contains('Cannot POST /api/v1/shipment-preferences/sync') ||
+          message.contains('404') ||
+          message.contains('Not Found');
+      if (endpointMissing) {
+        debugPrint(
+          'ℹ Shipment preferences sync endpoint unavailable; using local values.',
+        );
+        return items;
+      }
       return items;
     }
   }

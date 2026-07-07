@@ -4,6 +4,7 @@ import 'package:zerpai_erp/core/services/api_client.dart';
 import 'package:zerpai_erp/core/logging/app_logger.dart';
 import 'package:zerpai_erp/modules/inventory/models/warehouse_model.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:hive/hive.dart';
 
 abstract class WarehouseRepository {
   Future<List<Warehouse>> getWarehouses({
@@ -17,7 +18,7 @@ class WarehouseRepositoryImpl implements WarehouseRepository {
   final ApiClient _apiClient;
 
   WarehouseRepositoryImpl({ApiClient? apiClient})
-      : _apiClient = apiClient ?? ApiClient();
+    : _apiClient = apiClient ?? ApiClient();
 
   @override
   Future<List<Warehouse>> getWarehouses({
@@ -25,6 +26,20 @@ class WarehouseRepositoryImpl implements WarehouseRepository {
     String? orgId,
     String? outletId,
   }) async {
+    final box = Hive.box('config');
+    final activeEntityId = (box.get('selected_entity_id') as String?)?.trim();
+
+    List<Warehouse> filterByActiveEntity(List<Warehouse> list) {
+      if (activeEntityId != null && activeEntityId.isNotEmpty) {
+        return list.where((w) {
+          return w.entityId == null ||
+              w.entityId!.isEmpty ||
+              w.entityId == activeEntityId;
+        }).toList();
+      }
+      return list;
+    }
+
     final queryParams = <String, dynamic>{};
     if (orgId != null && orgId.trim().isNotEmpty) {
       final trimmed = orgId.trim();
@@ -45,7 +60,8 @@ class WarehouseRepositoryImpl implements WarehouseRepository {
     }) async {
       final response = await _apiClient.get(
         path,
-        queryParameters: paramsOverride ?? (queryParams.isNotEmpty ? queryParams : null),
+        queryParameters:
+            paramsOverride ?? (queryParams.isNotEmpty ? queryParams : null),
         useCache: !forceRefresh,
       );
       if (response.statusCode != 200) return const <Warehouse>[];
@@ -58,10 +74,15 @@ class WarehouseRepositoryImpl implements WarehouseRepository {
 
     Future<List<Warehouse>> fetchDirectFromSupabase() async {
       final supabase = Supabase.instance.client;
-      final response = await supabase
+      var query = supabase
           .from('warehouses')
-          .select('id, name, warehouse_code, is_active')
-          .order('name');
+          .select('id, name, warehouse_code, is_active, entity_id');
+
+      if (activeEntityId != null && activeEntityId.isNotEmpty) {
+        query = query.eq('entity_id', activeEntityId);
+      }
+
+      final response = await query.order('name');
       final rows = _extractRows(response);
       return rows
           .map(Warehouse.fromJson)
@@ -73,13 +94,13 @@ class WarehouseRepositoryImpl implements WarehouseRepository {
       // Primary source used by inventory create flows.
       final fromLookups = await fetchFrom('/products/lookups/warehouses');
       if (fromLookups.isNotEmpty) {
-        return fromLookups;
+        return filterByActiveEntity(fromLookups);
       }
 
       // Fallback for environments where lookup endpoint is empty/scoped.
       final fromSettings = await fetchFrom('/warehouses-settings');
       if (fromSettings.isNotEmpty) {
-        return fromSettings;
+        return filterByActiveEntity(fromSettings);
       }
 
       // Extra fallback for strict endpoints that only accept snake_case org_id.
@@ -89,13 +110,13 @@ class WarehouseRepositoryImpl implements WarehouseRepository {
           paramsOverride: <String, dynamic>{'org_id': orgId.trim()},
         );
         if (fromSettingsOrgOnly.isNotEmpty) {
-          return fromSettingsOrgOnly;
+          return filterByActiveEntity(fromSettingsOrgOnly);
         }
       }
 
       final fromSupabase = await fetchDirectFromSupabase();
       if (fromSupabase.isNotEmpty) {
-        return fromSupabase;
+        return filterByActiveEntity(fromSupabase);
       }
 
       return const <Warehouse>[];
@@ -109,7 +130,7 @@ class WarehouseRepositoryImpl implements WarehouseRepository {
       try {
         final fromSupabase = await fetchDirectFromSupabase();
         if (fromSupabase.isNotEmpty) {
-          return fromSupabase;
+          return filterByActiveEntity(fromSupabase);
         }
       } catch (supabaseError) {
         AppLogger.warning(

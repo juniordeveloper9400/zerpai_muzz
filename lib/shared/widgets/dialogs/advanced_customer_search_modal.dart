@@ -1,13 +1,15 @@
 import 'package:flutter/material.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import 'package:zerpai_erp/core/theme/app_theme.dart';
+import 'package:zerpai_erp/modules/sales/customers/data/models/sales_customer_model.dart';
 import 'package:zerpai_erp/shared/widgets/inputs/custom_text_field.dart';
 import 'package:zerpai_erp/shared/widgets/z_button.dart';
 
 class AdvancedCustomerSearchModal extends StatefulWidget {
-  const AdvancedCustomerSearchModal({super.key});
+  final List<SalesCustomer> customers;
+  const AdvancedCustomerSearchModal({super.key, required this.customers});
 
-  static Future<String?> show(BuildContext context) {
+  static Future<String?> show(BuildContext context, {List<SalesCustomer> customers = const []}) {
     return showGeneralDialog<String>(
       context: context,
       barrierDismissible: true,
@@ -16,7 +18,7 @@ class AdvancedCustomerSearchModal extends StatefulWidget {
       pageBuilder: (context, anim1, anim2) {
         return Align(
           alignment: Alignment.topCenter,
-          child: const AdvancedCustomerSearchModal(),
+          child: AdvancedCustomerSearchModal(customers: customers),
         );
       },
       transitionDuration: const Duration(milliseconds: 200),
@@ -51,51 +53,14 @@ class _AdvancedCustomerSearchModalState
   ];
   final TextEditingController _searchController = TextEditingController();
 
-  // Dummy data
-  final List<Map<String, String>> _customers = [
-    {
-      'name': 'CUS-1',
-      'id': 'CUS-00013',
-      'email': 'zabnixprivatelimited@gmail.com',
-      'company': 'CUS-1',
-      'phone': '+91-08129542640',
-    },
-    {
-      'name': 'CUS-2',
-      'id': 'CUS-00014',
-      'email': '',
-      'company': 'CUS-2',
-      'phone': '',
-    },
-    {
-      'name': 'CUS-3',
-      'id': 'CUS-00012',
-      'email': 'test@gmail.com',
-      'company': 'CUS-3',
-      'phone': '+91-08129542640',
-    },
-    {
-      'name': 'Ms. STARLEX LTD',
-      'id': 'CUS-00021',
-      'email': '',
-      'company': '',
-      'phone': '+91-08606259910',
-    },
-    {
-      'name': 'SAHAKAR MEDIC...',
-      'id': 'CUS-00020',
-      'email': '',
-      'company': 'SAHAKAR MEDICALS AND SURGICALS ALANALLUR LLP',
-      'phone': '',
-    },
-    {
-      'name': 'SAHAKAR MEDIC...',
-      'id': 'CUS-00019',
-      'email': '',
-      'company': 'SAHAKAR MEDICALS AND SURGICALS HYPER STORE LLP',
-      'phone': '',
-    },
-  ];
+  // Dummy data replaced with real customer data getter
+  List<Map<String, String>> get _customers => widget.customers.map((c) => {
+    'name': c.displayName,
+    'id': c.customerNumber ?? '',
+    'email': c.email ?? '',
+    'company': c.companyName ?? '',
+    'phone': c.phone ?? c.mobilePhone ?? '',
+  }).toList();
 
   @override
   Widget build(BuildContext context) {

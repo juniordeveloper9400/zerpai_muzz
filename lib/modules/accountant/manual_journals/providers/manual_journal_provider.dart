@@ -43,8 +43,6 @@ Map<String, dynamic> _extractMapPayload(dynamic payload) {
   return normalized;
 }
 
-const _defaultOrgId = '00000000-0000-0000-0000-000000000000';
-
 final journalSettingsScopeProvider = Provider<Map<String, dynamic>>((ref) {
   final authUser = ref.watch(authUserProvider);
   final supabaseUserId = Supabase.instance.client.auth.currentUser?.id;
@@ -57,7 +55,7 @@ final journalSettingsScopeProvider = Provider<Map<String, dynamic>>((ref) {
 
   final orgId = (authUser != null && authUser.orgId.isNotEmpty)
       ? authUser.orgId
-      : _defaultOrgId;
+      : null;
 
   return {'orgId': orgId, 'branchId': null, 'userId': userId};
 });
@@ -121,7 +119,7 @@ class ManualJournalNotifier extends StateNotifier<ManualJournalState> {
   ManualJournalNotifier(this.repository, {String? orgId})
     : _orgId = orgId,
       super(ManualJournalState()) {
-    if (orgId != null && orgId != _defaultOrgId) {
+    if (orgId != null && orgId.isNotEmpty) {
       fetchJournals(orgId: orgId);
     }
   }

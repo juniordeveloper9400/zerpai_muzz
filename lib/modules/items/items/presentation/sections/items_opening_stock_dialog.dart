@@ -1749,8 +1749,7 @@ class _OpeningStockDialogState extends ConsumerState<_OpeningStockDialog> {
       'tab': 'warehouses',
     };
     final orgSystemId =
-        GoRouterState.of(context).pathParameters['orgSystemId'] ??
-        '0000000000';
+        resolveOrgSystemId(context);
     context.goNamed(
       AppRoutes.itemsDetail,
       pathParameters: {'orgSystemId': orgSystemId, 'id': widget.itemId},

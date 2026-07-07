@@ -325,6 +325,8 @@ class _CustomTextFieldState extends State<CustomTextField> {
                         border: InputBorder.none,
                         enabledBorder: InputBorder.none,
                         focusedBorder: InputBorder.none,
+                        errorBorder: InputBorder.none,
+                        focusedErrorBorder: InputBorder.none,
                         hintText: widget.hintText,
                         hintStyle: const TextStyle(
                           fontSize: 13,
@@ -458,6 +460,8 @@ class _CustomTextFieldState extends State<CustomTextField> {
                           border: InputBorder.none,
                           enabledBorder: InputBorder.none,
                           focusedBorder: InputBorder.none,
+                          errorBorder: InputBorder.none,
+                          focusedErrorBorder: InputBorder.none,
                           hintText: widget.hintText,
                           hintStyle: const TextStyle(
                               fontSize: 13, color: AppTheme.textMuted),

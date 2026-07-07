@@ -91,11 +91,14 @@ class _SalesItemQuickEditDialogState
   late String? salesAccountId;
   late String purchaseCurrency;
   late String? purchaseAccountId;
+  late String? repId;
   late String? preferredVendorId;
   late String dimUnit;
   late String weightUnit;
   late String? manufacturerId;
   late String? brandId;
+  late String? productTypeId;
+  late String? selectedPackSize;
   late bool trackInventory;
   late bool trackBinLocation;
   late InventoryTrackingMode trackingMode;
@@ -162,6 +165,7 @@ class _SalesItemQuickEditDialogState
     costPriceCtrl = TextEditingController(text: item.costPrice?.toString() ?? '');
     purchaseCurrency = item.costPriceCurrency;
     purchaseAccountId = item.purchaseAccountId;
+    repId = item.repId;
     preferredVendorId = item.preferredVendorId;
     purchaseDescriptionCtrl = TextEditingController(text: item.purchaseDescription ?? '');
 
@@ -173,6 +177,8 @@ class _SalesItemQuickEditDialogState
     weightUnit = item.weightUnit;
     manufacturerId = item.manufacturerId;
     brandId = item.brandId;
+    productTypeId = item.productTypeId;
+    selectedPackSize = item.unitPack;
     upcCtrl = TextEditingController(text: item.upc ?? '');
     eanCtrl = TextEditingController(text: item.ean ?? '');
     mpnCtrl = TextEditingController(text: item.mpn ?? '');
@@ -650,6 +656,10 @@ class _SalesItemQuickEditDialogState
                       initialDrugSchedule: scheduleOfDrugId,
                       onDrugScheduleChanged: (v) => setState(() => scheduleOfDrugId = v),
                       drugScheduleOptions: itemsState.drugSchedules,
+                      initialProductType: productTypeId,
+                      onProductTypeChanged: (v) =>
+                          setState(() => productTypeId = v),
+                      productTypeOptions: itemsState.productTypes,
                       contentOptions: itemsState.contents,
                       strengthOptions: itemsState.strengths,
                       lookupCache: itemsState.lookupCache,
@@ -672,6 +682,23 @@ class _SalesItemQuickEditDialogState
                       brand: brandId,
                       onBrandChange: (v) => setState(() => brandId = v),
                       brandOptions: itemsState.brands,
+                      packSizeValue: selectedPackSize,
+                      onPackSizeChanged: (v) =>
+                          setState(() => selectedPackSize = v),
+                      packSizeOptions: _packSizeOptions(itemsState),
+                      packSizeDisplayLabelForId: (id) => id,
+                      lockUnitPackValue: lockUnitPackCtrl.text.trim().isEmpty
+                          ? null
+                          : lockUnitPackCtrl.text.trim(),
+                      onLockUnitPackChanged: (v) {
+                        final text = v?.trim() ?? '';
+                        final match = RegExp(r'\(([^()]+)\)\s*$').firstMatch(
+                          text,
+                        );
+                        lockUnitPackCtrl.text =
+                            match?.group(1)?.trim() ?? text;
+                      },
+                      lockUnitPackCtrl: lockUnitPackCtrl,
                       upcCtrl: upcCtrl,
                       eanCtrl: eanCtrl,
                       mpnCtrl: mpnCtrl,
@@ -706,6 +733,8 @@ class _SalesItemQuickEditDialogState
                       onCurrencyChange: (v) => setState(() => purchaseCurrency = v ?? 'INR'),
                       accountValue: purchaseAccountId,
                       onAccountChanged: (v) => setState(() => purchaseAccountId = v),
+                      repValue: repId,
+                      onRepChanged: (v) => setState(() => repId = v),
                       preferredVendor: preferredVendorId,
                       onVendorChanged: (v) => setState(() => preferredVendorId = v),
                       purchasable: true,
@@ -714,6 +743,7 @@ class _SalesItemQuickEditDialogState
                       zerpaiTextField: _zerpaiTextField,
                       zerpaiDropdown: _zerpaiDropdown,
                       accountOptions: itemsState.accounts,
+                      repOptions: itemsState.reps,
                       vendorOptions: itemsState.vendors,
                     )
                   else if (selectedTab == ItemTab.moreInfo)
@@ -765,6 +795,18 @@ class _SalesItemQuickEditDialogState
         ),
       ),
     );
+  }
+
+  List<String> _packSizeOptions(ItemsState itemsState) {
+    final labels = itemsState.units
+        .where((unit) => unit.isActive)
+        .map((unit) => unit.unitName.trim())
+        .where((label) => label.isNotEmpty)
+        .toList();
+    if (selectedPackSize != null && selectedPackSize!.trim().isNotEmpty) {
+      labels.add(selectedPackSize!.trim());
+    }
+    return labels.toSet().toList();
   }
 
   Widget _buildInventoryFlags(ItemsState itemsState) {
@@ -884,6 +926,7 @@ class _SalesItemQuickEditDialogState
         costPrice: double.tryParse(costPriceCtrl.text),
         costPriceCurrency: purchaseCurrency,
         purchaseAccountId: purchaseAccountId,
+        repId: repId,
         preferredVendorId: preferredVendorId,
         purchaseDescription: purchaseDescriptionCtrl.text,
         length: double.tryParse(dimXCtrl.text),
@@ -894,6 +937,10 @@ class _SalesItemQuickEditDialogState
         weightUnit: weightUnit,
         manufacturerId: manufacturerId,
         brandId: brandId,
+        productTypeId: productTypeId,
+        unitPack: (selectedPackSize?.trim().isEmpty ?? true)
+            ? null
+            : selectedPackSize!.trim(),
         upc: upcCtrl.text,
         ean: eanCtrl.text,
         mpn: mpnCtrl.text,
@@ -1144,10 +1191,6 @@ class MoreInfoSection extends StatelessWidget {
             _buildTextArea("Uses description", usesDescCtrl),
             const SizedBox(height: 16),
             _buildTextArea("How-to-use", howToUseCtrl),
-            const SizedBox(height: 16),
-            _buildTextArea("Dosage description", dosageDescCtrl),
-            const SizedBox(height: 16),
-            _buildTextArea("Missed dose description", missedDoseDescCtrl),
             const SizedBox(height: 16),
             _buildTextArea("Safety advice", safetyAdviceCtrl),
             const SizedBox(height: 24),

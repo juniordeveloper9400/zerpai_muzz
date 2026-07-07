@@ -22,6 +22,7 @@ import 'package:zerpai_erp/modules/sales/sales_orders/controllers/sales_order_co
 import 'package:zerpai_erp/modules/sales/customers/data/models/sales_customer_model.dart';
 import 'package:zerpai_erp/modules/pricelists/pricelist/models/pricelist_model.dart';
 import 'package:zerpai_erp/modules/pricelists/pricelist/providers/pricelist_provider.dart';
+import 'package:zerpai_erp/modules/auth/controller/auth_controller.dart';
 import 'package:zerpai_erp/shared/services/lookup_service.dart';
 import 'package:zerpai_erp/shared/services/storage_service.dart';
 import 'package:zerpai_erp/shared/constants/currency_constants.dart';
@@ -282,6 +283,14 @@ class _SalesCustomerCreateScreenState
 
   // General Info
   String customerType = 'Business';
+  bool get _isBranchScopedRole {
+    final user = ref.watch(authUserProvider);
+    if (user == null) return false;
+    final role = user.role.trim().toLowerCase();
+    final tenantType = (user.activeTenantType ?? '').trim().toLowerCase();
+    if (tenantType == 'branch') return true;
+    return role == 'branch_admin';
+  }
   String salutation = 'Mr.';
   final firstNameCtrl = TextEditingController();
   final lastNameCtrl = TextEditingController();

@@ -20,8 +20,13 @@ import '../../models/item_model.dart';
 class ItemListScreen extends ConsumerWidget {
   const ItemListScreen({super.key});
 
+  String _resolveOrgSystemId(BuildContext context) {
+    return GoRouterState.of(context).pathParameters['orgSystemId']?.trim() ?? '';
+  }
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final orgSystemId = _resolveOrgSystemId(context);
     final itemsState = ref.watch(itemsControllerProvider);
     final notifier = ref.read(itemsControllerProvider.notifier);
 
@@ -38,7 +43,10 @@ class ItemListScreen extends ConsumerWidget {
           ZButton.primary(
             label: 'New Item',
             icon: LucideIcons.plus,
-            onPressed: () => context.pushNamed(AppRoutes.itemsCreate),
+            onPressed: () => context.goNamed(
+              AppRoutes.itemsCreate,
+              pathParameters: {'orgSystemId': orgSystemId},
+            ),
           ),
           const SizedBox(width: AppTheme.space20),
         ],
@@ -46,6 +54,7 @@ class ItemListScreen extends ConsumerWidget {
       body: Padding(
         padding: const EdgeInsets.all(AppTheme.space20),
         child: _ItemsTable(
+          orgSystemId: orgSystemId,
           state: itemsState,
           onDeleteItem: (item) => _confirmDelete(context, ref, item),
         ),
@@ -82,10 +91,12 @@ class ItemListScreen extends ConsumerWidget {
 // ---------------------------------------------------------------------------
 
 class _ItemsTable extends StatelessWidget {
+  final String orgSystemId;
   final ItemsState state;
   final Future<void> Function(Item) onDeleteItem;
 
   const _ItemsTable({
+    required this.orgSystemId,
     required this.state,
     required this.onDeleteItem,
   });
@@ -109,8 +120,12 @@ class _ItemsTable extends StatelessWidget {
               categories: state.categories,
               onTap: () => context.pushNamed(
                 AppRoutes.itemsDetail,
-                pathParameters: {'id': item.id ?? ''},
+                pathParameters: {
+                  'orgSystemId': orgSystemId,
+                  'id': item.id ?? '',
+                },
               ),
+              orgSystemId: orgSystemId,
               onDelete: () => onDeleteItem(item),
             ),
           )
@@ -121,12 +136,14 @@ class _ItemsTable extends StatelessWidget {
 
 class _ItemRow extends StatelessWidget {
   final Item item;
+  final String orgSystemId;
   final List<Map<String, dynamic>> categories;
   final VoidCallback onTap;
   final VoidCallback onDelete;
 
   const _ItemRow({
     required this.item,
+    required this.orgSystemId,
     required this.categories,
     required this.onTap,
     required this.onDelete,
@@ -162,7 +179,10 @@ class _ItemRow extends StatelessWidget {
         ZRowActions(
           onEdit: () => context.pushNamed(
             AppRoutes.itemsEdit,
-            pathParameters: {'id': item.id ?? ''},
+            pathParameters: {
+              'orgSystemId': orgSystemId,
+              'id': item.id ?? '',
+            },
           ),
           onDelete: onDelete,
           // onDuplicate: () => ... (backlog)

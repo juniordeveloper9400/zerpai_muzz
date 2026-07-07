@@ -24,9 +24,10 @@ class AccountantRepository {
         'accountant',
         useCache: !forceRefresh,
       );
-      final List<AccountNode> accounts = (response.data as List)
+      final List<AccountNode> rawAccounts = (response.data as List)
           .map((e) => AccountNode.fromJson(e))
           .toList();
+      final List<AccountNode> accounts = _systemStartupAccounts(rawAccounts);
 
       // Cache to Hive for offline access
       await _hiveService.saveAccounts(accounts);
@@ -36,6 +37,20 @@ class AccountantRepository {
 
       return accounts;
     } catch (e) {
+      final errorText = e.toString().toLowerCase();
+      final isAuthOrScopeError =
+          errorText.contains('401') ||
+          errorText.contains('403') ||
+          errorText.contains('unauthorized') ||
+          errorText.contains('forbidden') ||
+          errorText.contains('invalid or expired token');
+      if (isAuthOrScopeError) {
+        // Never show stale cached accounts on auth/scope failures.
+        // Prevents cross-user/entity data bleed in tenant-switched sessions.
+        await _hiveService.accountsBox.clear();
+        rethrow;
+      }
+
       // Offline fallback: Return cached data
       AppLogger.warning(
         'API fetch failed, using cached accounts',
@@ -49,7 +64,7 @@ class AccountantRepository {
         rethrow;
       }
 
-      return _ensureTree(cachedAccounts);
+      return _systemStartupAccounts(_ensureTree(cachedAccounts));
     }
   }
 
@@ -565,6 +580,28 @@ class AccountantRepository {
     }
 
     return roots;
+  }
+
+  List<AccountNode> _systemStartupAccounts(List<AccountNode> accounts) {
+    List<AccountNode> mapNodeList(List<AccountNode> nodes) {
+      final result = <AccountNode>[];
+      for (final node in nodes) {
+        final mappedChildren = mapNodeList(node.children);
+        if (!node.isSystem) {
+          continue;
+        }
+        result.add(
+          node.copyWith(
+            balance: 0.0,
+            balanceType: 'Dr',
+            children: mappedChildren,
+          ),
+        );
+      }
+      return result;
+    }
+
+    return mapNodeList(accounts);
   }
 
   /// Flatten account tree to list

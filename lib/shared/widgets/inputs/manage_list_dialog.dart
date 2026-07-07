@@ -1,11 +1,11 @@
 // FILE: lib/shared/widgets/inputs/manage_list_dialog.dart
 import 'package:flutter/material.dart';
-import 'package:zerpai_erp/shared/widgets/inputs/manage_simple_list_dialog.dart';
+import 'package:zerpai_erp/core/logging/app_logger.dart';
 import 'package:zerpai_erp/shared/widgets/inputs/zerpai_builders.dart';
 import 'package:zerpai_erp/core/theme/app_theme.dart';
 
 /// First-level dialog that shows a list of items with + New button
-/// Clicking + New or Edit opens the ManageSimpleListDialog
+/// Now supports inline create/edit form instead of nested popover
 class ManageListDialog extends StatefulWidget {
   final String title;
   final String singularLabel;
@@ -41,6 +41,12 @@ class _ManageListDialogState extends State<ManageListDialog> {
   late List<Map<String, dynamic>> _rows;
   int? _hoverIndex;
   String? _errorMessage;
+
+
+  // Inline form state
+  bool _showInlineForm = false;
+  final TextEditingController _ctrl = TextEditingController();
+  int? _editingIndex;
 
   @override
   void didUpdateWidget(ManageListDialog oldWidget) {
@@ -93,69 +99,119 @@ class _ManageListDialogState extends State<ManageListDialog> {
   @override
   void initState() {
     super.initState();
-    _rows = []; // Initialize to empty first
-    _updateInternalRows(); // Reuse logic
+    _rows = [];
+    _updateInternalRows();
   }
 
-  Future<void> _openFormDialog({Map<String, dynamic>? editItem}) async {
-    if (!mounted) return;
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
 
-    final result = await showDialog<Map<String, dynamic>>(
-      context: context,
-      builder: (_) => ManageSimpleListDialog(
-        title: widget.title,
-        singularLabel: widget.singularLabel,
-        headerLabel: widget.headerLabel,
-        items: _rows,
-        selectedId: editItem?['id'],
-        onSelect: (value) {
-          // This will be called when user clicks an item in the nested dialog
-          if (value is Map) {
-            widget.onSelect(value['id'] ?? value);
-          } else if (value is String) {
-            widget.onSelect(value);
-          }
-        },
-        onSave: widget.onSave,
-        onCreateOne: widget.onCreateOne,
-        onDeleteCheck: widget.onDeleteCheck,
-        labelKey: widget.labelKey,
-      ),
-    );
+  void _startEdit(int index) {
+    setState(() {
+      _showInlineForm = true;
+      _editingIndex = index;
+      _ctrl.text = _rows[index][widget.labelKey]?.toString() ?? '';
+      _errorMessage = null;
+    });
+  }
 
-    // After nested dialog closes, refresh the list and select the item
-    if (result != null && mounted) {
-      // Extract saved item and updated rows from result
-      Map<String, dynamic>? savedItem;
-      List<Map<String, dynamic>>? updatedRows;
+  void _cancel() {
+    setState(() {
+      _showInlineForm = false;
+      _editingIndex = null;
+      _ctrl.clear();
+      _errorMessage = null;
+    });
+  }
 
-      // Check if this is the new format with savedItem and updatedRows
-      if (result.containsKey('savedItem') &&
-          result.containsKey('updatedRows')) {
-        savedItem = result['savedItem'] as Map<String, dynamic>?;
-        updatedRows = (result['updatedRows'] as List?)
-            ?.cast<Map<String, dynamic>>();
+  void _saveItem({bool selectAfter = false}) async {
+    final text = _ctrl.text.trim();
+    if (text.isEmpty) return;
+
+    final isDuplicate = _rows.any((row) {
+      final index = _rows.indexOf(row);
+      if (_editingIndex == index) return false;
+      final label = row[widget.labelKey]?.toString().toLowerCase().trim() ?? '';
+      return label == text.toLowerCase();
+    });
+
+    if (isDuplicate) {
+      setState(() {
+        _errorMessage =
+            'The ${widget.singularLabel.toLowerCase()} "$text" already exists.';
+      });
+      return;
+    }
+
+    Map<String, dynamic>? itemToSelect;
+
+    setState(() {
+      if (_editingIndex == null) {
+        final newItem = {widget.labelKey: text, 'id': null};
+        _rows.add(newItem);
+        itemToSelect = newItem;
       } else {
-        // Old format - just the saved item
-        savedItem = result;
+        _rows[_editingIndex!][widget.labelKey] = text;
+        itemToSelect = _rows[_editingIndex!];
       }
+      _showInlineForm = false;
+      _editingIndex = null;
+      _ctrl.clear();
+      _errorMessage = null;
+    });
 
-      // Update the list if we have updated rows
-      if (updatedRows != null && updatedRows.isNotEmpty) {
+    if (selectAfter) {
+      await _saveChanges(itemToSelect: itemToSelect);
+    }
+  }
+
+  Future<void> _saveChanges({Map<String, dynamic>? itemToSelect}) async {
+    if (widget.onSave != null) {
+      try {
+        final updatedRows = await widget.onSave!(_rows);
+
+        if (mounted) {
+          ZerpaiBuilders.showSavedToast(context, widget.singularLabel);
+        }
+
+        if (updatedRows.isNotEmpty) {
+          setState(() {
+            _rows = _processItems(updatedRows);
+          });
+
+          Map<String, dynamic>? savedItem;
+          if (itemToSelect != null) {
+            final labelToFind = itemToSelect[widget.labelKey];
+            savedItem = _rows.firstWhere(
+              (row) => row[widget.labelKey] == labelToFind,
+              orElse: () => _rows.last,
+            );
+          }
+
+          if (mounted && context.mounted) {
+            final valueToReturn = savedItem ?? itemToSelect ?? _rows.last;
+            widget.onSelect(valueToReturn);
+            Navigator.pop(context, valueToReturn);
+          }
+        }
+      } catch (e) {
+        AppLogger.error('Save error in ManageListDialog', error: e, module: 'purchases');
         setState(() {
-          _rows = _processItems(updatedRows!);
+          _errorMessage = ZerpaiBuilders.parseErrorMessage(
+            e,
+            widget.singularLabel,
+          );
         });
       }
-
-      // Call onSelect to populate the field - extract ID from Map
-      if (savedItem != null) {
-        widget.onSelect(savedItem['id'] ?? savedItem);
-      } else if (result is String) {
-        widget.onSelect(result);
+    } else {
+      if (mounted && context.mounted) {
+        final valueToReturn = itemToSelect ?? _rows.last;
+        widget.onSelect(valueToReturn);
+        Navigator.pop(context, valueToReturn);
       }
-
-      // Close this dialog too and pass the saved item back
-      Navigator.pop(context, savedItem ?? result);
     }
   }
 
@@ -176,6 +232,10 @@ class _ManageListDialogState extends State<ManageListDialog> {
     return Dialog(
       alignment: Alignment.topCenter,
       insetPadding: const EdgeInsets.fromLTRB(0, 0, 0, 24),
+      clipBehavior: Clip.antiAlias,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(8),
+      ),
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 540),
         child: Column(
@@ -190,10 +250,16 @@ class _ManageListDialogState extends State<ManageListDialog> {
                 onClose: () => setState(() => _errorMessage = null),
                 margin: const EdgeInsets.fromLTRB(24, 16, 24, 0),
               ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(24, 16, 24, 12),
-              child: _buildNewButton(),
-            ),
+            if (_showInlineForm)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(24, 16, 24, 16),
+                child: _buildInlineForm(),
+              )
+            else
+              Padding(
+                padding: const EdgeInsets.fromLTRB(24, 16, 24, 12),
+                child: _buildNewButton(),
+              ),
             _buildListHeader(),
             SizedBox(height: _listHeight(), child: _buildList()),
           ],
@@ -228,11 +294,20 @@ class _ManageListDialogState extends State<ManageListDialog> {
     );
   }
 
+
+
   Widget _buildNewButton() {
     return Align(
       alignment: Alignment.centerLeft,
       child: InkWell(
-        onTap: () => _openFormDialog(),
+        onTap: () {
+          setState(() {
+            _showInlineForm = true;
+            _editingIndex = null;
+            _ctrl.clear();
+            _errorMessage = null;
+          });
+        },
         borderRadius: BorderRadius.circular(4),
         child: Container(
           decoration: BoxDecoration(
@@ -249,6 +324,100 @@ class _ManageListDialogState extends State<ManageListDialog> {
             ),
           ),
         ),
+      ),
+    );
+  }
+
+  Widget _buildInlineForm() {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: AppTheme.bgLight,
+        borderRadius: BorderRadius.circular(6),
+        border: Border.all(color: AppTheme.borderColor),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            "${widget.singularLabel} Name*",
+            style: Theme.of(context).textTheme.labelMedium?.copyWith(
+              fontSize: 12,
+              fontWeight: FontWeight.w600,
+              color: AppTheme.errorRed,
+            ),
+          ),
+          const SizedBox(height: 8),
+          SizedBox(
+            width: double.infinity,
+            height: 40,
+            child: TextField(
+              controller: _ctrl,
+              style: const TextStyle(fontSize: 14),
+              decoration: InputDecoration(
+                isDense: true,
+                filled: true,
+                fillColor: Colors.white,
+                contentPadding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 10,
+                ),
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(4),
+                  borderSide: BorderSide(color: AppTheme.borderColor),
+                ),
+                enabledBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(4),
+                  borderSide: BorderSide(color: AppTheme.borderColor),
+                ),
+                focusedBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(4),
+                  borderSide: const BorderSide(color: AppTheme.primaryBlueDark, width: 1.5),
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              ElevatedButton(
+                onPressed: () => _saveItem(selectAfter: true),
+                style: ElevatedButton.styleFrom(
+                  elevation: 0,
+                  backgroundColor: AppTheme.accentGreen,
+                  foregroundColor: Colors.white,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 10,
+                  ),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(4),
+                  ),
+                ),
+                child: Text(
+                  _editingIndex == null ? "Save and Select" : "Update",
+                  style: Theme.of(context).textTheme.labelLarge?.copyWith(
+                    fontSize: 13,
+                    color: Colors.white,
+                    fontWeight: FontWeight.w500,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 10),
+              TextButton(
+                onPressed: _cancel,
+                child: Text(
+                  "Cancel",
+                  style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                    color: AppTheme.textSecondary,
+                    fontSize: 13,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ],
       ),
     );
   }
@@ -308,8 +477,11 @@ class _ManageListDialogState extends State<ManageListDialog> {
               padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
               decoration: BoxDecoration(
                 color: hovered ? AppTheme.bgLight : Colors.white,
-                border: const Border(
-                  bottom: BorderSide(color: AppTheme.borderColor, width: 0.5),
+                border: Border(
+                  bottom: BorderSide(
+                    color: index == _rows.length - 1 ? Colors.transparent : AppTheme.borderColor,
+                    width: 0.5,
+                  ),
                 ),
               ),
               child: Row(
@@ -339,7 +511,7 @@ class _ManageListDialogState extends State<ManageListDialog> {
                           fontWeight: FontWeight.w500,
                         ),
                       ),
-                      onPressed: () => _openFormDialog(editItem: item),
+                      onPressed: () => _startEdit(index),
                       style: TextButton.styleFrom(
                         padding: const EdgeInsets.symmetric(
                           horizontal: 8,

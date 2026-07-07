@@ -1,3 +1,4 @@
+import 'package:zerpai_erp/shared/utils/org_scope_resolver.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -436,8 +437,7 @@ class _ItemDetailsSidebarState extends ConsumerState<ItemDetailsSidebar>
                       ? null
                       : () {
                           final orgSystemId =
-                              GoRouterState.of(context).pathParameters['orgSystemId'] ??
-                              '0000000000';
+                              resolveOrgSystemId(context);
                           final targetPath =
                               '/$orgSystemId/items/detail/${item.id!}?tab=overview';
                           if (kIsWeb) {

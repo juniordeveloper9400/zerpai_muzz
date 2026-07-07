@@ -46,8 +46,11 @@ export class InventoryAdjustmentsController {
   }
 
   @Get("bin-master")
-  getBinMaster(@Query("warehouse_id") warehouseId: string) {
-    return this.inventoryAdjustmentsService.getBinMaster(warehouseId);
+  getBinMaster(
+    @Tenant() tenant: TenantContext,
+    @Query("warehouse_id") warehouseId: string,
+  ) {
+    return this.inventoryAdjustmentsService.getBinMaster(warehouseId, tenant);
   }
 
   @Get("reasons")
@@ -139,7 +142,10 @@ export class InventoryAdjustmentsLegacyLookupController {
   ) {}
 
   @Get("bin-master")
-  getBinMaster(@Query("warehouse_id") warehouseId: string) {
-    return this.inventoryAdjustmentsService.getBinMaster(warehouseId);
+  getBinMaster(
+    @Tenant() tenant: TenantContext,
+    @Query("warehouse_id") warehouseId: string,
+  ) {
+    return this.inventoryAdjustmentsService.getBinMaster(warehouseId, tenant);
   }
 }

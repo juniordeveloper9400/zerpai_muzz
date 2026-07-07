@@ -42,15 +42,21 @@ export class TenantMiddleware implements NestMiddleware {
   ) {}
 
   private static readonly adminOnlyModules = new Set<string>([
-    "users_roles",
     "audit_logs",
   ]);
 
   private static readonly moduleAliases: Record<string, string[]> = {
+    users: ["users_roles"],
     shipments: ["sales_shipments"],
     sales_shipments: ["shipments"],
     ewaybill_perms: ["ewaybill_settings"],
     ewaybill_settings: ["ewaybill_perms"],
+    branch_price_lists: ["price_list"],
+    price_list: ["branch_price_lists"],
+    recurring_bills: ["bills"],
+    bills: ["recurring_bills"],
+    accountant_settings: ["general_prefs"],
+    general_prefs: ["accountant_settings"],
   };
 
   private static readonly apiPermissionRules: ApiPermissionRule[] = [
@@ -58,19 +64,22 @@ export class TenantMiddleware implements NestMiddleware {
     { prefix: "/api/v1/reports", moduleKey: "reports" },
 
     { prefix: "/api/v1/users/roles", moduleKey: "users_roles" },
-    { prefix: "/api/v1/users", moduleKey: "users_roles" },
+    { prefix: "/api/v1/users", moduleKey: "users" },
 
     { prefix: "/api/v1/branches", moduleKey: "branches" },
+    { prefix: "/api/v1/outlets", moduleKey: "branches" },
     { prefix: "/api/v1/warehouses-settings", moduleKey: "warehouses" },
     { prefix: "/api/v1/zones", moduleKey: "zones" },
 
     { prefix: "/api/v1/products/composite", moduleKey: "composite_items" },
     { prefix: "/api/v1/products", moduleKey: "item" },
     { prefix: "/api/v1/branch_inventory", moduleKey: "inventory_adjustments" },
+    { prefix: "/api/v1/inventory-adjustments", moduleKey: "inventory_adjustments" },
     { prefix: "/api/v1/picklists", moduleKey: "picklists" },
     { prefix: "/api/v1/packages", moduleKey: "packages" },
     { prefix: "/api/v1/shipments", moduleKey: "shipments" },
     { prefix: "/api/v1/transfer-orders", moduleKey: "transfer_orders" },
+    { prefix: "/api/v1/move-orders", moduleKey: "move_orders" },
     { prefix: "/api/v1/price-lists", moduleKey: "price_list" },
 
     { prefix: "/api/v1/sales/customers", moduleKey: "customers" },
@@ -135,6 +144,7 @@ export class TenantMiddleware implements NestMiddleware {
     { prefix: "/api/v1/sequences", moduleKey: "transaction_series" },
     { prefix: "/api/v1/currencies", moduleKey: "general_prefs" },
     { prefix: "/api/v1/gst", moduleKey: "general_prefs" },
+    { prefix: "/api/v1/shipment-preferences", moduleKey: "general_prefs" },
   ];
 
   private isAuthEnabled() {
@@ -162,8 +172,6 @@ export class TenantMiddleware implements NestMiddleware {
     const keys = [
       "branch_id",
       "branchId",
-      "warehouse_id",
-      "warehouseId",
       "location_id",
       "locationId",
     ];
@@ -179,6 +187,41 @@ export class TenantMiddleware implements NestMiddleware {
     }
 
     return Array.from(values);
+  }
+
+  private readRequestedWarehouseIds(req: Request): string[] {
+    const keys = ["warehouse_id", "warehouseId"];
+    const values = new Set<string>();
+
+    for (const key of keys) {
+      const candidates = [req.query[key], req.body?.[key], req.headers[key]];
+      for (const value of candidates) {
+        const normalized = value?.toString().trim();
+        if (normalized) values.add(normalized);
+      }
+    }
+
+    return Array.from(values);
+  }
+
+  private async resolveWarehouseBranchIds(warehouseIds: string[]) {
+    if (warehouseIds.length === 0) {
+      return [];
+    }
+
+    const { data, error } = await this.supabaseService
+      .getClient()
+      .from("warehouses")
+      .select("id, source_branch_id")
+      .in("id", warehouseIds);
+
+    if (error || !Array.isArray(data) || data.length === 0) {
+      return [];
+    }
+
+    return data
+      .map((row: any) => row?.source_branch_id?.toString().trim() ?? "")
+      .filter((value: string) => value.length > 0);
   }
 
   private readSelectedTenantId(req: Request): string | null {
@@ -205,42 +248,16 @@ export class TenantMiddleware implements NestMiddleware {
 
     const requestedOrgId = this.readRequestedOrgId(req);
     const requestedBranchIds = this.readRequestedBranchIds(req);
+    const requestedWarehouseIds = this.readRequestedWarehouseIds(req);
+    const warehouseBranchIds = await this.resolveWarehouseBranchIds(
+      requestedWarehouseIds,
+    );
+    const scopedBranchIds = Array.from(
+      new Set([...requestedBranchIds, ...warehouseBranchIds]),
+    );
     const requestedEntityId = this.readRequestedEntityId(req);
     const selectedTenantId = this.readSelectedTenantId(req);
     const selectedTenantType = this.readSelectedTenantType(req);
-
-    // If x-entity-id is provided, validate and use it
-    if (requestedEntityId) {
-      try {
-        const { data, error } = await this.supabaseService
-          .getClient()
-          .from("organisation_branch_master")
-          .select("*")
-          .eq("id", requestedEntityId)
-          .maybeSingle();
-
-        if (data) {
-          context.entityId = data.id;
-          context.orgId = data.type === "ORG" ? data.ref_id : data.parent_id; // Approximation, better to use data correctly
-          // If it's a branch, we should find the org it belongs to for orgId
-          if (data.type === "BRANCH") {
-            const { data: parent } = await this.supabaseService
-              .getClient()
-              .from("organisation_branch_master")
-              .select("ref_id")
-              .eq("id", data.parent_id)
-              .maybeSingle();
-            context.orgId = parent?.ref_id ?? context.orgId;
-            context.branchId = data.ref_id;
-          } else {
-            context.orgId = data.ref_id;
-            context.branchId = null;
-          }
-        }
-      } catch (err) {
-        // Fallback or handle error
-      }
-    }
 
     if (
       context.role !== "admin" &&
@@ -253,8 +270,8 @@ export class TenantMiddleware implements NestMiddleware {
     if (
       context.role !== "admin" &&
       context.accessibleBranchIds.length > 0 &&
-      requestedBranchIds.length > 0 &&
-      requestedBranchIds.some(
+      scopedBranchIds.length > 0 &&
+      scopedBranchIds.some(
         (branchId) => !context.accessibleBranchIds.includes(branchId),
       )
     ) {
@@ -284,6 +301,66 @@ export class TenantMiddleware implements NestMiddleware {
         context.branchId = selectedTenantId;
       } else {
         context.branchId = null;
+      }
+    }
+
+    // If x-entity-id is provided, validate against tenant scope
+    if (requestedEntityId) {
+      const { data } = await this.supabaseService
+        .getClient()
+        .from("organisation_branch_master")
+        .select("id, type, ref_id, parent_id")
+        .eq("id", requestedEntityId)
+        .maybeSingle();
+
+      if (data) {
+        const type = data.type?.toString().trim().toUpperCase();
+        const refId = data.ref_id?.toString().trim() ?? "";
+        const parentId = data.parent_id?.toString().trim() ?? "";
+
+        if (context.role !== "admin") {
+          if (type === "ORG") {
+            if (context.accessibleBranchIds.length > 0) {
+              throw new ForbiddenException(
+                "Branch-scoped users cannot request organization entity scope",
+              );
+            }
+            if (refId !== context.orgId) {
+              throw new ForbiddenException(
+                "You do not have access to the requested organization entity",
+              );
+            }
+          } else if (type === "BRANCH") {
+            if (
+              context.accessibleBranchIds.length > 0 &&
+              !context.accessibleBranchIds.includes(refId)
+            ) {
+              throw new ForbiddenException(
+                "You do not have access to the requested branch entity",
+              );
+            }
+          }
+        }
+
+        context.entityId = data.id;
+        if (type === "BRANCH") {
+          context.branchId = refId || context.branchId;
+          if (parentId) {
+            const { data: parent } = await this.supabaseService
+              .getClient()
+              .from("organisation_branch_master")
+              .select("ref_id")
+              .eq("id", parentId)
+              .eq("type", "ORG")
+              .maybeSingle();
+            if (parent?.ref_id) {
+              context.orgId = parent.ref_id.toString();
+            }
+          }
+        } else if (type === "ORG") {
+          context.orgId = refId || context.orgId;
+          context.branchId = null;
+        }
       }
     }
 
@@ -434,12 +511,28 @@ export class TenantMiddleware implements NestMiddleware {
 
   async use(req: Request, res: Response, next: NextFunction) {
     if (!this.isAuthEnabled()) {
+      const requestedOrgId = this.readRequestedOrgId(req);
+      const requestedEntityId = this.readRequestedEntityId(req);
+      const selectedTenantId = this.readSelectedTenantId(req);
+      const selectedTenantType = this.readSelectedTenantType(req);
+      const resolvedOrgId =
+        requestedOrgId || (selectedTenantType === "ORG" ? selectedTenantId : null);
+      const resolvedEntityId =
+        requestedEntityId ||
+        (selectedTenantType === "BRANCH" ? selectedTenantId : null);
+
+      if (!resolvedOrgId) {
+        throw new UnauthorizedException(
+          "Auth-disabled mode requires explicit org scope (x-org-id/org_id).",
+        );
+      }
+
       req.tenantContext = {
-        userId: "00000000-0000-0000-0000-000000000000",
-        email: "zabnixprivatelimited@gmail.com",
-        orgId: "00000000-0000-0000-0000-000000000002",
+        userId: resolvedOrgId,
+        email: "dev-auth-disabled@zerpai.local",
+        orgId: resolvedOrgId,
         branchId: null,
-        entityId: "66d79887-be98-40ab-ac40-9e0a008f9d8a",
+        entityId: resolvedEntityId,
         role: "admin",
         accessibleBranchIds: [],
         defaultBusinessBranchId: null,
@@ -496,6 +589,11 @@ export class TenantMiddleware implements NestMiddleware {
         throw error;
       }
       const requestPath = (req.originalUrl || req.path || "").toString();
+      const isLogoutRequest = requestPath.split("?")[0].endsWith("/auth/logout");
+      if (isLogoutRequest) {
+        next();
+        return;
+      }
       console.warn(
         "[TenantMiddleware] Auth rejected:",
         error instanceof Error ? error.message : error,
