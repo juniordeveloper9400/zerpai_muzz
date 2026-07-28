@@ -14,7 +14,9 @@ import 'package:zerpai_erp/shared/widgets/tables/column_customizer.dart';
 import 'package:zerpai_erp/shared/widgets/skeleton.dart';
 import 'package:zerpai_erp/shared/widgets/z_button.dart';
 import 'package:zerpai_erp/shared/widgets/zerpai_layout.dart';
+import 'package:zerpai_erp/modules/purchases/vendor_credits/models/vendor_credit_models.dart';
 import 'package:zerpai_erp/modules/purchases/vendor_credits/presentation/purchases_vendor_credits_overview.dart';
+import 'package:zerpai_erp/modules/purchases/vendor_credits/providers/vendor_credits_providers.dart';
 
 class VendorCreditsOverviewPage extends ConsumerStatefulWidget {
   final String? initialCreditNoteNumber;
@@ -233,48 +235,9 @@ class _VendorCreditsOverviewPageState
     });
   }
 
-  final List<_VendorCreditRow> _rows = [
-    const _VendorCreditRow(
-      id: 'VC-00001',
-      date: '20-04-2026',
-      creditNoteNumber: 'VC-00001',
-      referenceNumber: 'REF-2026-049',
-      vendorName: 'ZERPAI TESTING',
-      status: 'Open',
-      amount: '₹4,838.00',
-      balance: '₹4,838.00',
-    ),
-    const _VendorCreditRow(
-      id: 'VC-00002',
-      date: '22-04-2026',
-      creditNoteNumber: 'VC-00002',
-      referenceNumber: 'REF-2026-050',
-      vendorName: 'ACME SUPPLIES',
-      status: 'Closed',
-      amount: '₹12,450.00',
-      balance: '₹0.00',
-    ),
-    const _VendorCreditRow(
-      id: 'VC-00003',
-      date: '25-04-2026',
-      creditNoteNumber: 'VC-00003',
-      referenceNumber: 'REF-2026-051',
-      vendorName: 'GLOBAL IMAGING',
-      status: 'Void',
-      amount: '₹2,300.00',
-      balance: '₹0.00',
-    ),
-    const _VendorCreditRow(
-      id: 'VC-00004',
-      date: '28-04-2026',
-      creditNoteNumber: 'VC-00004',
-      referenceNumber: 'REF-2026-052',
-      vendorName: 'TECH DISTRIBUTORS',
-      status: 'Draft',
-      amount: '₹9,800.00',
-      balance: '₹9,800.00',
-    ),
-  ];
+  // Populated from vendor_credits via [vendorCreditListProvider]; see _syncRows.
+  List<_VendorCreditRow> _rows = [];
+  bool _rowsLoading = true;
 
   static List<ColumnConfig> _defaultColumns() => [
     ColumnConfig(id: 'date', label: 'Date', orderIndex: 0, isLocked: true),
@@ -321,12 +284,38 @@ class _VendorCreditsOverviewPageState
   @override
   void initState() {
     super.initState();
-    if (widget.initialCreditNoteNumber != null) {
-      final index = _rows.indexWhere(
-        (r) => r.creditNoteNumber == widget.initialCreditNoteNumber,
+    // Rows arrive asynchronously, so the deep-linked credit can only be
+    // selected once the list has loaded — see _syncRows.
+  }
+
+  static final NumberFormat _money = NumberFormat('#,##,##0.00', 'en_IN');
+
+  _VendorCreditRow _toRow(VendorCreditListRow r) => _VendorCreditRow(
+        id: r.id,
+        date: DateFormat('dd-MM-yyyy').format(r.date),
+        creditNoteNumber: r.creditNoteNumber,
+        referenceNumber: r.referenceNumber ?? '',
+        vendorName: r.vendorName,
+        status: r.statusLabel,
+        amount: '₹${_money.format(r.total)}',
+        balance: '₹${_money.format(r.balance)}',
       );
-      if (index != -1) _detailIndex = index;
+
+  /// Mirrors the provider's rows into local state, then restores the selection
+  /// for a deep-linked credit number now that the rows exist.
+  void _syncRows(List<VendorCreditListRow> rows) {
+    final mapped = rows.map(_toRow).toList();
+    final target = widget.initialCreditNoteNumber;
+    int? detailIndex = _detailIndex;
+    if (target != null) {
+      final i = mapped.indexWhere((r) => r.creditNoteNumber == target);
+      detailIndex = i == -1 ? null : i;
     }
+    setState(() {
+      _rows = mapped;
+      _rowsLoading = false;
+      _detailIndex = detailIndex;
+    });
   }
 
   @override
@@ -661,6 +650,21 @@ class _VendorCreditsOverviewPageState
 
   @override
   Widget build(BuildContext context) {
+    // Keep local row state in step with the DB-backed list.
+    ref.listen<AsyncValue<List<VendorCreditListRow>>>(
+      vendorCreditListProvider,
+      (_, next) => next.whenData(_syncRows),
+    );
+    final listAsync = ref.watch(vendorCreditListProvider);
+    // First frame: the listener hasn't fired yet, so seed from the current value.
+    listAsync.whenData((rows) {
+      if (_rowsLoading) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && _rowsLoading) _syncRows(rows);
+        });
+      }
+    });
+
     final visibleColumns = _visibleColumns;
     final tableWidth = _tableWidth;
     final filteredRows = _filteredRows;
@@ -1060,10 +1064,30 @@ class _VendorCreditsOverviewPageState
       return const Center(child: Text('Selection out of range'));
     }
     final rawRow = rows[_detailIndex!];
-    final creditNote = ref.watch(
+    final creditNoteAsync = ref.watch(
       vendorCreditDetailProvider(rawRow.creditNoteNumber),
     );
 
+    return creditNoteAsync.when(
+      loading: () => const Center(child: CircularProgressIndicator()),
+      error: (e, _) => Center(
+        child: Text(
+          'Failed to load ${rawRow.creditNoteNumber}',
+          style: const TextStyle(fontSize: 13, color: AppTheme.textMuted),
+        ),
+      ),
+      data: (creditNote) => creditNote == null
+          ? Center(
+              child: Text(
+                '${rawRow.creditNoteNumber} not found',
+                style: const TextStyle(fontSize: 13, color: AppTheme.textMuted),
+              ),
+            )
+          : _buildDetailBody(rawRow, creditNote),
+    );
+  }
+
+  Widget _buildDetailBody(_VendorCreditRow rawRow, VendorCreditDetail creditNote) {
     return Container(
       color: AppTheme.backgroundColor,
       child: Column(
@@ -1198,12 +1222,13 @@ class _VendorCreditsOverviewPageState
                       Scrollable.ensureVisible(ctx, duration: const Duration(milliseconds: 400), curve: Curves.easeInOut);
                     }
                   },
-                  onDelete: () {
-                    setState(() {
-                      _rows.removeWhere((r) => r.id == rawRow.id);
-                      _detailIndex = null;
-                    });
-                    context.go(AppRoutes.vendorCredits);
+                  onDelete: () async {
+                    // rawRow.id is the vendor_credits UUID; items cascade.
+                    await deleteVendorCredit(rawRow.id);
+                    if (!mounted) return;
+                    setState(() => _detailIndex = null);
+                    ref.invalidate(vendorCreditListProvider);
+                    if (mounted) context.go(AppRoutes.vendorCredits);
                   },
                 ),
               ],

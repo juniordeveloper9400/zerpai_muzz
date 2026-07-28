@@ -13,6 +13,7 @@ import 'package:skeletonizer/skeletonizer.dart' hide Skeleton;
 import 'package:zerpai_erp/core/services/api_client.dart';
 
 import 'package:zerpai_erp/shared/widgets/zerpai_layout.dart';
+import 'package:zerpai_erp/shared/widgets/inputs/hover_reveal_text.dart';
 import 'package:zerpai_erp/shared/widgets/inputs/zerpai_date_picker.dart';
 import 'package:zerpai_erp/shared/widgets/inputs/z_tooltip.dart';
 import 'package:zerpai_erp/core/logging/app_logger.dart';
@@ -2583,7 +2584,7 @@ class _PRCreateState
                   return Skeletonizer(
                     enabled: binsAsync.isLoading,
                     child: _selectedTransactionBin != null && _selectedTransactionBin!.isNotEmpty
-                        ? _HoverOverlayWrapper(
+                        ? HoverRevealText(
                             text: _selectedTransactionBin,
                             child: dropdown,
                           )
@@ -6623,7 +6624,7 @@ class _SelectBatchDialogState extends State<SelectBatchDialog> {
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 6),
         child: showHoverTooltip
-            ? _HoverOverlayWrapper(
+            ? HoverRevealText(
                 controller: controller,
                 child: textField,
               )
@@ -7708,119 +7709,6 @@ class _PRDashedBorderPainter extends CustomPainter {
       oldDelegate.color != color;
 }
 
-class _HoverOverlayWrapper extends StatefulWidget {
-  final Widget child;
-  final TextEditingController? controller;
-  final String? text;
-
-  const _HoverOverlayWrapper({
-    required this.child,
-    this.controller,
-    this.text,
-  });
-
-  @override
-  State<_HoverOverlayWrapper> createState() => _HoverOverlayWrapperState();
-}
-
-class _HoverOverlayWrapperState extends State<_HoverOverlayWrapper> {
-  OverlayEntry? _overlayEntry;
-  final LayerLink _layerLink = LayerLink();
-
-  void _showOverlay() {
-    if (_overlayEntry != null) return;
-    if (!mounted) return;
-
-    _overlayEntry = OverlayEntry(
-      builder: (context) {
-        return Stack(
-          children: [
-            Positioned(
-              child: CompositedTransformFollower(
-                link: _layerLink,
-                showWhenUnlinked: false,
-                targetAnchor: Alignment.bottomCenter,
-                followerAnchor: Alignment.topCenter,
-                offset: const Offset(0, 4),
-                child: Material(
-                  color: Colors.transparent,
-                  child: widget.controller != null
-                      ? ValueListenableBuilder<TextEditingValue>(
-                          valueListenable: widget.controller!,
-                          builder: (context, value, _) {
-                            if (value.text.isEmpty) {
-                              return const SizedBox.shrink();
-                            }
-                            return _buildOverlayBox(value.text);
-                          },
-                        )
-                      : (widget.text != null && widget.text!.isNotEmpty
-                          ? _buildOverlayBox(widget.text!)
-                          : const SizedBox.shrink()),
-                ),
-              ),
-            ),
-          ],
-        );
-      },
-    );
-
-    Overlay.of(context).insert(_overlayEntry!);
-  }
-
-  Widget _buildOverlayBox(String textVal) {
-    return Container(
-      padding: const EdgeInsets.symmetric(
-        horizontal: 10,
-        vertical: 6,
-      ),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(4),
-        border: Border.all(color: const Color(0xFFD1D5DB)),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.1),
-            blurRadius: 8,
-            offset: const Offset(0, 2),
-          ),
-        ],
-      ),
-      child: Text(
-        textVal,
-        style: const TextStyle(
-          color: Color(0xFF374151),
-          fontSize: 12,
-          fontWeight: FontWeight.w500,
-          fontFamily: 'Inter',
-        ),
-      ),
-    );
-  }
-
-  void _hideOverlay() {
-    _overlayEntry?.remove();
-    _overlayEntry = null;
-  }
-
-  @override
-  void dispose() {
-    _hideOverlay();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return CompositedTransformTarget(
-      link: _layerLink,
-      child: MouseRegion(
-        onEnter: (_) => _showOverlay(),
-        onExit: (_) => _hideOverlay(),
-        child: widget.child,
-      ),
-    );
-  }
-}
 
 
 

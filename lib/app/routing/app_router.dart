@@ -20,9 +20,11 @@ import 'package:zerpai_erp/modules/sales/customers/data/models/sales_customer_mo
 import 'package:zerpai_erp/modules/sales/invoices/presentation/sales_invoice_create.dart';
 import 'package:zerpai_erp/modules/sales/invoices/presentation/pages/sales_invoice_list.dart';
 import 'package:zerpai_erp/modules/sales/retainer_invoices/presentation/sales_retainer_invoice_create.dart';
-import 'package:zerpai_erp/modules/sales/delivery_challans/presentation/sales_delivery_challan_create.dart';
+import 'package:zerpai_erp/modules/sales/delivery_challans/presentation/pages/delivery_challans_create.dart';
+import 'package:zerpai_erp/modules/sales/delivery_challans/presentation/pages/delivery_challans_overview.dart';
+import 'package:zerpai_erp/modules/sales/delivery_challans/presentation/pages/delivery_challans_report.dart';
 import 'package:zerpai_erp/modules/sales/payments_received/presentation/sales_payment_create.dart';
-import 'package:zerpai_erp/modules/sales/credit_note/presentation/credit_note_create_page.dart';
+import 'package:zerpai_erp/modules/sales/credit_note/presentation/pages/credit_note_create_page.dart';
 import 'package:zerpai_erp/modules/sales/eway_bills/presentation/sales_eway_bill_create.dart';
 import 'package:zerpai_erp/modules/sales/quotations/presentation/sales_quotation_create.dart';
 import 'package:zerpai_erp/modules/sales/documents/presentation/sales_document_detail.dart';
@@ -30,8 +32,10 @@ import 'package:zerpai_erp/modules/sales/customers/presentation/sales_customer_o
 import 'package:zerpai_erp/modules/sales/payment_links/presentation/sales_payment_link_create.dart';
 import 'package:zerpai_erp/modules/sales/recurring_invoices/presentation/sales_recurring_invoice_create.dart';
 import 'package:zerpai_erp/modules/sales/sales_return/presentation/pages/sales_return_overview_page.dart';
-import 'package:zerpai_erp/modules/sales/sales_return/presentation/sales_return_create_page.dart';
+import 'package:zerpai_erp/modules/sales/sales_return/presentation/pages/sales_return_report_page.dart';
+import 'package:zerpai_erp/modules/sales/sales_return/presentation/pages/sales_return_create_page_new.dart';
 import 'package:zerpai_erp/modules/sales/credit_note/presentation/pages/credit_note_overview_page.dart';
+import 'package:zerpai_erp/modules/sales/credit_note/presentation/pages/credit_note_report_page.dart';
 import 'package:zerpai_erp/modules/inventory/assemblies/presentation/inventory_assemblies_assembly_creation.dart';
 import 'package:zerpai_erp/modules/inventory/assemblies/presentation/inventory_assemblies_assembly_overview.dart';
 import 'package:zerpai_erp/modules/accountant/manual_journals/presentation/manual_journals_overview_screen.dart';
@@ -74,7 +78,12 @@ import 'package:zerpai_erp/modules/purchases/purchase_receives/presentation/purc
 import 'package:zerpai_erp/modules/purchases/bills/presentation/purchases_bills_list.dart';
 import 'package:zerpai_erp/modules/purchases/bills/presentation/purchases_bills_create.dart';
 import 'package:zerpai_erp/modules/purchases/payments_made/presentation/pages/purchases_payments_made_create_page.dart';
+import 'package:zerpai_erp/modules/purchases/purchase_returns/presentation/purchases_purchase_returns_create.dart';
+import 'package:zerpai_erp/modules/purchases/purchase_returns/presentation/purchases_purchase_returns_overview.dart';
+import 'package:zerpai_erp/modules/purchases/purchase_returns/presentation/purchases_purchase_returns_report.dart';
 import 'package:zerpai_erp/modules/purchases/vendor_credits/presentation/purchases_vendor_credits_create.dart';
+import 'package:zerpai_erp/modules/purchases/vendor_credits/presentation/purchases_vendor_credits_overview.dart';
+import 'package:zerpai_erp/modules/purchases/vendor_credits/presentation/purchases_vendor_credits_report.dart';
 import 'package:zerpai_erp/shared/widgets/placeholder_screen.dart';
 import 'package:zerpai_erp/app/layout/zerpai_shell.dart';
 import 'package:zerpai_erp/app/pages/error_page.dart';
@@ -832,6 +841,7 @@ final GoRouter appRouter = GoRouter(
                   builder: (context, state) => SalesInvoiceCreateScreen(
                     initialCustomerId: state.uri.queryParameters['customerId'],
                     fromOrderId: state.uri.queryParameters['fromOrderId'],
+                    fromChallanId: state.uri.queryParameters['fromChallanId'],
                     cloneId: state.uri.queryParameters['cloneId'],
                   ),
                 ),
@@ -862,25 +872,21 @@ final GoRouter appRouter = GoRouter(
             GoRoute(
               path: 'sales/delivery-challans',
               name: AppRoutes.salesDeliveryChallans,
-              builder: (context, state) =>
-                  const PlaceholderScreen(title: 'Delivery Challans'),
+              // The report page is the list; it opens a credit's detail overlay
+              // in-place via a `?challanId=` query param, so it stays deep-linkable.
+              builder: (context, state) => const DeliveryChallansReportPage(),
               routes: [
                 GoRoute(
                   path: 'create',
                   name: AppRoutes.salesDeliveryChallansCreate,
-                  builder: (context, state) => SalesChallanCreateScreen(
-                    initialCustomerId: state.uri.queryParameters['customerId'],
-                    fromOrderId: state.uri.queryParameters['fromOrderId'],
-                    cloneId: state.uri.queryParameters['cloneId'],
-                  ),
+                  builder: (context, state) =>
+                      const DeliveryChallansCreatePage(),
                 ),
                 GoRoute(
                   path: ':id',
                   name: AppRoutes.salesDeliveryChallansDetail,
-                  builder: (context, state) => SalesDocumentDetailScreen(
-                    id: state.pathParameters['id']!,
-                    documentType: 'delivery_challan',
-                    initialTab: state.uri.queryParameters['tab'],
+                  builder: (context, state) => DeliveryChallansOverviewPage(
+                    challanId: state.pathParameters['id'],
                   ),
                 ),
               ],
@@ -917,12 +923,37 @@ final GoRouter appRouter = GoRouter(
             GoRoute(
               path: 'sales/returns',
               name: AppRoutes.salesReturns,
-              builder: (context, state) => const SalesReturnsOverviewPage(),
+              builder: (context, state) {
+                final viewParam = state.uri.queryParameters['view'];
+                final rma = state.uri.queryParameters['rma'] ??
+                    state.uri.queryParameters['rmaNumber'];
+                // Deep-link to a specific RMA (or `?view=overview`) opens the
+                // overview; the sidebar lands on the report (list) page.
+                if ((rma != null && rma.isNotEmpty) ||
+                    viewParam == 'overview') {
+                  return SalesReturnsOverviewPage(initialRmaNumber: rma);
+                }
+                return const SalesReturnsReportPage();
+              },
               routes: [
+                GoRoute(
+                  path: 'report',
+                  name: AppRoutes.salesReturnsReport,
+                  builder: (context, state) => const SalesReturnsReportPage(),
+                ),
                 GoRoute(
                   path: 'create',
                   name: AppRoutes.salesReturnsCreate,
-                  builder: (context, state) => const SalesReturnsCreatePage(),
+                  // `from_rma` is a query param, not `state.extra`: the
+                  // top-level redirect rewrites the path to add the org system
+                  // id, and GoRouter drops `extra` across a redirect.
+                  builder: (context, state) => SalesReturnsCreatePage(
+                    editData: state.extra is SalesReturnEditData
+                        ? state.extra as SalesReturnEditData
+                        : null,
+                    fromRmaNumbers: state.uri.queryParameters['from_rma'],
+                    editId: state.uri.queryParameters['edit_id'],
+                  ),
                 ),
                 GoRoute(
                   path: ':id([0-9a-fA-F-]{36})',
@@ -939,8 +970,29 @@ final GoRouter appRouter = GoRouter(
             GoRoute(
               path: 'sales/credit-notes',
               name: AppRoutes.salesCreditNotes,
-              builder: (context, state) => const CreditNotesOverviewPage(),
+              builder: (context, state) {
+                // Mirrors sales returns: the sidebar lands on the report (list)
+                // page, while `?view=overview` — or a deep-link to a specific
+                // note — opens the split overview.
+                final viewParam = state.uri.queryParameters['view'];
+                final creditNote = state.uri.queryParameters['cn'] ??
+                    state.uri.queryParameters['creditNoteNumber'];
+                if ((creditNote != null && creditNote.isNotEmpty) ||
+                    viewParam == 'overview') {
+                  return CreditNotesOverviewPage(
+                    key: state.pageKey,
+                    initialCreditNoteNumber: creditNote,
+                  );
+                }
+                return CreditNotesReportPage(key: state.pageKey);
+              },
               routes: [
+                GoRoute(
+                  path: 'report',
+                  name: AppRoutes.salesCreditNotesReport,
+                  builder: (context, state) =>
+                      CreditNotesReportPage(key: state.pageKey),
+                ),
                 GoRoute(
                   path: 'create',
                   name: AppRoutes.salesCreditNotesCreate,
@@ -949,6 +1001,13 @@ final GoRouter appRouter = GoRouter(
                     creditNoteId:
                         state.uri.queryParameters['cloneId'] ??
                         state.uri.queryParameters['fromInvoiceId'],
+                    // Raised from a received sales return — the form loads that
+                    // return and pre-fills its lines.
+                    fromRmaNumber: state.uri.queryParameters['from_rma'],
+                    // Editing an existing note — the form loads it by id and
+                    // saving updates it in place. A query param survives the
+                    // top-level org-id redirect that drops `state.extra`.
+                    editId: state.uri.queryParameters['edit_id'],
                   ),
                 ),
                 GoRoute(
@@ -1334,6 +1393,8 @@ final GoRouter appRouter = GoRouter(
                           : null,
                       initialOrderId: cloneFromId,
                       isClone: isClone,
+                      fromPurchaseRequest:
+                          state.uri.queryParameters['from_pr'],
                     );
                   },
                 ),
@@ -1395,6 +1456,34 @@ final GoRouter appRouter = GoRouter(
                     initialReceiveId: state.pathParameters['id'],
                     initialPoId: state.uri.queryParameters['poId'],
                   ),
+            ),
+            GoRoute(
+              path: 'purchases/purchase-returns',
+              name: AppRoutes.purchaseReturns,
+              // The report page is the list; `?id=` opens that return's detail
+              // in-place, which is where the create page redirects after save.
+              builder: (context, state) => PurchaseReturnsReportPage(
+                initialId: state.uri.queryParameters['id'],
+                initialSearch: state.uri.queryParameters['search'],
+                initialStatus: state.uri.queryParameters['status'],
+              ),
+              routes: [
+                GoRoute(
+                  path: 'create',
+                  name: AppRoutes.purchaseReturnsCreate,
+                  // `?id=` switches the form into edit mode for that return.
+                  builder: (context, state) => PurchaseReturnsCreatePage(
+                    purchaseReturnId: state.uri.queryParameters['id'],
+                  ),
+                ),
+                GoRoute(
+                  path: ':id',
+                  name: AppRoutes.purchaseReturnsDetail,
+                  builder: (context, state) => PurchaseReturnDetailPage(
+                    purchaseReturnId: state.pathParameters['id']!,
+                  ),
+                ),
+              ],
             ),
             GoRoute(
               path: 'purchases/expenses',
@@ -1462,8 +1551,14 @@ final GoRouter appRouter = GoRouter(
             GoRoute(
               path: 'purchases/vendor-credits',
               name: AppRoutes.vendorCredits,
-              builder: (context, state) =>
-                  const PlaceholderScreen(title: 'Vendor Credits'),
+              builder: (context, state) {
+                // `?id=VC-00001` opens that credit in the split detail panel,
+                // so a refresh or a pasted URL restores the same selection.
+                final creditNoteNumber = state.uri.queryParameters['id'];
+                return VendorCreditsOverviewPage(
+                  initialCreditNoteNumber: creditNoteNumber,
+                );
+              },
             ),
             GoRoute(
               path: 'purchases/vendor-credits/create',
@@ -1473,6 +1568,13 @@ final GoRouter appRouter = GoRouter(
                     state.uri.queryParameters['vendorCreditId'];
                 return VendorCreditsCreatePage(vendorCreditId: vendorCreditId);
               },
+            ),
+            GoRoute(
+              path: 'purchases/vendor-credits/:creditNumber',
+              name: AppRoutes.vendorCreditDetail,
+              builder: (context, state) => VendorCreditDetailPage(
+                vendorCreditId: state.pathParameters['creditNumber']!,
+              ),
             ),
             GoRoute(
               path: 'documents',
@@ -1698,7 +1800,11 @@ final GoRouter appRouter = GoRouter(
                 GoRoute(
                   path: 'create',
                   name: AppRoutes.procurementPurchaseRequestsCreate,
-                  builder: (context, state) => const ProcurementPurchaseRequestsCreatePage(),
+                  builder: (context, state) => ProcurementPurchaseRequestsCreatePage(
+                    // `id` query param (from the overview pencil) → edit mode:
+                    // pre-fills the existing PR's items into the editable form.
+                    editId: state.uri.queryParameters['id'],
+                  ),
                 ),
                 GoRoute(
                   path: ':id',

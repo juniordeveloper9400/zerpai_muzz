@@ -12,6 +12,17 @@ abstract class CreditNoteRepository {
   });
 
   Future<String?> createCreditNote(Map<String, dynamic> payload);
+
+  /// Loads a single credit note with its customer and line items, for editing.
+  Future<CreditNoteModel> getCreditNote(String id);
+
+  /// Replaces the note's header and full line set. The server reposts the
+  /// accounting ledger to match.
+  Future<void> updateCreditNote(String id, Map<String, dynamic> payload);
+
+  /// Deletes the note along with its line items and posted ledger entries. The
+  /// server owns the cascade; this is a single call.
+  Future<void> deleteCreditNote(String id);
 }
 
 class CreditNoteRepositoryImpl implements CreditNoteRepository {
@@ -59,6 +70,58 @@ class CreditNoteRepositoryImpl implements CreditNoteRepository {
     } catch (e, st) {
       AppLogger.error(
         'Failed to create credit note',
+        error: e,
+        stackTrace: st,
+        module: 'credit_note',
+      );
+      rethrow;
+    }
+  }
+
+  @override
+  Future<CreditNoteModel> getCreditNote(String id) async {
+    try {
+      final response = await _apiClient.get(ApiEndpoints.creditNoteById(id));
+      final raw = response.data;
+      final map = raw is Map<String, dynamic>
+          ? (raw.containsKey('data') && raw['data'] is Map<String, dynamic>
+              ? raw['data'] as Map<String, dynamic>
+              : raw)
+          : <String, dynamic>{};
+      return CreditNoteModel.fromJson(map);
+    } catch (e, st) {
+      AppLogger.error(
+        'Failed to load credit note',
+        error: e,
+        stackTrace: st,
+        module: 'credit_note',
+      );
+      rethrow;
+    }
+  }
+
+  @override
+  Future<void> updateCreditNote(String id, Map<String, dynamic> payload) async {
+    try {
+      await _apiClient.put(ApiEndpoints.creditNoteUpdate(id), data: payload);
+    } catch (e, st) {
+      AppLogger.error(
+        'Failed to update credit note',
+        error: e,
+        stackTrace: st,
+        module: 'credit_note',
+      );
+      rethrow;
+    }
+  }
+
+  @override
+  Future<void> deleteCreditNote(String id) async {
+    try {
+      await _apiClient.delete(ApiEndpoints.creditNoteById(id));
+    } catch (e, st) {
+      AppLogger.error(
+        'Failed to delete credit note',
         error: e,
         stackTrace: st,
         module: 'credit_note',

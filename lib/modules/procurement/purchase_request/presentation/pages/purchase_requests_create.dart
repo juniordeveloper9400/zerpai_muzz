@@ -9,11 +9,14 @@ import 'package:zerpai_erp/modules/items/items/controllers/items_controller.dart
 import 'package:zerpai_erp/modules/items/items/models/item_model.dart';
 import 'package:zerpai_erp/shared/widgets/inputs/custom_text_field.dart';
 import 'package:zerpai_erp/shared/widgets/inputs/dropdown_input.dart';
+import 'package:zerpai_erp/shared/widgets/inputs/hover_reveal_text.dart';
 import 'package:zerpai_erp/shared/widgets/inputs/zerpai_date_picker.dart';
 import 'package:go_router/go_router.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:zerpai_erp/core/logging/app_logger.dart';
 import 'package:zerpai_erp/core/routing/app_routes.dart';
+import 'package:zerpai_erp/core/services/api_client.dart';
+import 'package:zerpai_erp/modules/auth/controller/auth_controller.dart';
 
 // ---------------------------------------------------------------------------
 // Demand pool pre-fill payload
@@ -125,8 +128,31 @@ class _DeliveryAddress {
     required this.zip,
     required this.country,
     required this.phone,
+    this.warehouseId,
+    this.isDefault = false,
   });
 
+  /// A warehouse row from `warehouses-settings` (Settings → Organisation →
+  /// Warehouses). `street`/`place` are the two address lines on that form.
+  factory _DeliveryAddress.fromWarehouse(Map<String, dynamic> w) {
+    String field(String key) => (w[key] ?? '').toString().trim();
+    final country = field('country');
+    return _DeliveryAddress(
+      warehouseId: field('id'),
+      name: field('name'),
+      street1: field('street'),
+      street2: field('place'),
+      city: field('city'),
+      state: field('state'),
+      zip: field('pincode'),
+      country: country.isEmpty ? 'India' : country,
+      phone: field('phone'),
+      isDefault: w['is_default_for_branch'] as bool? ?? false,
+    );
+  }
+
+  /// Null for an address typed into the "New Address" dialog (not persisted).
+  final String? warehouseId;
   final String name;
   final String street1;
   final String street2;
@@ -135,6 +161,7 @@ class _DeliveryAddress {
   final String zip;
   final String country;
   final String phone;
+  final bool isDefault;
 }
 
 class _AssigneeOption {
@@ -191,27 +218,23 @@ class _ProcurementPurchaseRequestsCreatePageState
   bool _showDeliveryAddress = true;
   bool _allExpanded = false;
   bool _isSaving = false;
-  String? _editPrUuid; // resolved UUID of the PR being edited (editId is the request_number)
 
   final _addressLayerLink = LayerLink();
   final _addressCardKey = GlobalKey();
   OverlayEntry? _addressOverlay;
   int _selectedAddressIdx = 0;
-  final List<_DeliveryAddress> _addresses = [
-    _DeliveryAddress(
-      name: 'DEMO ADDRESS',
-      street1: 'DEMO ST1',
-      street2: 'DEMO ST2',
-      city: 'TIRUR',
-      state: 'Kerala',
-      zip: '679322',
-      country: 'India',
-      phone: '08606259910',
-    ),
-  ];
+
+  // Delivery addresses are the org's warehouses (Settings → Organisation →
+  // Warehouses), loaded on init. The "New Address" dialog can append a
+  // session-only entry on top of them.
+  final ApiClient _apiClient = ApiClient();
+  List<_DeliveryAddress> _addresses = [];
+  bool _addressesLoading = true;
+  // Warehouse saved on the PR being edited. _prefillForEdit and
+  // _loadDeliveryAddresses race, so whichever finishes last re-applies it.
+  String? _editWarehouseId;
 
   final List<_LineItem> _items = [];
-  List<String> _categoryNames = [];
   Map<String, String> _categoryIdToName = {};
   List<_VendorOption> _vendorOptions = [];
 
@@ -254,14 +277,16 @@ class _ProcurementPurchaseRequestsCreatePageState
     _loadUsers();
     _loadCategories();
     _loadVendors();
-    _loadDemandPoolRates();
+    _loadRowProductDetails();
+    _loadDeliveryAddresses();
     _tableScrollCtrl.addListener(_onTableScroll);
     _proxyScrollCtrl.addListener(_onProxyScroll);
   }
 
-  /// Batch-fetches cost_price for every pre-filled demand pool item and
-  /// populates each row's Estimated Rate field so the amount auto-computes.
-  Future<void> _loadDemandPoolRates() async {
+  /// Rows pre-filled from the demand pool or from an edit arrive with only a
+  /// product_id, so their Estimated Rate and Category are blank. Batch-fetch
+  /// both from `products` and resolve the category UUID against `categories`.
+  Future<void> _loadRowProductDetails() async {
     final productIds = _items
         .where((i) => i.productId != null)
         .map((i) => i.productId!)
@@ -270,35 +295,91 @@ class _ProcurementPurchaseRequestsCreatePageState
     if (productIds.isEmpty) return;
 
     try {
+      // The category UUID is meaningless without the id → name map.
+      if (_categoryIdToName.isEmpty) await _loadCategories();
+
       final res = await Supabase.instance.client
           .from('products')
-          .select('id, cost_price')
+          .select('id, cost_price, category_id')
           .inFilter('id', productIds);
 
       if (!mounted) return;
 
       final priceMap = <String, double>{};
+      final categoryIdMap = <String, String>{};
       for (final row in (res as List<dynamic>)) {
         final m = row as Map<String, dynamic>;
         final id = m['id'] as String?;
-        final price = (m['cost_price'] as num?)?.toDouble() ?? 0;
-        if (id != null) priceMap[id] = price;
+        if (id == null) continue;
+        priceMap[id] = (m['cost_price'] as num?)?.toDouble() ?? 0;
+        final categoryId = m['category_id'] as String?;
+        if (categoryId != null) categoryIdMap[id] = categoryId;
       }
 
       setState(() {
         for (final item in _items) {
-          if (item.productId != null) {
-            final rate = priceMap[item.productId!] ?? 0;
-            // Only overwrite if DB has a real cost price; preserve demo fallback otherwise
-            if (rate > 0) {
-              item.rateCtrl.text = rate.toStringAsFixed(2);
-            }
+          final productId = item.productId;
+          if (productId == null) continue;
+
+          // Only overwrite if DB has a real cost price; preserve demo fallback otherwise
+          final rate = priceMap[productId] ?? 0;
+          if (rate > 0) item.rateCtrl.text = rate.toStringAsFixed(2);
+
+          final categoryId = categoryIdMap[productId];
+          if (categoryId != null) {
+            item.categoryId = categoryId;
+            item.category = _categoryIdToName[categoryId];
           }
         }
       });
     } catch (e) {
-      AppLogger.error('Failed to load product rates', error: e, module: 'PRCreate');
+      AppLogger.error('Failed to load product rates/categories',
+          error: e, module: 'PRCreate');
     }
+  }
+
+  /// Delivery addresses come from the org's warehouses (Settings → Organisation
+  /// → Warehouses). The default-for-branch warehouse is pre-selected.
+  Future<void> _loadDeliveryAddresses() async {
+    try {
+      final orgId = ref.read(authUserProvider)?.orgId.trim() ?? '';
+      final res = await _apiClient.get(
+        'warehouses-settings',
+        queryParameters: orgId.isNotEmpty
+            ? <String, dynamic>{'org_id': orgId}
+            : null,
+      );
+      if (!mounted) return;
+
+      final rows = res.success && res.data is List
+          ? (res.data as List<dynamic>).whereType<Map<String, dynamic>>()
+          : const Iterable<Map<String, dynamic>>.empty();
+      final warehouses = rows
+          .where((w) => w['is_active'] as bool? ?? true)
+          .map(_DeliveryAddress.fromWarehouse)
+          .toList();
+      final defaultIdx = warehouses.indexWhere((a) => a.isDefault);
+
+      setState(() {
+        _addresses = warehouses;
+        _selectedAddressIdx = defaultIdx >= 0 ? defaultIdx : 0;
+        _addressesLoading = false;
+      });
+      _applyEditWarehouseSelection();
+    } catch (e) {
+      AppLogger.error('Failed to load warehouse delivery addresses',
+          error: e, module: 'PRCreate');
+      if (mounted) setState(() => _addressesLoading = false);
+    }
+  }
+
+  /// Re-selects the warehouse saved on the PR being edited, once both the PR
+  /// and the warehouse list have loaded.
+  void _applyEditWarehouseSelection() {
+    final id = _editWarehouseId;
+    if (id == null || id.isEmpty || _addresses.isEmpty || !mounted) return;
+    final idx = _addresses.indexWhere((a) => a.warehouseId == id);
+    if (idx >= 0) setState(() => _selectedAddressIdx = idx);
   }
 
   Future<void> _loadUsers() async {
@@ -337,11 +418,17 @@ class _ProcurementPurchaseRequestsCreatePageState
             .map((r) => r as Map<String, dynamic>)
             .where((r) => (r['name'] as String? ?? '').isNotEmpty)
             .toList();
-        _categoryNames = rows.map((r) => r['name'] as String).toList();
         _categoryIdToName = {
           for (final r in rows)
             if (r['id'] != null) r['id'] as String: r['name'] as String,
         };
+        // A row picked before this master finished loading still holds only the
+        // product's raw category UUID — give it a name now.
+        for (final item in _items) {
+          if (item.categoryId != null && (item.category?.isEmpty ?? true)) {
+            item.category = _categoryIdToName[item.categoryId!];
+          }
+        }
       });
     } catch (e) {
       AppLogger.error('Failed to load categories', error: e, module: 'PRCreate');
@@ -390,13 +477,21 @@ class _ProcurementPurchaseRequestsCreatePageState
 
       final prRes = await supabase
           .from('purchase_requests')
-          .select('id, expected_date, assignee_id, users!assignee_id(full_name, email)')
+          .select('id, expected_date, assignee_id, reference_number, reason, '
+              'internal_notes, notes_to_approver, warehouse_id, '
+              'users!assignee_id(full_name, email)')
           .eq('request_number', fullNumber)
           .maybeSingle();
 
       if (prRes == null || !mounted) return;
       final prId = prRes['id'] as String;
-      _editPrUuid = prId;
+
+      _referenceCtrl.text = prRes['reference_number'] as String? ?? '';
+      _reasonCtrl.text = prRes['reason'] as String? ?? '';
+      _internalNotesCtrl.text = prRes['internal_notes'] as String? ?? '';
+      _notesToApproverCtrl.text = prRes['notes_to_approver'] as String? ?? '';
+      _editWarehouseId = prRes['warehouse_id'] as String?;
+      _applyEditWarehouseSelection();
 
       // Expected date (stored as YYYY-MM-DD)
       final rawDate = prRes['expected_date'] as String?;
@@ -427,7 +522,8 @@ class _ProcurementPurchaseRequestsCreatePageState
           .from('purchase_request_items')
           .select(
               'product_id, required_qty, planned_qty, pending_qty, '
-              'estimated_rate, preferred_vendor_id, '
+              'estimated_rate, discount_percentage, preferred_vendor_id, '
+              'category_id, description, '
               'products(product_name), '
               'vendors!preferred_vendor_id(display_name)')
           .eq('purchase_request_id', prId);
@@ -452,7 +548,12 @@ class _ProcurementPurchaseRequestsCreatePageState
                 ((m['pending_qty'] as num?)?.toInt().toString()) ?? '0'
             ..rateCtrl.text =
                 ((m['estimated_rate'] as num?)?.toStringAsFixed(2)) ?? '0.00'
+            ..discountCtrl.text =
+                ((m['discount_percentage'] as num?)?.toStringAsFixed(2)) ?? '0.00'
+            ..descCtrl.text = m['description'] as String? ?? ''
             ..productId = m['product_id'] as String?
+            ..categoryId = m['category_id'] as String?
+            ..category = _categoryIdToName[m['category_id'] as String? ?? '']
             ..vendorId = m['preferred_vendor_id'] as String?
             ..preferredVendor = vendor?['display_name'] as String?;
           _items.add(item);
@@ -461,6 +562,10 @@ class _ProcurementPurchaseRequestsCreatePageState
         // Race-condition guard: if _loadVendors() already ran, back-fill now
         _backfillVendorNames();
       });
+
+      // These rows only exist now, after initState's pass already ran, so
+      // resolve their rate + category here.
+      await _loadRowProductDetails();
     } catch (e) {
       AppLogger.error('Failed to load PR for edit', error: e, module: 'PRCreate');
       if (mounted) setState(() { if (_items.isEmpty) _items.add(_LineItem()); });
@@ -574,6 +679,7 @@ class _ProcurementPurchaseRequestsCreatePageState
         item.rateCtrl.clear();
         item.discountCtrl.clear();
         item.category = null;
+        item.categoryId = null;
         item.preferredVendor = null;
         item.productId = null;
         item.vendorId = null;
@@ -891,12 +997,28 @@ class _ProcurementPurchaseRequestsCreatePageState
             ],
           ),
           const SizedBox(height: 6),
-          if (_showDeliveryAddress)
+          if (_showDeliveryAddress && _addressesLoading)
+            const _AddressPlaceholder(
+              child: SizedBox(
+                width: 16,
+                height: 16,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              ),
+            )
+          else if (_showDeliveryAddress && _addresses.isEmpty)
+            const _AddressPlaceholder(
+              child: Text(
+                'No warehouse addresses found. Add a warehouse under '
+                'Settings → Organisation → Warehouses.',
+                style: TextStyle(fontSize: 12, color: AppTheme.textSecondary),
+              ),
+            )
+          else if (_showDeliveryAddress)
             CompositedTransformTarget(
               link: _addressLayerLink,
               child: _AddressPickerCard(
                 key: _addressCardKey,
-                addr: _addresses[_selectedAddressIdx],
+                addr: _addresses[_selectedAddressIdx.clamp(0, _addresses.length - 1)],
                 onTap: () => _toggleAddressOverlay(context),
               ),
             )
@@ -1086,7 +1208,6 @@ class _ProcurementPurchaseRequestsCreatePageState
                         onRemove: () => _removeRow(i),
                         onChanged: () => setState(() {}),
                         onShowDetails: () => _showItemDetailsSidebar(i),
-                        categories: _categoryNames,
                         vendors: _vendorOptions,
                         categoryIdToName: _categoryIdToName,
                       )),
@@ -1306,25 +1427,77 @@ class _ProcurementPurchaseRequestsCreatePageState
     return '${parts[2]}-${parts[1]}-${parts[0]}';
   }
 
+  /// The currently selected delivery address, or null when the user removed the
+  /// address block or no warehouses exist.
+  _DeliveryAddress? get _selectedAddress {
+    if (!_showDeliveryAddress || _addresses.isEmpty) return null;
+    return _addresses[_selectedAddressIdx.clamp(0, _addresses.length - 1)];
+  }
+
+  /// Flattens the selected address into the multi-line text stored on
+  /// `purchase_requests.delivery_address` and rendered on the overview pages.
+  String? _deliveryAddressText() {
+    final addr = _selectedAddress;
+    if (addr == null) return null;
+    final cityState =
+        [addr.city, addr.state].where((s) => s.isNotEmpty).join(', ');
+    final countryZip =
+        [addr.country, addr.zip].where((s) => s.isNotEmpty).join(', ');
+    final lines = [
+      addr.name,
+      addr.street1,
+      addr.street2,
+      cityState,
+      countryZip,
+      addr.phone,
+    ].where((l) => l.trim().isNotEmpty).toList();
+    return lines.isEmpty ? null : lines.join('\n');
+  }
+
+  /// A row carries its category as a UUID when it came from the product record,
+  /// but only as a display name when it was resolved through the id → name map.
+  /// Fall back to a reverse lookup so the name still saves as a real FK.
+  String? _resolveCategoryId(_LineItem item) {
+    if (item.categoryId != null) return item.categoryId;
+    final name = item.category;
+    if (name == null || name.isEmpty) return null;
+    for (final entry in _categoryIdToName.entries) {
+      if (entry.value == name) return entry.key;
+    }
+    return null;
+  }
+
+  /// Header fields shared by the insert and update branches.
+  Map<String, dynamic> _headerPayload(String status) {
+    String? trimmedOrNull(TextEditingController c) {
+      final v = c.text.trim();
+      return v.isEmpty ? null : v;
+    }
+
+    return {
+      'status': status,
+      'expected_date': _expectedDateCtrl.text.isNotEmpty
+          ? _toIsoDate(_expectedDateCtrl.text)
+          : null,
+      'assignee_id': _selectedAssignee?.id,
+      'reference_number': trimmedOrNull(_referenceCtrl),
+      'reason': trimmedOrNull(_reasonCtrl),
+      'internal_notes': trimmedOrNull(_internalNotesCtrl),
+      'notes_to_approver': trimmedOrNull(_notesToApproverCtrl),
+      'delivery_address': _deliveryAddressText(),
+      'warehouse_id': _selectedAddress?.warehouseId?.isNotEmpty ?? false
+          ? _selectedAddress!.warehouseId
+          : null,
+    };
+  }
+
   Future<void> _savePurchaseRequest({String status = 'OPEN'}) async {
     if (_isSaving) return;
     setState(() => _isSaving = true);
     try {
       final supabase = Supabase.instance.client;
 
-      // Auto-generate request_number (PR-00001 … PR-99999)
-      final countRes = await supabase
-          .from('purchase_requests')
-          .select('request_number')
-          .order('created_at', ascending: false)
-          .limit(1);
-      int nextNum = 1;
-      if ((countRes as List<dynamic>).isNotEmpty) {
-        final last = countRes.first['request_number'] as String? ?? '';
-        final m = RegExp(r'(\d+)$').firstMatch(last);
-        if (m != null) nextNum = int.parse(m.group(1)!) + 1;
-      }
-      final requestNumber = 'PR-${nextNum.toString().padLeft(5, '0')}';
+      final bool isEdit = widget.editId != null;
 
       // Entity id from pre-filled demand pool items (or fallback)
       final entityItem = _items.firstWhere(
@@ -1333,21 +1506,57 @@ class _ProcurementPurchaseRequestsCreatePageState
       );
       final entityId = entityItem.entityId ?? '66d79887-be98-40ab-ac40-9e0a008f9d8a';
 
-      // Insert purchase_requests header
-      final prRes = await supabase
-          .from('purchase_requests')
-          .insert({
-            'entity_id': entityId,
-            'request_number': requestNumber,
-            'status': status,
-            if (_expectedDateCtrl.text.isNotEmpty)
-              'expected_date': _toIsoDate(_expectedDateCtrl.text),
-            if (_selectedAssignee != null)
-              'assignee_id': _selectedAssignee!.id,
-          })
-          .select('id')
-          .single();
-      final prId = prRes['id'] as String;
+      final String prId;
+      if (isEdit) {
+        // ── Edit: UPDATE the existing PR in place (never create a duplicate) ──
+        // The existing PR keeps the demand_pool links made at generation time,
+        // so approving it later can reduce the pool correctly.
+        final fullNumber = widget.editId!.startsWith('PR-')
+            ? widget.editId!
+            : 'PR-${widget.editId!}';
+        final existing = await supabase
+            .from('purchase_requests')
+            .select('id')
+            .eq('request_number', fullNumber)
+            .maybeSingle();
+        if (existing == null) {
+          throw Exception('Purchase request $fullNumber not found');
+        }
+        prId = existing['id'] as String;
+        await supabase
+            .from('purchase_requests')
+            .update(_headerPayload(status))
+            .eq('id', prId);
+        // Replace this PR's line items with the current on-screen rows.
+        await supabase
+            .from('purchase_request_items')
+            .delete()
+            .eq('purchase_request_id', prId);
+      } else {
+        // ── New: auto-generate request_number (PR-00001 … PR-99999) + insert ──
+        final countRes = await supabase
+            .from('purchase_requests')
+            .select('request_number')
+            .order('created_at', ascending: false)
+            .limit(1);
+        int nextNum = 1;
+        if ((countRes as List<dynamic>).isNotEmpty) {
+          final last = countRes.first['request_number'] as String? ?? '';
+          final m = RegExp(r'(\d+)$').firstMatch(last);
+          if (m != null) nextNum = int.parse(m.group(1)!) + 1;
+        }
+        final requestNumber = 'PR-${nextNum.toString().padLeft(5, '0')}';
+        final prRes = await supabase
+            .from('purchase_requests')
+            .insert({
+              'entity_id': entityId,
+              'request_number': requestNumber,
+              ..._headerPayload(status),
+            })
+            .select('id')
+            .single();
+        prId = prRes['id'] as String;
+      }
 
       // Insert purchase_request_items for every line that has a product_id
       final itemInserts = _items
@@ -1356,6 +1565,10 @@ class _ProcurementPurchaseRequestsCreatePageState
                 'purchase_request_id': prId,
                 'product_id': i.productId!,
                 if (i.vendorId != null) 'preferred_vendor_id': i.vendorId,
+                'category_id': _resolveCategoryId(i),
+                'description': i.descCtrl.text.trim().isEmpty
+                    ? null
+                    : i.descCtrl.text.trim(),
                 'required_qty':
                     double.tryParse(i.qtyCtrl.text.replaceAll(',', '')) ?? 0,
                 'planned_qty':
@@ -1376,94 +1589,36 @@ class _ProcurementPurchaseRequestsCreatePageState
         await supabase.from('purchase_request_items').insert(itemInserts);
       }
 
-      // Push the on-screen pending_qty into demand_pool as the new required_qty.
-      // pending_qty = 0 → FULFILLED (removed from pool); > 0 → PR_CREATED (stays in pool).
+      // Link the demand pool rows to this PR and mark them PR_CREATED.
+      // Planned/pending quantities are NOT reduced here — the balance only
+      // changes once the PR is APPROVED (see procurement_approvals_overview.dart
+      // → _applyApprovedQtyToDemandPool).
       final allDpIds = _items.expand((i) => i.demandPoolIds).toSet().toList();
-
-      // Shared helper: distributes each item's screen pending_qty across its
-      // demand_pool rows proportionally (by their current required_qty weight).
-      Future<void> _syncRows(
-        List<dynamic> dpRows, {
-        required Map<String, double> pendingByProduct,
-        Map<String, double>? plannedByProduct,
-        bool linkPrId = false,
-      }) async {
-        final byProduct = <String, List<Map<String, dynamic>>>{};
-        for (final r in dpRows) {
-          final pid = (r as Map<String, dynamic>)['product_id'] as String? ?? '';
-          (byProduct[pid] ??= []).add(r);
-        }
-
-        final futures = <Future>[];
-        for (final entry in byProduct.entries) {
-          final rows         = entry.value;
-          final totalPending = pendingByProduct[entry.key] ?? 0;
-          final totalPlanned = plannedByProduct?[entry.key] ?? 0;
-          final totalWeight  = rows.fold<double>(
-            0, (s, r) => s + (((r['required_qty'] as num?)?.toDouble()) ?? 0),
-          );
-
-          for (final r in rows) {
-            final id        = r['id'] as String;
-            final rowWeight = ((r['required_qty'] as num?)?.toDouble()) ?? 0;
-            final share     = totalWeight > 0 ? rowWeight / totalWeight : 1.0;
-            final rowPending = (totalPending * share).clamp(0.0, double.infinity);
-            final rowPlanned = (totalPlanned * share).clamp(0.0, double.infinity);
-
-            futures.add(
-              supabase.from('demand_pool').update({
-                if (linkPrId) 'purchase_request_id': prId,
-                'planned_qty': rowPlanned,
-                'pending_qty': rowPending,
-                'status': rowPending <= 0 ? 'FULFILLED' : 'PR_CREATED',
-              }).eq('id', id),
-            );
-          }
-        }
-        if (futures.isNotEmpty) await Future.wait(futures);
-      }
-
-      // Use pendingQtyCtrl and planQtyCtrl (what's shown on screen) as source of truth.
-      final pendingByProduct = <String, double>{
-        for (final item in _items)
-          if (item.productId != null)
-            item.productId!:
-                double.tryParse(item.pendingQtyCtrl.text.replaceAll(',', '')) ?? 0,
-      };
-      final plannedByProduct = <String, double>{
-        for (final item in _items)
-          if (item.productId != null)
-            item.productId!:
-                double.tryParse(item.planQtyCtrl.text.replaceAll(',', '')) ?? 0,
-      };
-
       if (allDpIds.isNotEmpty) {
-        final dpRows = await supabase
-            .from('demand_pool')
-            .select('id, product_id, required_qty')
-            .inFilter('id', allDpIds);
-        await _syncRows(dpRows as List<dynamic>,
-            pendingByProduct: pendingByProduct,
-            plannedByProduct: plannedByProduct,
-            linkPrId: true);
-
-      } else if (_editPrUuid != null) {
-        final dpRows = await supabase
-            .from('demand_pool')
-            .select('id, product_id, required_qty')
-            .eq('purchase_request_id', _editPrUuid!);
-        await _syncRows(dpRows as List<dynamic>,
-            pendingByProduct: pendingByProduct,
-            plannedByProduct: plannedByProduct);
+        await supabase.from('demand_pool').update({
+          'purchase_request_id': prId,
+          'status': 'PR_CREATED',
+        }).inFilter('id', allDpIds);
       }
 
-      // Create approval record when sent for approval
+      // Create (or refresh) the approval record when sent for approval.
       if (status == 'PENDING_APPROVAL') {
-        await supabase.from('purchase_request_approval').insert({
-          'entity_id': entityId,
-          'purchase_request_id': prId,
-          'status': 'PENDING',
-        });
+        final existingApproval = await supabase
+            .from('purchase_request_approval')
+            .select('id')
+            .eq('purchase_request_id', prId)
+            .maybeSingle();
+        if (existingApproval == null) {
+          await supabase.from('purchase_request_approval').insert({
+            'entity_id': entityId,
+            'purchase_request_id': prId,
+            'status': 'PENDING',
+          });
+        } else {
+          await supabase.from('purchase_request_approval').update({
+            'status': 'PENDING',
+          }).eq('id', existingApproval['id'] as String);
+        }
       }
 
       if (!mounted) return;
@@ -1571,7 +1726,6 @@ class _PrGridRow extends ConsumerStatefulWidget {
     required this.onRemove,
     required this.onChanged,
     required this.onShowDetails,
-    required this.categories,
     required this.vendors,
     required this.categoryIdToName,
     this.showBottomBorder = false,
@@ -1582,7 +1736,6 @@ class _PrGridRow extends ConsumerStatefulWidget {
   final VoidCallback onRemove;
   final VoidCallback onChanged;
   final VoidCallback onShowDetails;
-  final List<String> categories;
   final List<_VendorOption> vendors;
   final Map<String, String> categoryIdToName;
   final bool showBottomBorder;
@@ -1742,9 +1895,12 @@ class _PrGridRowState extends ConsumerState<_PrGridRow> {
                             itemBuilder: (product, isSelected, isHovered) {
                               final active = isSelected || isHovered;
                               return Container(
-                                color: active
-                                    ? AppTheme.primaryBlue
-                                    : Colors.transparent,
+                                decoration: BoxDecoration(
+                                  color: active
+                                      ? AppTheme.primaryBlue
+                                      : Colors.transparent,
+                                  borderRadius: AppTheme.hoverRadius,
+                                ),
                                 padding: const EdgeInsets.symmetric(
                                   horizontal: 12,
                                   vertical: 8,
@@ -1782,6 +1938,9 @@ class _PrGridRowState extends ConsumerState<_PrGridRow> {
                               if (product != null) {
                                 setState(() {
                                   item.itemNameCtrl.text = product.productName;
+                                  // Without product_id the row is dropped at save.
+                                  item.productId = product.id;
+                                  item.categoryId = product.categoryId;
                                   item.category =
                                       (product.categoryId != null
                                           ? widget.categoryIdToName[product.categoryId]
@@ -1815,11 +1974,16 @@ class _PrGridRowState extends ConsumerState<_PrGridRow> {
               ),
             )),
 
-            // CATEGORY
+            // CATEGORY — read-only; comes from the product's category_id,
+            // resolved to a name against the categories master. The column is
+            // too narrow for most names, so hovering reveals the full value.
             _col(_kCat, _GCell(
               width: _ProcurementPurchaseRequestsCreatePageState._colCategory,
               isHeader: false,
-              child: _cellText(item.category ?? '—'),
+              child: HoverRevealText(
+                text: item.category,
+                child: _cellText(item.category ?? '—'),
+              ),
             )),
 
             // DESCRIPTION
@@ -1966,9 +2130,12 @@ class _PrGridRowState extends ConsumerState<_PrGridRow> {
                             itemBuilder: (symbol, isSelected, isHovered) {
                               final active = isSelected || isHovered;
                               return Container(
-                                color: active
-                                    ? AppTheme.primaryBlue
-                                    : Colors.transparent,
+                                decoration: BoxDecoration(
+                                  color: active
+                                      ? AppTheme.primaryBlue
+                                      : Colors.transparent,
+                                  borderRadius: AppTheme.hoverRadius,
+                                ),
                                 padding: const EdgeInsets.symmetric(
                                   horizontal: 14,
                                   vertical: 10,
@@ -2245,7 +2412,9 @@ class _PrRowMenu extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MenuAnchor(
-      alignmentOffset: const Offset(-220, 0),
+      // Pulled left of the dots so the menu stays inside the viewport, but not
+      // by its full width — it sits slightly right of the row's action column.
+      alignmentOffset: const Offset(-180, 0),
       style: MenuStyle(
         backgroundColor: const WidgetStatePropertyAll(Colors.white),
         surfaceTintColor: const WidgetStatePropertyAll(Colors.white),
@@ -2301,7 +2470,10 @@ class _PrMenuEntryState extends State<_PrMenuEntry> {
         onTap: widget.onTap,
         child: Container(
           width: double.infinity,
-          color: _hovered ? AppTheme.infoBlue : Colors.white,
+          decoration: BoxDecoration(
+            color: _hovered ? AppTheme.infoBlue : Colors.white,
+            borderRadius: AppTheme.hoverRadius,
+          ),
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
           child: Text(
             widget.label,
@@ -2507,6 +2679,27 @@ class _ToolbarAction extends StatelessWidget {
           ),
         ],
       ),
+    );
+  }
+}
+
+// ── Address card placeholder (loading / no warehouses) ───────────────────────
+
+class _AddressPlaceholder extends StatelessWidget {
+  const _AddressPlaceholder({required this.child});
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(14),
+      alignment: Alignment.centerLeft,
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(6),
+        border: Border.all(color: AppTheme.borderColor),
+      ),
+      child: child,
     );
   }
 }

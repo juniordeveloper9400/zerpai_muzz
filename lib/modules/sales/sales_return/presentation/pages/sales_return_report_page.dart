@@ -6,12 +6,13 @@ import 'package:lucide_icons/lucide_icons.dart';
 import 'package:zerpai_erp/core/routing/app_router.dart';
 import 'package:zerpai_erp/core/theme/app_theme.dart';
 import 'package:zerpai_erp/modules/items/items/controllers/items_controller.dart';
-import 'package:zerpai_erp/modules/sales/sales_orders/controllers/sales_order_controller.dart';
+import 'package:zerpai_erp/modules/sales/controllers/sales_order_controller.dart';
 import 'package:zerpai_erp/modules/sales/sales_return/models/sales_return_model.dart';
 import 'package:zerpai_erp/modules/sales/sales_return/providers/sales_return_provider.dart';
 import 'package:zerpai_erp/shared/models/column_config.dart';
 import 'package:zerpai_erp/shared/widgets/tables/column_customizer.dart';
 import 'package:zerpai_erp/shared/utils/zerpai_toast.dart';
+import 'package:zerpai_erp/shared/widgets/inputs/favorite_filter_dropdown.dart';
 import 'package:zerpai_erp/shared/widgets/skeleton.dart';
 import 'package:zerpai_erp/shared/widgets/z_button.dart';
 import 'package:zerpai_erp/shared/widgets/zerpai_layout.dart';
@@ -26,14 +27,16 @@ class SalesReturnsReportPage extends ConsumerStatefulWidget {
 
 class _SalesReturnsReportPageState extends ConsumerState<SalesReturnsReportPage> {
 
-  static const _viewOptions = [
-    'All',
-    'Draft',
-    'Pending Approval',
-    'Approved',
-    'Declined',
-    'Received',
-    'Closed',
+  /// Shared with the sales returns overview page so a view starred in one place
+  /// shows up as a favorite in the other (same `sales_returns` module bucket).
+  static const _srFilterOptions = <FavoriteFilterOption>[
+    FavoriteFilterOption(label: 'All', value: 'All'),
+    FavoriteFilterOption(label: 'Draft', value: 'Draft'),
+    FavoriteFilterOption(label: 'Pending Approval', value: 'Pending Approval'),
+    FavoriteFilterOption(label: 'Approved', value: 'Approved'),
+    FavoriteFilterOption(label: 'Declined', value: 'Declined'),
+    FavoriteFilterOption(label: 'Received', value: 'Received'),
+    FavoriteFilterOption(label: 'Closed', value: 'Closed'),
   ];
 
   Map<String, double> _colWidths = {
@@ -55,15 +58,12 @@ class _SalesReturnsReportPageState extends ConsumerState<SalesReturnsReportPage>
     setState(() => _colWidths = {..._colWidths, id: next});
   }
 
-  String _selectedView = 'All';
-  bool _dropdownOpen = false;
+  FavoriteFilterOption _activeOption = _srFilterOptions.first;
+  String get _selectedView => _activeOption.label;
   bool _columnMenuOpen = false;
-  bool _favoritesExpanded = true;
-  bool _defaultFiltersExpanded = true;
   String _textMode = 'clip';
   String _sortColumn = 'salesOrderNumber';
   bool _sortAscending = true;
-  final Set<String> _starredViews = {'Draft', 'Approved'};
   List<ColumnConfig> _columns = _defaultColumns();
   final Set<int> _selectedIndices = {};
   final _moreMenuKey = GlobalKey();
@@ -94,10 +94,33 @@ class _SalesReturnsReportPageState extends ConsumerState<SalesReturnsReportPage>
       .toList()
     ..sort((a, b) => a.orderIndex.compareTo(b.orderIndex));
 
-  double get _tableWidth {
-    final colSum = _visibleColumns.fold(
-        0.0, (sum, c) => sum + (_colWidths[c.id] ?? 120));
-    return colSum + 92; // 16(pad) + 28(icon) + 32(checkbox) + 16(pad)
+  /// Row chrome outside the columns: 16(pad) + 28(icon) + 32(checkbox) + 16(pad).
+  static const double _kRowChrome = 92;
+
+  /// Column widths grown to fill [available], so the table spans the viewport
+  /// instead of leaving dead space down the right-hand side.
+  ///
+  /// Surplus is shared out in proportion to each column's own width, so a
+  /// column the user widened stays proportionally wider. When the viewport is
+  /// narrower than the declared widths they are returned untouched and the
+  /// table scrolls horizontally as before.
+  Map<String, double> _stretchedColWidths(
+    List<ColumnConfig> cols,
+    double available,
+  ) {
+    final base = <String, double>{
+      for (final c in cols) c.id: _colWidths[c.id] ?? 120,
+    };
+    final baseSum = base.values.fold(0.0, (a, b) => a + b);
+    if (baseSum <= 0) return base;
+
+    final surplus = available - (baseSum + _kRowChrome);
+    if (surplus <= 0) return base;
+
+    return {
+      for (final entry in base.entries)
+        entry.key: entry.value + surplus * (entry.value / baseSum),
+    };
   }
 
   int _compare(_SalesReturnRow a, _SalesReturnRow b, String column) {
@@ -137,10 +160,32 @@ class _SalesReturnsReportPageState extends ConsumerState<SalesReturnsReportPage>
     }
   }
 
+  /// Value of a return, as `Σ(return_qty × product selling price)`.
+  ///
+  /// Returns null when it cannot be known in full — no lines, or any line whose
+  /// product has no selling price on record. A partial sum is deliberately not
+  /// shown: this figure drives approvals, and a number that silently omits
+  /// unpriced lines reads as a complete, smaller total.
+  ///
+  /// Note this is the product's *current* selling price, not the price the
+  /// customer was invoiced at — sales_return_items carries no rate, and there is
+  /// no FK back to invoice_items to recover one.
+  double? _returnValue(SalesReturn r, Map<String, double> priceMap) {
+    if (r.items.isEmpty) return null;
+    var total = 0.0;
+    for (final item in r.items) {
+      final price = priceMap[item.productId];
+      if (price == null || price <= 0) return null;
+      total += item.returnQty * price;
+    }
+    return total;
+  }
+
   List<_SalesReturnRow> _buildRows(
     List<SalesReturn> returns,
     Map<String, String> customerMap,
     Map<String, String> productMap,
+    Map<String, double> priceMap,
   ) {
     return returns.map((r) {
       String formattedDate = r.returnDate;
@@ -162,6 +207,8 @@ class _SalesReturnsReportPageState extends ConsumerState<SalesReturnsReportPage>
             ? '${totalQty % 1 == 0 ? totalQty.toInt() : totalQty}'
             : '-',
         amountRefunded: '-',
+        reason: r.reason,
+        totalAmount: _returnValue(r, priceMap),
         itemLines: r.items.map<_ItemLine>((item) {
           final name = productMap[item.productId] ?? item.productId;
           return _ItemLine(
@@ -193,6 +240,140 @@ class _SalesReturnsReportPageState extends ConsumerState<SalesReturnsReportPage>
         _selectedIndices.remove(index);
       }
     });
+  }
+
+  /// One entry per return currently in view — who sent goods back, when, and
+  /// why. What the customer calls their purchase return is our sales return.
+  ///
+  /// Deliberately not per line item: a single return can carry many products,
+  /// which would bury the customer under repeated rows.
+  ///
+  /// Honours the active view filter and sort, so the popover always mirrors the
+  /// table beneath it.
+  List<_ReturnedItemEntry> _returnedItemEntries() {
+    final returns = ref.read(salesReturnsListProvider(null)).valueOrNull;
+    if (returns == null) return const [];
+
+    final customers = ref.read(salesCustomersProvider).valueOrNull ?? [];
+    final customerMap = {for (final c in customers) c.id: c.displayName};
+    final products = ref.read(itemsControllerProvider).items;
+    final productMap = <String, String>{
+      for (final p in products)
+        if (p.id != null) p.id!: p.productName,
+    };
+    final priceMap = <String, double>{
+      for (final p in products)
+        if (p.id != null && p.sellingPrice != null) p.id!: p.sellingPrice!,
+    };
+
+    return [
+      for (final row in _filteredRows(
+          _buildRows(returns, customerMap, productMap, priceMap)))
+        _ReturnedItemEntry(
+          rmaNumber: row.rmaNumber,
+          date: row.date,
+          customerName: row.customerName,
+          reason: row.reason,
+          totalAmount: row.totalAmount,
+        ),
+    ];
+  }
+
+  /// Opens the create form pre-filled from the ticked returns.
+  ///
+  /// The RMA numbers travel as a query parameter and the create page loads the
+  /// returns itself. Passing a `SalesReturnEditData` via `state.extra` does not
+  /// work here: the app's top-level redirect rewrites every path to add the org
+  /// system id, and GoRouter drops `extra` across a redirect — the page would
+  /// receive null. A query param also survives a browser refresh.
+  void _convertToSalesReturn(List<String> rmaNumbers) {
+    if (rmaNumbers.isEmpty) return;
+
+    final returns = ref.read(salesReturnsListProvider(null)).valueOrNull ?? [];
+    final selected =
+        returns.where((r) => rmaNumbers.contains(r.rmaNumber)).toList();
+
+    if (selected.isEmpty) {
+      ZerpaiToast.show(context, 'Could not load the selected returns.',
+          isError: true);
+      return;
+    }
+
+    if (selected.map((r) => r.customerId).toSet().length > 1) {
+      ZerpaiToast.show(
+        context,
+        'Selected returns belong to different customers — convert one customer at a time.',
+        isError: true,
+      );
+      return;
+    }
+
+    if (selected.every((r) => r.items.isEmpty)) {
+      ZerpaiToast.show(
+        context,
+        'The selected return has no line items to convert.',
+        isError: true,
+      );
+      return;
+    }
+
+    final query = Uri.encodeQueryComponent(
+      selected.map((r) => r.rmaNumber).join(','),
+    );
+    context.go('${AppRoutes.salesReturnsCreate}?from_rma=$query');
+  }
+
+  /// Placeholder for the approval decision — see the note in the popover.
+  void _rejectReturns(List<String> rmaNumbers) {
+    if (rmaNumbers.isEmpty) return;
+    ZerpaiToast.show(
+      context,
+      'Rejecting ${rmaNumbers.length} return${rmaNumbers.length == 1 ? '' : 's'} '
+      'is not wired yet — no status update endpoint exists.',
+      isError: true,
+    );
+  }
+
+  void _showReturnedItemsPopover(BuildContext context) {
+    final entries = _returnedItemEntries();
+
+    showDialog<void>(
+      context: context,
+      barrierColor: Colors.transparent,
+      barrierDismissible: true,
+      useRootNavigator: true,
+      builder: (dialogContext) => Stack(
+        children: [
+          Positioned.fill(
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: () => Navigator.of(dialogContext).pop(),
+              child: const SizedBox.expand(),
+            ),
+          ),
+          // Flush to the top of the viewport, horizontally centred — no top
+          // inset, so the card starts at y = 0.
+          Align(
+            alignment: Alignment.topCenter,
+            child: Material(
+              color: Colors.transparent,
+              child: _ReturnedItemsPopover(
+                entries: entries,
+                onClose: () => Navigator.of(dialogContext).pop(),
+                onConvert: (rmaNumbers) {
+                  Navigator.of(dialogContext).pop();
+                  _convertToSalesReturn(rmaNumbers);
+                },
+                onReject: (rmaNumbers) {
+                  Navigator.of(dialogContext).pop();
+                  _rejectReturns(rmaNumbers);
+                },
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
   }
 
   void _showMoreMenu(BuildContext context) {
@@ -366,13 +547,17 @@ class _SalesReturnsReportPageState extends ConsumerState<SalesReturnsReportPage>
       for (final p in products)
         if (p.id != null) p.id!: p.productName,
     };
+    final priceMap = <String, double>{
+      for (final p in products)
+        if (p.id != null && p.sellingPrice != null) p.id!: p.sellingPrice!,
+    };
     final allRows = returnsAsync.valueOrNull == null
         ? <_SalesReturnRow>[]
-        : _buildRows(returnsAsync.valueOrNull!, customerMap, productMap);
+        : _buildRows(
+            returnsAsync.valueOrNull!, customerMap, productMap, priceMap);
     final rows = _filteredRows(allRows);
 
     final visibleColumns = _visibleColumns;
-    final tableWidth = _tableWidth;
 
     return ZerpaiLayout(
       pageTitle: '',
@@ -382,11 +567,8 @@ class _SalesReturnsReportPageState extends ConsumerState<SalesReturnsReportPage>
       child: GestureDetector(
         behavior: HitTestBehavior.translucent,
         onTap: () {
-          if (_dropdownOpen || _columnMenuOpen) {
-            setState(() {
-              _dropdownOpen = false;
-              _columnMenuOpen = false;
-            });
+          if (_columnMenuOpen) {
+            setState(() => _columnMenuOpen = false);
           }
         },
         child: Container(
@@ -403,103 +585,42 @@ class _SalesReturnsReportPageState extends ConsumerState<SalesReturnsReportPage>
                         ? const _SalesReturnsReportSkeleton()
                         : returnsAsync.hasError
                             ? Center(
-                                child: Text(
-                                  'Failed to load sales returns',
-                                  style: TextStyle(color: AppTheme.errorRed),
+                                child: Padding(
+                                  padding: const EdgeInsets.all(24),
+                                  child: Column(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Text(
+                                        'Failed to load sales returns',
+                                        style: TextStyle(
+                                          color: AppTheme.errorRed,
+                                          fontWeight: FontWeight.w600,
+                                        ),
+                                      ),
+                                      const SizedBox(height: 8),
+                                      Text(
+                                        '${returnsAsync.error}',
+                                        textAlign: TextAlign.center,
+                                        style: const TextStyle(
+                                          fontSize: 12,
+                                          color: AppTheme.textSecondary,
+                                        ),
+                                      ),
+                                      const SizedBox(height: 16),
+                                      ZButton.secondary(
+                                        label: 'Retry',
+                                        onPressed: () => ref.invalidate(
+                                          salesReturnsListProvider,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
                                 ),
                               )
-                            : _buildFullTable(visibleColumns, tableWidth, rows),
+                            : _buildFullTable(visibleColumns, rows),
                   ),
                 ],
               ),
-              // View dropdown overlay
-              if (_dropdownOpen)
-                Positioned(
-                  top: 60,
-                  left: 24,
-                  child: Material(
-                    elevation: 0,
-                    color: Colors.transparent,
-                    child: Container(
-                      width: 240,
-                      decoration: BoxDecoration(
-                        color: Colors.white,
-                        borderRadius: BorderRadius.circular(8),
-                        border: Border.all(color: AppTheme.borderLight),
-                        boxShadow: [
-                          BoxShadow(
-                            color: Colors.black.withValues(alpha: 0.12),
-                            blurRadius: 12,
-                            offset: const Offset(0, 4),
-                          ),
-                        ],
-                      ),
-                      child: ConstrainedBox(
-                        constraints: const BoxConstraints(maxHeight: 480),
-                        child: SingleChildScrollView(
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              GestureDetector(
-                                onTap: () => setState(() =>
-                                    _favoritesExpanded = !_favoritesExpanded),
-                                child: _DropdownSectionHeader(
-                                  label: 'FAVORITES',
-                                  count: _starredViews.length,
-                                  countColor: AppTheme.primaryBlue,
-                                  expanded: _favoritesExpanded,
-                                ),
-                              ),
-                              if (_favoritesExpanded && _starredViews.isNotEmpty)
-                                ..._viewOptions
-                                    .where((opt) => _starredViews.contains(opt))
-                                    .map((opt) => _ViewFilterOption(
-                                          label: opt,
-                                          selected: opt == _selectedView,
-                                          starred: true,
-                                          onStarTap: () => setState(
-                                              () => _starredViews.remove(opt)),
-                                          onTap: () => setState(() {
-                                            _selectedView = opt;
-                                            _dropdownOpen = false;
-                                          }),
-                                        )),
-                              GestureDetector(
-                                onTap: () => setState(() =>
-                                    _defaultFiltersExpanded = !_defaultFiltersExpanded),
-                                child: _DropdownSectionHeader(
-                                  label: 'DEFAULT FILTERS',
-                                  count: _viewOptions.length,
-                                  countColor: AppTheme.accentGreen,
-                                  expanded: _defaultFiltersExpanded,
-                                ),
-                              ),
-                              if (_defaultFiltersExpanded)
-                                ..._viewOptions.map(
-                                  (opt) => _ViewFilterOption(
-                                    label: opt,
-                                    selected: opt == _selectedView,
-                                    starred: _starredViews.contains(opt),
-                                    onStarTap: () => setState(() {
-                                      if (_starredViews.contains(opt)) {
-                                        _starredViews.remove(opt);
-                                      } else {
-                                        _starredViews.add(opt);
-                                      }
-                                    }),
-                                    onTap: () => setState(() {
-                                      _selectedView = opt;
-                                      _dropdownOpen = false;
-                                    }),
-                                  ),
-                                ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
             ],
           ),
         ),
@@ -513,31 +634,52 @@ class _SalesReturnsReportPageState extends ConsumerState<SalesReturnsReportPage>
       padding: const EdgeInsets.symmetric(horizontal: 24),
       child: Row(
         children: [
-          GestureDetector(
-            onTap: () => setState(() => _dropdownOpen = !_dropdownOpen),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  _selectedView == 'All' ? 'Sales Returns Report' : '$_selectedView Sales Returns',
-                  style: AppTheme.pageTitle.copyWith(
-                    fontSize: 20,
-                    fontWeight: FontWeight.w600,
-                    color: AppTheme.textPrimary,
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Icon(
-                  _dropdownOpen
-                      ? LucideIcons.chevronUp
-                      : LucideIcons.chevronDown,
-                  size: 18,
-                  color: AppTheme.primaryBlueDark,
-                ),
-              ],
-            ),
+          FavoriteFilterDropdown(
+            moduleName: 'sales_returns',
+            options: _srFilterOptions,
+            selectedOption: _activeOption,
+            showChevron: true,
+            onChanged: (opt) {
+              setState(() {
+                _activeOption = opt;
+                _columnMenuOpen = false;
+                _selectedIndices.clear();
+              });
+            },
           ),
           const Spacer(),
+          SizedBox(
+            height: 36,
+            child: TextButton.icon(
+              onPressed: () => _showReturnedItemsPopover(context),
+              icon: const Icon(LucideIcons.clipboardCheck,
+                  size: 16, color: AppTheme.textPrimary),
+              label: const Text(
+                'Purchase Return Approval',
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w500,
+                  color: AppTheme.textPrimary,
+                ),
+              ),
+              style: TextButton.styleFrom(
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+                minimumSize: Size.zero,
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                shape: RoundedRectangleBorder(
+                  side: BorderSide(color: AppTheme.borderLight),
+                  borderRadius: BorderRadius.circular(4),
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(width: 8),
+          IconButton(
+            tooltip: 'Split View Overview',
+            icon: const Icon(LucideIcons.panelLeft, size: 18, color: AppTheme.textPrimary),
+            onPressed: () => context.go(AppRoutes.salesReturns),
+          ),
+          const SizedBox(width: 8),
           ZButton.primary(
             label: 'New',
             icon: LucideIcons.plus,
@@ -568,30 +710,34 @@ class _SalesReturnsReportPageState extends ConsumerState<SalesReturnsReportPage>
     );
   }
 
-  Widget _buildFullTable(List<ColumnConfig> visibleColumns, double tableWidth, List<_SalesReturnRow> rows) {
+  Widget _buildFullTable(
+      List<ColumnConfig> visibleColumns, List<_SalesReturnRow> rows) {
     final rowCount = rows.length;
     final allSelected = _selectedIndices.isNotEmpty && _selectedIndices.length == rowCount;
     final someSelected = _selectedIndices.isNotEmpty && _selectedIndices.length < rowCount;
     final hasSelection = _selectedIndices.isNotEmpty;
-    return Scrollbar(
+    return LayoutBuilder(builder: (context, constraints) {
+      // Measure what the table is actually given. MediaQuery would report the
+      // whole window, including the sidebar.
+      final colWidths = _stretchedColWidths(visibleColumns, constraints.maxWidth);
+      final tWidth =
+          colWidths.values.fold(0.0, (a, b) => a + b) + _kRowChrome;
+
+      return Scrollbar(
       controller: _hScrollController,
       thumbVisibility: true,
       trackVisibility: true,
       child: SingleChildScrollView(
       controller: _hScrollController,
       scrollDirection: Axis.horizontal,
-      child: ConstrainedBox(
-        constraints: BoxConstraints(
-          minWidth: MediaQuery.of(context).size.width,
-        ),
-        child: SizedBox(
-          width: tableWidth,
+      child: SizedBox(
+          width: tWidth,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               _TableHeader(
                 columns: visibleColumns,
-                colWidths: _colWidths,
+                colWidths: colWidths,
                 columnMenuOpen: _columnMenuOpen,
                 onColumnMenuTap: () => _showColumnMenu(context),
                 textMode: _textMode,
@@ -630,7 +776,7 @@ class _SalesReturnsReportPageState extends ConsumerState<SalesReturnsReportPage>
                     return _TableRow(
                       row: row,
                       columns: visibleColumns,
-                      colWidths: _colWidths,
+                      colWidths: colWidths,
                       textMode: _textMode,
                       selected: _selectedIndices.contains(index),
                       hasSelection: hasSelection,
@@ -639,7 +785,10 @@ class _SalesReturnsReportPageState extends ConsumerState<SalesReturnsReportPage>
                         context.go(
                           Uri(
                             path: AppRoutes.salesReturnsOverview,
-                            queryParameters: {'rma': row.rmaNumber},
+                            queryParameters: {
+                              'rma': row.rmaNumber,
+                              'view': 'overview',
+                            },
                           ).toString(),
                         );
                       },
@@ -651,8 +800,8 @@ class _SalesReturnsReportPageState extends ConsumerState<SalesReturnsReportPage>
           ),
         ),
       ),
-    ),
-    );
+      );
+    });
   }
 }
 
@@ -758,6 +907,8 @@ class _SalesReturnRow {
     required this.refundStatus,
     required this.returned,
     required this.amountRefunded,
+    this.reason,
+    this.totalAmount,
     this.itemLines = const [],
   });
 
@@ -770,7 +921,362 @@ class _SalesReturnRow {
   final String refundStatus;
   final String returned;
   final String amountRefunded;
+
+  /// Why the customer sent the goods back — `sales_returns.reason`.
+  final String? reason;
+
+  /// Value of the returned goods, or null when it cannot be fully determined.
+  /// See [_SalesReturnsReportPageState._returnValue].
+  final double? totalAmount;
   final List<_ItemLine> itemLines;
+}
+
+/// One return, reduced to the three things the popover showcases: when the
+/// customer sent the goods back, who they are, and why.
+class _ReturnedItemEntry {
+  const _ReturnedItemEntry({
+    required this.rmaNumber,
+    required this.date,
+    required this.customerName,
+    this.reason,
+    this.totalAmount,
+  });
+
+  /// Stable selection key — survives re-sorting, unlike a row index.
+  final String rmaNumber;
+  final String date;
+  final String customerName;
+  final String? reason;
+
+  /// Null when the value cannot be fully determined — rendered as an em dash
+  /// rather than a misleading partial figure.
+  final double? totalAmount;
+}
+
+/// Anchored popover listing what customers have sent back, with the date,
+/// who returned it and why.
+class _ReturnedItemsPopover extends StatefulWidget {
+  const _ReturnedItemsPopover({
+    required this.entries,
+    required this.onClose,
+    required this.onConvert,
+    required this.onReject,
+  });
+
+  final List<_ReturnedItemEntry> entries;
+  final VoidCallback onClose;
+
+  /// Invoked with the RMA numbers ticked in the list.
+  final void Function(List<String> rmaNumbers) onConvert;
+  final void Function(List<String> rmaNumbers) onReject;
+
+  @override
+  State<_ReturnedItemsPopover> createState() => _ReturnedItemsPopoverState();
+}
+
+class _ReturnedItemsPopoverState extends State<_ReturnedItemsPopover> {
+  /// Selected returns, keyed by RMA# so the set survives re-sorting.
+  final Set<String> _selected = {};
+
+  static const double _checkW = 44;
+  static const double _dateW = 140;
+  static const double _customerW = 300;
+  static const double _reasonW = 340;
+  static const double _amountW = 160;
+
+  static final _money =
+      NumberFormat.currency(locale: 'en_IN', symbol: '₹', decimalDigits: 2);
+
+  List<_ReturnedItemEntry> get _entries => widget.entries;
+
+  bool get _allSelected =>
+      _entries.isNotEmpty && _selected.length == _entries.length;
+
+  void _toggleAll() {
+    setState(() {
+      if (_allSelected) {
+        _selected.clear();
+      } else {
+        _selected
+          ..clear()
+          ..addAll(_entries.map((e) => e.rmaNumber));
+      }
+    });
+  }
+
+  void _toggle(String rmaNumber, bool? value) {
+    setState(() {
+      if (value == true) {
+        _selected.add(rmaNumber);
+      } else {
+        _selected.remove(rmaNumber);
+      }
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final entries = _entries;
+    return Container(
+      width: _checkW + _dateW + _customerW + _reasonW + _amountW + 40,
+      constraints: const BoxConstraints(maxHeight: 620),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(6),
+        border: Border.all(color: AppTheme.borderLight),
+        boxShadow: const [
+          BoxShadow(
+            color: Color(0x1A000000),
+            blurRadius: 16,
+            offset: Offset(0, 4),
+          ),
+        ],
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 8, 12),
+            child: Row(
+              children: [
+                const Icon(LucideIcons.packageOpen,
+                    size: 16, color: AppTheme.textPrimary),
+                const SizedBox(width: 8),
+                const Text(
+                  'Returned Items',
+                  style: TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w600,
+                    color: AppTheme.textPrimary,
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Text(
+                  '(${entries.length})',
+                  style: const TextStyle(
+                    fontSize: 13,
+                    color: AppTheme.textSecondary,
+                  ),
+                ),
+                const SizedBox(width: 16),
+                // Sits with the title rather than the footer: rejecting is the
+                // counterpart to the header selection, not a document action.
+                TextButton.icon(
+                  onPressed: _selected.isEmpty
+                      ? null
+                      : () => widget.onReject(_selected.toList()),
+                  icon: Icon(
+                    LucideIcons.ban,
+                    size: 15,
+                    color: _selected.isEmpty
+                        ? AppTheme.textSecondary
+                        : AppTheme.errorRed,
+                  ),
+                  label: Text(
+                    'Reject',
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w500,
+                      color: _selected.isEmpty
+                          ? AppTheme.textSecondary
+                          : AppTheme.errorRed,
+                    ),
+                  ),
+                  style: TextButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                    minimumSize: Size.zero,
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                ),
+                const Spacer(),
+                if (_selected.isNotEmpty) ...[
+                  Text(
+                    '${_selected.length} selected',
+                    style: const TextStyle(
+                      fontSize: 12,
+                      color: AppTheme.primaryBlue,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                ],
+                IconButton(
+                  onPressed: widget.onClose,
+                  padding: EdgeInsets.zero,
+                  constraints: const BoxConstraints.tightFor(
+                      width: 28, height: 28),
+                  icon: const Icon(LucideIcons.x,
+                      size: 16, color: AppTheme.textSecondary),
+                ),
+              ],
+            ),
+          ),
+          const Divider(height: 1, color: AppTheme.borderLight),
+          if (entries.isEmpty)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 32, horizontal: 16),
+              child: Text(
+                'No returned items in the current view.',
+                textAlign: TextAlign.center,
+                style: TextStyle(fontSize: 13, color: AppTheme.textSecondary),
+              ),
+            )
+          else ...[
+            Container(
+              color: AppTheme.bgLight,
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+              child: Row(
+                children: [
+                  SizedBox(
+                    width: _checkW,
+                    child: Checkbox(
+                      value: _allSelected,
+                      onChanged: (_) => _toggleAll(),
+                      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      activeColor: AppTheme.primaryBlue,
+                      side: const BorderSide(
+                          color: AppTheme.borderLight, width: 1.5),
+                      visualDensity: VisualDensity.compact,
+                    ),
+                  ),
+                  const SizedBox(
+                      width: _dateW, child: _PopoverHeaderCell('Date')),
+                  const SizedBox(
+                      width: _customerW, child: _PopoverHeaderCell('Customer')),
+                  const SizedBox(
+                      width: _reasonW, child: _PopoverHeaderCell('Reason')),
+                  const SizedBox(
+                    width: _amountW,
+                    child: _PopoverHeaderCell('Total Amount',
+                        alignRight: true),
+                  ),
+                ],
+              ),
+            ),
+            const Divider(height: 1, color: AppTheme.borderLight),
+            Flexible(
+              child: ListView.separated(
+                shrinkWrap: true,
+                padding: EdgeInsets.zero,
+                itemCount: entries.length,
+                separatorBuilder: (_, __) =>
+                    const Divider(height: 1, color: AppTheme.borderLight),
+                itemBuilder: (context, i) {
+                  final e = entries[i];
+                  final hasReason =
+                      e.reason != null && e.reason!.trim().isNotEmpty;
+                  final isSelected = _selected.contains(e.rmaNumber);
+                  return Padding(
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 16, vertical: 12),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        SizedBox(
+                          width: _checkW,
+                          child: Checkbox(
+                            value: isSelected,
+                            onChanged: (v) => _toggle(e.rmaNumber, v),
+                            materialTapTargetSize:
+                                MaterialTapTargetSize.shrinkWrap,
+                            activeColor: AppTheme.primaryBlue,
+                            side: const BorderSide(
+                                color: AppTheme.borderLight, width: 1.5),
+                            visualDensity: VisualDensity.compact,
+                          ),
+                        ),
+                        SizedBox(width: _dateW, child: _PopoverCell(e.date)),
+                        SizedBox(
+                            width: _customerW,
+                            child: _PopoverCell(e.customerName)),
+                        SizedBox(
+                          width: _reasonW,
+                          child: _PopoverCell(
+                            hasReason ? e.reason!.trim() : '—',
+                            muted: !hasReason,
+                          ),
+                        ),
+                        SizedBox(
+                          width: _amountW,
+                          child: _PopoverCell(
+                            e.totalAmount == null
+                                ? '—'
+                                : _money.format(e.totalAmount),
+                            muted: e.totalAmount == null,
+                            alignRight: true,
+                          ),
+                        ),
+                      ],
+                    ),
+                  );
+                },
+              ),
+            ),
+          ],
+          const Divider(height: 1, color: AppTheme.borderLight),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+            child: Row(
+              children: [
+                ZButton.primary(
+                  label: 'Convert to Sales Return',
+                  icon: LucideIcons.arrowRightLeft,
+                  // Disabled until something is ticked — the action is defined
+                  // by the selection.
+                  onPressed: _selected.isEmpty
+                      ? null
+                      : () => widget.onConvert(_selected.toList()),
+                ),
+                const Spacer(),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _PopoverHeaderCell extends StatelessWidget {
+  const _PopoverHeaderCell(this.label, {this.alignRight = false});
+  final String label;
+  final bool alignRight;
+
+  @override
+  Widget build(BuildContext context) => Text(
+        label,
+        textAlign: alignRight ? TextAlign.right : TextAlign.left,
+        style: const TextStyle(
+          fontSize: 12,
+          fontWeight: FontWeight.w600,
+          color: AppTheme.textSecondary,
+        ),
+      );
+}
+
+class _PopoverCell extends StatelessWidget {
+  const _PopoverCell(this.value, {this.muted = false, this.alignRight = false});
+  final String value;
+  final bool muted;
+  final bool alignRight;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: EdgeInsets.only(right: alignRight ? 0 : 8),
+        child: Text(
+          value,
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+          textAlign: alignRight ? TextAlign.right : TextAlign.left,
+          style: TextStyle(
+            fontSize: 13,
+            color: muted ? AppTheme.textSecondary : AppTheme.textPrimary,
+            fontFeatures:
+                alignRight ? const [FontFeature.tabularFigures()] : null,
+          ),
+        ),
+      );
 }
 
 class _TableHeader extends StatelessWidget {
@@ -1170,129 +1676,6 @@ class _BodyText extends StatelessWidget {
   }
 }
 
-class _DropdownSectionHeader extends StatelessWidget {
-  const _DropdownSectionHeader({
-    required this.label,
-    required this.count,
-    required this.countColor,
-    required this.expanded,
-  });
-
-  final String label;
-  final int count;
-  final Color countColor;
-  final bool expanded;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      height: 32,
-      padding: const EdgeInsets.symmetric(horizontal: 14),
-      color: const Color(0xFFF5F6FA),
-      child: Row(
-        children: [
-          Icon(
-            expanded ? LucideIcons.chevronDown : LucideIcons.chevronRight,
-            size: 13,
-            color: AppTheme.textSecondary,
-          ),
-          const SizedBox(width: 6),
-          Expanded(
-            child: Text(label,
-                style: const TextStyle(
-                  fontSize: 11,
-                  fontWeight: FontWeight.w700,
-                  color: AppTheme.textSecondary,
-                  letterSpacing: 0.4,
-                )),
-          ),
-          if (count > 0)
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
-              decoration: BoxDecoration(
-                  color: countColor,
-                  borderRadius: BorderRadius.circular(10)),
-              child: Text('$count',
-                  style: const TextStyle(
-                    fontSize: 11,
-                    fontWeight: FontWeight.w600,
-                    color: Colors.white,
-                  )),
-            ),
-        ],
-      ),
-    );
-  }
-}
-
-class _ViewFilterOption extends StatefulWidget {
-  const _ViewFilterOption({
-    required this.label,
-    required this.selected,
-    required this.onTap,
-    required this.onStarTap,
-    this.starred = false,
-  });
-
-  final String label;
-  final bool selected;
-  final bool starred;
-  final VoidCallback onTap;
-  final VoidCallback onStarTap;
-
-  @override
-  State<_ViewFilterOption> createState() => _ViewFilterOptionState();
-}
-
-class _ViewFilterOptionState extends State<_ViewFilterOption> {
-  bool _hovered = false;
-
-  @override
-  Widget build(BuildContext context) {
-    return MouseRegion(
-      onEnter: (_) => setState(() => _hovered = true),
-      onExit: (_) => setState(() => _hovered = false),
-      child: GestureDetector(
-        onTap: widget.onTap,
-        child: Container(
-          height: 36,
-          color: widget.selected
-              ? AppTheme.primaryBlue.withValues(alpha: 0.08)
-              : _hovered
-                  ? const Color(0xFFF3F4F6)
-                  : Colors.transparent,
-          padding: const EdgeInsets.symmetric(horizontal: 14),
-          child: Row(
-            children: [
-              Expanded(
-                child: Text(
-                  widget.label,
-                  style: TextStyle(
-                    fontSize: 13,
-                    fontWeight:
-                        widget.selected ? FontWeight.w600 : FontWeight.w400,
-                    color: widget.selected
-                        ? AppTheme.primaryBlueDark
-                        : AppTheme.textPrimary,
-                  ),
-                ),
-              ),
-              GestureDetector(
-                onTap: widget.onStarTap,
-                child: Icon(
-                  widget.starred ? LucideIcons.star : LucideIcons.star,
-                  size: 14,
-                  color: widget.starred ? Colors.amber : const Color(0xFFD1D5DB),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
 class _ColumnMenuOption extends StatefulWidget {
   const _ColumnMenuOption({
     required this.label,
@@ -1607,7 +1990,15 @@ class _SrSortOptionState extends State<_SrSortOption> {
 
   @override
   Widget build(BuildContext context) {
-    final showActive = widget.isSelected || _hovered;
+    // Selected sits on grey, hover paints blue, and hover wins when both apply.
+    // Mirrors the same menu on the overview page.
+    final Color background = _hovered
+        ? AppTheme.primaryBlue
+        : widget.isSelected
+        ? AppTheme.bgHover
+        : Colors.transparent;
+    final Color foreground = _hovered ? Colors.white : AppTheme.textPrimary;
+
     return MouseRegion(
       onEnter: (_) => setState(() => _hovered = true),
       onExit: (_) => setState(() => _hovered = false),
@@ -1618,7 +2009,7 @@ class _SrSortOptionState extends State<_SrSortOption> {
           margin: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
           padding: const EdgeInsets.symmetric(horizontal: 10),
           decoration: BoxDecoration(
-            color: showActive ? AppTheme.primaryBlue : Colors.transparent,
+            color: background,
             borderRadius: BorderRadius.circular(4),
           ),
           child: Row(
@@ -1628,8 +2019,10 @@ class _SrSortOptionState extends State<_SrSortOption> {
                   widget.label,
                   style: TextStyle(
                     fontSize: 13,
-                    fontWeight: FontWeight.w400,
-                    color: showActive ? Colors.white : AppTheme.textPrimary,
+                    fontWeight: widget.isSelected
+                        ? FontWeight.w500
+                        : FontWeight.w400,
+                    color: foreground,
                   ),
                 ),
               ),
@@ -1639,7 +2032,7 @@ class _SrSortOptionState extends State<_SrSortOption> {
                       ? LucideIcons.arrowUp
                       : LucideIcons.arrowDown,
                   size: 14,
-                  color: Colors.white,
+                  color: foreground,
                 ),
             ],
           ),

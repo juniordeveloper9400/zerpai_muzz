@@ -28,6 +28,7 @@ class _PurchaseRequest {
     required this.requestNumber,
     required this.submitter,
     required this.submittedOn,
+    required this.createdAt,
     required this.expectedDate,
     required this.status,
     required this.approver,
@@ -38,6 +39,7 @@ class _PurchaseRequest {
   final String requestNumber;
   final String submitter;
   final String submittedOn;
+  final DateTime? createdAt; // raw created_at for chronological sorting
   final String expectedDate;
   final _PrStatus status;
   final String approver;
@@ -83,7 +85,8 @@ class ProcurementPurchaseRequestsListPage extends ConsumerStatefulWidget {
 class _ProcurementPurchaseRequestsListPageState
     extends ConsumerState<ProcurementPurchaseRequestsListPage> {
   _TabFilter _activeTab = _TabFilter.all;
-  _SortField _sortField = _SortField.requestNumber;
+  // Default: newest submitted first (latest on top).
+  _SortField _sortField = _SortField.submitter;
   _SortDir _sortDir = _SortDir.descending;
   final Set<int> _selected = {};
 
@@ -117,10 +120,16 @@ class _ProcurementPurchaseRequestsListPageState
           );
           final assigneeMap = map['assignee'] as Map<String, dynamic>?;
           final assigneeName = assigneeMap?['full_name'] as String? ?? '—';
+          final createdRaw = map['created_at'] as String?;
+          DateTime? createdAt;
+          if (createdRaw != null && createdRaw.isNotEmpty) {
+            createdAt = DateTime.tryParse(createdRaw);
+          }
           return _PurchaseRequest(
             requestNumber: map['request_number'] as String? ?? '',
             submitter: 'zabnixprivatelimited',
-            submittedOn: _fmtDate(map['created_at'] as String?),
+            submittedOn: _fmtDate(createdRaw),
+            createdAt: createdAt,
             expectedDate: _fmtDate(map['expected_date'] as String?),
             status: _parsePrStatus(map['status'] as String?),
             approver: 'zabnixprivatelimited',
@@ -156,8 +165,11 @@ class _ProcurementPurchaseRequestsListPageState
 
     base.sort((a, b) {
       final cmp = switch (_sortField) {
-        _SortField.submitter => a.submitter.compareTo(b.submitter),
+        _SortField.submitter => (a.createdAt ?? DateTime(0))
+            .compareTo(b.createdAt ?? DateTime(0)),
         _SortField.requestNumber => a.requestNumber.compareTo(b.requestNumber),
+        _SortField.submittedOn => (a.createdAt ?? DateTime(0))
+            .compareTo(b.createdAt ?? DateTime(0)),
         _SortField.expectedDate => a.expectedDate.compareTo(b.expectedDate),
         _SortField.status => a.status.index.compareTo(b.status.index),
         _SortField.approver => a.approver.compareTo(b.approver),
@@ -257,7 +269,7 @@ class _ProcurementPurchaseRequestsListPageState
   void _onRefresh() {
     setState(() {
       _activeTab = _TabFilter.all;
-      _sortField = _SortField.requestNumber;
+      _sortField = _SortField.submitter;
       _sortDir = _SortDir.descending;
       _selected.clear();
       _isLoading = true;
@@ -284,6 +296,7 @@ class _ProcurementPurchaseRequestsListPageState
 enum _SortField {
   submitter,
   requestNumber,
+  submittedOn,
   expectedDate,
   status,
   approver,
@@ -927,11 +940,14 @@ class _TabDropdownPanelState extends State<_TabDropdownPanel> {
                   child: AnimatedContainer(
                     duration: const Duration(milliseconds: 80),
                     width: double.infinity,
-                    color: isActive
-                        ? const Color(0xFFF0F4FF)
-                        : isHovered
-                            ? AppTheme.infoBlue
-                            : Colors.white,
+                    decoration: BoxDecoration(
+                      color: isActive
+                          ? const Color(0xFFF0F4FF)
+                          : isHovered
+                              ? AppTheme.infoBlue
+                              : Colors.white,
+                      borderRadius: AppTheme.hoverRadius,
+                    ),
                     padding: const EdgeInsets.symmetric(
                         horizontal: 16, vertical: 11),
                     child: Text(
@@ -1027,23 +1043,29 @@ class _RequestsTable extends StatefulWidget {
   State<_RequestsTable> createState() => _RequestsTableState();
 }
 
+// Gutter reserved on the right of every column slot, header and body alike, so
+// the space between columns reads the same across the whole table.
+const double _kColGap = 24;
+
 class _RequestsTableState extends State<_RequestsTable> {
   bool _wrapText = false;
 
   static const _kSubmitter = 'submitter';
   static const _kRequest   = 'request';
+  static const _kSubmitted = 'submitted';
   static const _kDate      = 'date';
   static const _kStatus    = 'status';
   static const _kApprover  = 'approver';
   static const _kAssignee  = 'assignee';
 
   final Map<String, double> _colWidths = {
-    _kSubmitter: 200,
-    _kRequest:   130,
-    _kDate:      140,
-    _kStatus:    120,
-    _kApprover:  180,
-    _kAssignee:  200,
+    _kSubmitter: 220,
+    _kRequest:   150,
+    _kSubmitted: 170,
+    _kDate:      170,
+    _kStatus:    150,
+    _kApprover:  220,
+    _kAssignee:  220,
   };
 
   void _onResize(String col, double delta) {
@@ -1052,12 +1074,34 @@ class _RequestsTableState extends State<_RequestsTable> {
     });
   }
 
+  // Narrowest the table may render before it starts scrolling sideways: every
+  // fixed column, plus the row chrome (menu + checkbox + padding), plus enough
+  // room for the Expanded amount column. Recomputed as columns are resized.
+  double get _minTableWidth {
+    final columns = _colWidths.values.fold<double>(0, (sum, w) => sum + w);
+    return columns + 104 + 140;
+  }
+
   @override
   Widget build(BuildContext context) {
     final allSelected = widget.rows.isNotEmpty && widget.selected.length == widget.rows.length;
     final orgSystemId =
         GoRouterState.of(context).pathParameters['orgSystemId'] ?? '';
 
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final width = constraints.maxWidth < _minTableWidth
+            ? _minTableWidth
+            : constraints.maxWidth;
+        return SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: SizedBox(width: width, child: _buildTable(allSelected, orgSystemId)),
+        );
+      },
+    );
+  }
+
+  Widget _buildTable(bool allSelected, String orgSystemId) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -1076,7 +1120,7 @@ class _RequestsTableState extends State<_RequestsTable> {
         const Divider(height: 1, color: AppTheme.borderColor),
         // Rows area
         if (widget.isLoading)
-          const TableSkeleton(rows: 10, columns: 7, showHeader: false)
+          const TableSkeleton(rows: 10, columns: 8, showHeader: false)
         else if (widget.rows.isEmpty)
           const Padding(
             padding: EdgeInsets.symmetric(vertical: 48),
@@ -1144,7 +1188,7 @@ class _TableHeader extends StatelessWidget {
         clipBehavior: Clip.none,
         children: [
           Padding(
-            padding: const EdgeInsets.only(right: 6),
+            padding: const EdgeInsets.only(right: _kColGap),
             child: header,
           ),
           Positioned(
@@ -1185,14 +1229,18 @@ class _TableHeader extends StatelessWidget {
           const SizedBox(width: 8),
           _resizableCol(_RequestsTableState._kSubmitter,  sortCol('SUBMITTER',      _SortField.submitter),      onResize),
           _resizableCol(_RequestsTableState._kRequest,    sortCol('REQUEST#',        _SortField.requestNumber),  onResize),
+          _resizableCol(_RequestsTableState._kSubmitted,  sortCol('SUBMITTED ON',    _SortField.submittedOn),    onResize),
           _resizableCol(_RequestsTableState._kDate,       sortCol('EXPECTED DATE',   _SortField.expectedDate),   onResize),
           _resizableCol(_RequestsTableState._kStatus,     sortCol('STATUS',          _SortField.status),         onResize),
           _resizableCol(_RequestsTableState._kApprover,   sortCol('APPROVER',        _SortField.approver),       onResize),
           _resizableCol(_RequestsTableState._kAssignee,   sortCol('ASSIGNEE',        _SortField.assignee),       onResize),
+          // Amount takes the remaining width and hugs the right edge, so the
+          // table spans the page instead of trailing off into dead space. The
+          // right padding matches the row's, so header and value share an edge.
           Expanded(
             child: Padding(
               padding: const EdgeInsets.only(right: 16),
-              child: sortCol('AMOUNT', _SortField.amount),
+              child: sortCol('AMOUNT', _SortField.amount, textAlign: TextAlign.right),
             ),
           ),
         ],
@@ -1242,7 +1290,11 @@ class _SortableHeaderState extends State<_SortableHeader> {
             ? AppTheme.textBody
             : AppTheme.textMuted;
 
+    final isRight = widget.textAlign == TextAlign.right;
     final row = Row(
+      // Right-aligned headers must hug their content, otherwise the Row fills
+      // the cell and the enclosing Align has nothing left to push.
+      mainAxisSize: isRight ? MainAxisSize.min : MainAxisSize.max,
       children: [
         Flexible(
           child: Text(
@@ -1268,7 +1320,7 @@ class _SortableHeaderState extends State<_SortableHeader> {
       onExit: (_) => setState(() => _hovered = false),
       child: GestureDetector(
         onTap: () => widget.onSort(widget.field),
-        child: widget.textAlign == TextAlign.right
+        child: isRight
             ? Align(alignment: Alignment.centerRight, child: row)
             : row,
       ),
@@ -1314,6 +1366,15 @@ class _TableRowState extends State<_TableRow> {
       rowColor = Colors.white;
     }
 
+    // One column slot: same width and same trailing gutter as its header.
+    Widget cell(String key, Widget child) => SizedBox(
+          width: widget.colWidths[key],
+          child: Padding(
+            padding: const EdgeInsets.only(right: _kColGap),
+            child: child,
+          ),
+        );
+
     return MouseRegion(
       cursor: SystemMouseCursors.click,
       onEnter: (_) => setState(() => _hovered = true),
@@ -1350,29 +1411,33 @@ class _TableRowState extends State<_TableRow> {
             ),
           ),
           const SizedBox(width: 8),
-          // Submitter
-          SizedBox(
-            width: widget.colWidths[_RequestsTableState._kSubmitter],
-            child: _UserCell(
-              name: pr.submitter,
-              subtitle: 'on : ${pr.submittedOn}',
-              wrapText: widget.wrapText,
-            ),
-          ),
+          // Submitter — submitted-on now has its own column, so no sub-line here
+          cell(_RequestsTableState._kSubmitter,
+              _UserCell(name: pr.submitter, wrapText: widget.wrapText)),
           // Request#
-          SizedBox(
-            width: widget.colWidths[_RequestsTableState._kRequest],
-            child: Text(
+          cell(
+            _RequestsTableState._kRequest,
+            Text(
               pr.requestNumber,
               maxLines: widget.wrapText ? null : 1,
               overflow: widget.wrapText ? TextOverflow.visible : TextOverflow.ellipsis,
               style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w500, color: AppTheme.primaryBlue),
             ),
           ),
+          // Submitted on
+          cell(
+            _RequestsTableState._kSubmitted,
+            Text(
+              pr.submittedOn,
+              maxLines: widget.wrapText ? null : 1,
+              overflow: widget.wrapText ? TextOverflow.visible : TextOverflow.ellipsis,
+              style: const TextStyle(fontSize: 13, color: AppTheme.textBody),
+            ),
+          ),
           // Expected date
-          SizedBox(
-            width: widget.colWidths[_RequestsTableState._kDate],
-            child: Text(
+          cell(
+            _RequestsTableState._kDate,
+            Text(
               pr.expectedDate,
               maxLines: widget.wrapText ? null : 1,
               overflow: widget.wrapText ? TextOverflow.visible : TextOverflow.ellipsis,
@@ -1380,29 +1445,26 @@ class _TableRowState extends State<_TableRow> {
             ),
           ),
           // Status
-          SizedBox(
-            width: widget.colWidths[_RequestsTableState._kStatus],
-            child: Align(
+          cell(
+            _RequestsTableState._kStatus,
+            Align(
               alignment: Alignment.centerLeft,
               child: _StatusBadge(status: pr.status),
             ),
           ),
           // Approver
-          SizedBox(
-            width: widget.colWidths[_RequestsTableState._kApprover],
-            child: _UserCell(name: pr.approver, wrapText: widget.wrapText),
-          ),
+          cell(_RequestsTableState._kApprover,
+              _UserCell(name: pr.approver, wrapText: widget.wrapText)),
           // Assignee
-          SizedBox(
-            width: widget.colWidths[_RequestsTableState._kAssignee],
-            child: _UserCell(name: pr.assignee, wrapText: widget.wrapText),
-          ),
-          // Amount
+          cell(_RequestsTableState._kAssignee,
+              _UserCell(name: pr.assignee, wrapText: widget.wrapText)),
+          // Amount — right-aligned, sharing the header's right edge
           Expanded(
             child: Padding(
               padding: const EdgeInsets.only(right: 16),
               child: Text(
                 '₹${_formatAmount(pr.amount)}',
+                textAlign: TextAlign.right,
                 maxLines: widget.wrapText ? null : 1,
                 overflow: widget.wrapText ? TextOverflow.visible : TextOverflow.ellipsis,
                 style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w500, color: AppTheme.textBody),
@@ -1443,41 +1505,19 @@ class _TableRowState extends State<_TableRow> {
 // ---------------------------------------------------------------------------
 
 class _UserCell extends StatelessWidget {
-  const _UserCell({required this.name, this.subtitle, this.wrapText = false});
+  const _UserCell({required this.name, this.wrapText = false});
 
   final String name;
-  final String? subtitle;
   final bool wrapText;
 
   @override
   Widget build(BuildContext context) {
     final displayName = name.trim().isEmpty ? '—' : name;
-    if (subtitle == null) {
-      return Text(
-        displayName,
-        maxLines: wrapText ? null : 1,
-        overflow: wrapText ? TextOverflow.visible : TextOverflow.ellipsis,
-        style: const TextStyle(fontSize: 13, color: AppTheme.textBody, fontWeight: FontWeight.w500),
-      );
-    }
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Text(
-          displayName,
-          maxLines: wrapText ? null : 1,
-          overflow: wrapText ? TextOverflow.visible : TextOverflow.ellipsis,
-          style: const TextStyle(fontSize: 13, color: AppTheme.textBody, fontWeight: FontWeight.w500),
-        ),
-        const SizedBox(height: 2),
-        Text(
-          subtitle!,
-          maxLines: wrapText ? null : 1,
-          overflow: wrapText ? TextOverflow.visible : TextOverflow.ellipsis,
-          style: const TextStyle(fontSize: 11, color: AppTheme.textMuted),
-        ),
-      ],
+    return Text(
+      displayName,
+      maxLines: wrapText ? null : 1,
+      overflow: wrapText ? TextOverflow.visible : TextOverflow.ellipsis,
+      style: const TextStyle(fontSize: 13, color: AppTheme.textBody, fontWeight: FontWeight.w500),
     );
   }
 }
@@ -1915,7 +1955,10 @@ class _SettingsMenuItemState extends State<_SettingsMenuItem> {
         onTap: widget.onTap,
         child: Container(
           width: double.infinity,
-          color: _hovered ? AppTheme.infoBlue : Colors.white,
+          decoration: BoxDecoration(
+            color: _hovered ? AppTheme.infoBlue : Colors.white,
+            borderRadius: AppTheme.hoverRadius,
+          ),
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
           child: Row(
             children: [
@@ -2102,11 +2145,14 @@ class _SortMenuItemState extends State<_SortMenuItem> {
         onTap: widget.onTap,
         child: Container(
           width: double.infinity,
-          color: _hovered
-              ? AppTheme.infoBlue
-              : widget.isActive
-                  ? AppTheme.bgHover
-                  : Colors.white,
+          decoration: BoxDecoration(
+            color: _hovered
+                ? AppTheme.infoBlue
+                : widget.isActive
+                    ? AppTheme.bgHover
+                    : Colors.white,
+            borderRadius: AppTheme.hoverRadius,
+          ),
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
           child: Text(
             widget.label,
@@ -2150,7 +2196,10 @@ class _ActionMenuItemState extends State<_ActionMenuItem> {
         onTap: widget.onTap,
         child: Container(
           width: double.infinity,
-          color: _hovered ? AppTheme.infoBlue : Colors.white,
+          decoration: BoxDecoration(
+            color: _hovered ? AppTheme.infoBlue : Colors.white,
+            borderRadius: AppTheme.hoverRadius,
+          ),
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
           child: Row(
             children: [

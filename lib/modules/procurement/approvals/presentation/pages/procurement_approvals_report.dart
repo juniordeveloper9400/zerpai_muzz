@@ -57,6 +57,7 @@ class _ProcurementApprovalsReportPageState
   _RequestType _requestType = _RequestType.all;
   List<_Approval> _allRows = [];
   bool _isLoading = true;
+  final Set<int> _selected = {};
 
   @override
   void initState() {
@@ -142,7 +143,10 @@ class _ProcurementApprovalsReportPageState
       titlePadding: const EdgeInsets.only(left: 16),
       titleWidget: _ScopeTitleButton(
         statusFilter: _statusFilter,
-        onChanged: (f) => setState(() => _statusFilter = f),
+        onChanged: (f) => setState(() {
+          _statusFilter = f;
+          _selected.clear();
+        }),
       ),
       child: _isLoading
           ? const TableSkeleton(rows: 10, columns: 6)
@@ -151,10 +155,32 @@ class _ProcurementApprovalsReportPageState
               children: [
                 _RequestTypeFilter(
                   selected: _requestType,
-                  onChanged: (t) => setState(() => _requestType = t),
+                  onChanged: (t) => setState(() {
+                    _requestType = t;
+                    _selected.clear();
+                  }),
                 ),
                 const Divider(height: 1, thickness: 1, color: AppTheme.borderColor),
-                _ApprovalsTable(rows: _filtered),
+                _ApprovalsTable(
+                  rows: _filtered,
+                  selected: _selected,
+                  onToggle: (i) => setState(() {
+                    if (_selected.contains(i)) {
+                      _selected.remove(i);
+                    } else {
+                      _selected.add(i);
+                    }
+                  }),
+                  onToggleAll: () => setState(() {
+                    if (_selected.length == _filtered.length) {
+                      _selected.clear();
+                    } else {
+                      _selected
+                        ..clear()
+                        ..addAll(List.generate(_filtered.length, (i) => i));
+                    }
+                  }),
+                ),
               ],
             ),
     );
@@ -361,9 +387,12 @@ class _ScopeOptionState extends State<_ScopeOption> {
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 80),
           width: double.infinity,
-          color: (!widget.isSelected && _hovered)
-              ? AppTheme.infoBlue
-              : Colors.transparent,
+          decoration: BoxDecoration(
+            color: (!widget.isSelected && _hovered)
+                ? AppTheme.infoBlue
+                : Colors.transparent,
+            borderRadius: AppTheme.hoverRadius,
+          ),
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
           child: widget.isSelected
               ? Container(
@@ -636,11 +665,14 @@ class _RequestTypeDropdownState extends State<_RequestTypeDropdown> {
                   child: AnimatedContainer(
                     duration: const Duration(milliseconds: 80),
                     width: double.infinity,
-                    color: isSelected
-                        ? AppTheme.primaryBlue
-                        : isHovered
-                            ? AppTheme.infoBlue
-                            : Colors.white,
+                    decoration: BoxDecoration(
+                      color: isSelected
+                          ? AppTheme.primaryBlue
+                          : isHovered
+                              ? AppTheme.infoBlue
+                              : Colors.white,
+                      borderRadius: AppTheme.hoverRadius,
+                    ),
                     padding: const EdgeInsets.symmetric(
                         horizontal: 16, vertical: 12),
                     child: Text(
@@ -672,9 +704,17 @@ class _RequestTypeDropdownState extends State<_RequestTypeDropdown> {
 // ---------------------------------------------------------------------------
 
 class _ApprovalsTable extends StatelessWidget {
-  const _ApprovalsTable({required this.rows});
+  const _ApprovalsTable({
+    required this.rows,
+    required this.selected,
+    required this.onToggle,
+    required this.onToggleAll,
+  });
 
   final List<_Approval> rows;
+  final Set<int> selected;
+  final ValueChanged<int> onToggle;
+  final VoidCallback onToggleAll;
 
   static const _headerStyle = TextStyle(
     fontSize: 11,
@@ -685,6 +725,8 @@ class _ApprovalsTable extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final allSelected = rows.isNotEmpty && selected.length == rows.length;
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -692,21 +734,32 @@ class _ApprovalsTable extends StatelessWidget {
           color: AppTheme.bgLight,
           padding:
               const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-          child: const Row(
+          child: Row(
             children: [
-              Expanded(
+              SizedBox(
+                width: 32,
+                child: Checkbox(
+                  value: allSelected,
+                  onChanged: (_) => onToggleAll(),
+                  activeColor: AppTheme.primaryBlue,
+                  materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  visualDensity: VisualDensity.compact,
+                ),
+              ),
+              const SizedBox(width: 8),
+              const Expanded(
                 flex: 4,
                 child: Text('SUBMITTED BY', style: _headerStyle),
               ),
-              Expanded(
+              const Expanded(
                 flex: 3,
                 child: Text('ENTITY TYPE', style: _headerStyle),
               ),
-              Expanded(
+              const Expanded(
                 flex: 3,
                 child: Text('DETAILS', style: _headerStyle),
               ),
-              Expanded(
+              const Expanded(
                 flex: 2,
                 child: Text('STATUS', style: _headerStyle),
               ),
@@ -717,7 +770,11 @@ class _ApprovalsTable extends StatelessWidget {
         ...List.generate(rows.length, (i) {
           return Column(
             children: [
-              _ApprovalRow(approval: rows[i]),
+              _ApprovalRow(
+                approval: rows[i],
+                isSelected: selected.contains(i),
+                onToggle: () => onToggle(i),
+              ),
               if (i < rows.length - 1)
                 const Divider(height: 1, color: AppTheme.borderColor),
             ],
@@ -731,9 +788,15 @@ class _ApprovalsTable extends StatelessWidget {
 // ── Table row ─────────────────────────────────────────────────────────────────
 
 class _ApprovalRow extends StatefulWidget {
-  const _ApprovalRow({required this.approval});
+  const _ApprovalRow({
+    required this.approval,
+    required this.isSelected,
+    required this.onToggle,
+  });
 
   final _Approval approval;
+  final bool isSelected;
+  final VoidCallback onToggle;
 
   @override
   State<_ApprovalRow> createState() => _ApprovalRowState();
@@ -797,12 +860,27 @@ class _ApprovalRowState extends State<_ApprovalRow> {
           queryParameters: {'ref': a.referenceNumber},
         ),
         child: Container(
-        color: _hovered ? AppTheme.bgDisabled : Colors.white,
+        color: widget.isSelected
+            ? AppTheme.primaryBlue.withValues(alpha: 0.04)
+            : _hovered
+                ? AppTheme.bgDisabled
+                : Colors.white,
         padding:
             const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
+            SizedBox(
+              width: 32,
+              child: Checkbox(
+                value: widget.isSelected,
+                onChanged: (_) => widget.onToggle(),
+                activeColor: AppTheme.primaryBlue,
+                materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                visualDensity: VisualDensity.compact,
+              ),
+            ),
+            const SizedBox(width: 8),
             Expanded(
               flex: 4,
               child: _SubmitterCell(
@@ -879,56 +957,27 @@ class _SubmitterCell extends StatelessWidget {
   final String name;
   final String submittedOn;
 
-  String get _initial =>
-      name.trim().isEmpty ? '?' : name.trim()[0].toUpperCase();
-
   @override
   Widget build(BuildContext context) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
       children: [
-        Row(
-          children: [
-            Container(
-              width: 32,
-              height: 32,
-              alignment: Alignment.center,
-              decoration: const BoxDecoration(
-                color: Color(0xFFEDE9FE),
-                shape: BoxShape.circle,
-              ),
-              child: Text(
-                _initial,
-                style: const TextStyle(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w600,
-                  color: Color(0xFF6D28D9),
-                ),
-              ),
-            ),
-            const SizedBox(width: 10),
-            Flexible(
-              child: Text(
-                name,
-                style: const TextStyle(
-                  fontSize: 13,
-                  color: AppTheme.textBody,
-                  fontWeight: FontWeight.w500,
-                ),
-                overflow: TextOverflow.ellipsis,
-              ),
-            ),
-          ],
+        Text(
+          name,
+          style: const TextStyle(
+            fontSize: 13,
+            color: AppTheme.textBody,
+            fontWeight: FontWeight.w500,
+          ),
+          overflow: TextOverflow.ellipsis,
         ),
-        Padding(
-          padding: const EdgeInsets.only(left: 42, top: 3),
-          child: Text(
-            'Submitted on: $submittedOn',
-            style: const TextStyle(
-              fontSize: 11,
-              color: AppTheme.textMuted,
-            ),
+        const SizedBox(height: 3),
+        Text(
+          'Submitted on: $submittedOn',
+          style: const TextStyle(
+            fontSize: 11,
+            color: AppTheme.textMuted,
           ),
         ),
       ],

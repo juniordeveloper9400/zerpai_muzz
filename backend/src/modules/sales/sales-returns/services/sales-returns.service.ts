@@ -292,6 +292,20 @@ export class SalesReturnsService {
       if (batchError) {
         throw new Error(`Failed to insert receive batches: ${batchError.message}`);
       }
+
+      // Returned goods physically re-enter stock, so each batch has to land on
+      // a stock layer. `v_physical_stock` is a view over `batch_stock_layers`,
+      // so this is what makes the quantity visible there.
+      for (const batch of batches) {
+        await this.addReturnedStockToLayer(
+          batch,
+          record.product_id,
+          dto.warehouse_id,
+          receive.id,
+          receive.receive_number,
+          tenant,
+        );
+      }
     }
 
     // Mark the parent sales return as received
@@ -302,6 +316,134 @@ export class SalesReturnsService {
       .eq('entity_id', tenant.entityId);
 
     return { ...receive, items: dto.items ?? [] };
+  }
+
+  /**
+   * Adds a received batch's quantity back into `batch_stock_layers`.
+   *
+   * `v_physical_stock` is a view that sums `qty + foc_qty` over this table per
+   * (product, entity, warehouse) — it cannot be written to directly, so this is
+   * what makes returned goods show as on-hand stock.
+   *
+   * A layer is keyed by (batch, product, entity, warehouse, bin): an existing
+   * one is incremented so repeat receives into the same bin accumulate rather
+   * than fragmenting into duplicate layers. Mirrors the purchase-receive path
+   * in `purchase-receives.service.ts`, differing only in `ref_type`, which is
+   * stamped `SALES_RETURN_RECEIVES` so a layer traces back to the receive that
+   * created it via `ref_id`.
+   */
+  private async addReturnedStockToLayer(
+    batch: {
+      batch_id?: string;
+      bin_id?: string;
+      warehouse_id?: string;
+      quantity?: number;
+      foc_quantity?: number;
+      purchase_rate?: number;
+      mrp?: number;
+    },
+    productId: string,
+    headerWarehouseId: string | undefined,
+    receiveId: string,
+    receiveNumber: string,
+    tenant: TenantContext,
+  ) {
+    const client = this.supabaseService.getClient();
+    const warehouseId = batch.warehouse_id ?? headerWarehouseId;
+
+    // Every one of these is NOT NULL on batch_stock_layers. Skip rather than
+    // fail the whole receive — the receive rows are already persisted and are
+    // the record of what came back.
+    if (!batch.batch_id || !batch.bin_id || !warehouseId) {
+      return;
+    }
+
+    const qty = Number(batch.quantity ?? 0);
+    const focQty = Number(batch.foc_quantity ?? 0);
+    if (qty === 0 && focQty === 0) return;
+
+    const { data: existingLayer, error: getLayerError } = await client
+      .from('batch_stock_layers')
+      .select('id, qty, foc_qty')
+      .eq('batch_id', batch.batch_id)
+      .eq('product_id', productId)
+      .eq('entity_id', tenant.entityId)
+      .eq('warehouse_id', warehouseId)
+      .eq('bin_id', batch.bin_id)
+      .maybeSingle();
+
+    if (getLayerError) {
+      throw new Error(
+        `Failed to query batch stock layer: ${getLayerError.message}`,
+      );
+    }
+
+    let layerId: string;
+
+    if (existingLayer) {
+      const { error } = await client
+        .from('batch_stock_layers')
+        .update({
+          qty: Number(existingLayer.qty ?? 0) + qty,
+          foc_qty: Number(existingLayer.foc_qty ?? 0) + focQty,
+          updated_at: new Date().toISOString(),
+        })
+        .eq('id', existingLayer.id);
+
+      if (error) {
+        throw new Error(`Failed to update batch stock layer: ${error.message}`);
+      }
+      layerId = existingLayer.id;
+    } else {
+      const { data: newLayer, error } = await client
+        .from('batch_stock_layers')
+        .insert({
+          batch_id: batch.batch_id,
+          product_id: productId,
+          entity_id: tenant.entityId,
+          warehouse_id: warehouseId,
+          bin_id: batch.bin_id,
+          qty,
+          foc_qty: focQty,
+          purchase_rate: batch.purchase_rate ?? 0,
+          mrp: batch.mrp ?? 0,
+          ref_type: 'SALES_RETURN_RECEIVES',
+          ref_id: receiveId,
+        })
+        .select('id')
+        .single();
+
+      if (error) {
+        throw new Error(`Failed to insert batch stock layer: ${error.message}`);
+      }
+      layerId = newLayer.id;
+    }
+
+    // The layer holds the running balance; this is the movement ledger that
+    // explains how the balance got there. Every other stock path writes both
+    // (see purchase-receives.service.ts) — reporting reads the ledger, so a
+    // layer without one is stock that appears from nowhere.
+    const { error: transError } = await client
+      .from('batch_transactions')
+      .insert({
+        batch_id: batch.batch_id,
+        layer_id: layerId,
+        product_id: productId,
+        entity_id: tenant.entityId,
+        warehouse_id: warehouseId,
+        bin_id: batch.bin_id,
+        trans_type: 'SALES_RETURN_RECEIVES',
+        qty_in: qty + focQty,
+        rate: batch.purchase_rate ?? 0,
+        ref_id: receiveId,
+        ref_no: receiveNumber,
+      });
+
+    if (transError) {
+      throw new Error(
+        `Failed to create batch transaction: ${transError.message}`,
+      );
+    }
   }
 
   async getReceives(salesReturnId: string, tenant: TenantContext) {
@@ -318,6 +460,25 @@ export class SalesReturnsService {
   }
 
   async remove(id: string, tenant: TenantContext) {
+    // Confirm the return belongs to this tenant before deleting anything. The
+    // child deletes below key off sales_return_id alone, so without this check
+    // an id from another org would have its items and receives removed even
+    // though the header delete would then match nothing.
+    const { data: owned, error: ownerError } = await this.supabaseService
+      .getClient()
+      .from('sales_returns')
+      .select('id')
+      .eq('id', id)
+      .eq('entity_id', tenant.entityId)
+      .maybeSingle();
+
+    if (ownerError) {
+      throw new Error(`Failed to load sales return: ${ownerError.message}`);
+    }
+    if (!owned) {
+      throw new NotFoundException(`Sales Return ${id} not found`);
+    }
+
     const { data: receives, error: receiveFetchError } = await this.supabaseService
       .getClient()
       .from('sales_return_receives')

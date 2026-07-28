@@ -13,7 +13,7 @@ import 'package:zerpai_erp/modules/items/items/models/item_model.dart';
 import 'package:zerpai_erp/modules/purchases/purchase_returns/models/purchases_purchase_returns_model.dart';
 import 'package:zerpai_erp/modules/purchases/purchase_returns/providers/purchases_purchase_returns_provider.dart';
 import 'package:zerpai_erp/modules/purchases/vendors/models/purchases_vendors_vendor_model.dart';
-import 'package:zerpai_erp/modules/sales/sales_orders/controllers/sales_order_controller.dart';
+import 'package:zerpai_erp/modules/sales/controllers/sales_order_controller.dart';
 import 'package:zerpai_erp/modules/inventory/providers/warehouse_provider.dart';
 import 'package:zerpai_erp/modules/pricelists/pricelist/models/pricelist_model.dart';
 import 'package:zerpai_erp/modules/pricelists/pricelist/providers/pricelist_provider.dart';
@@ -815,9 +815,11 @@ class _PurchaseReturnsCreatePageState
                   onDiscountTypeChanged: (v) =>
                       setState(() => _discountType = v),
                   selectedPriceList: _selectedPriceList,
-                  priceListOptions: ref.watch(activePriceListsProvider),
+                  priceListOptions:
+                      ref.watch(activePurchasePriceListsProvider).valueOrNull ??
+                          [],
                   priceListsLoading:
-                      ref.watch(priceListNotifierProvider).isLoading,
+                      ref.watch(activePurchasePriceListsProvider).isLoading,
                   onPriceListChanged: (v) =>
                       setState(() => _selectedPriceList = v),
                 ),

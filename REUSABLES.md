@@ -35,7 +35,9 @@
 | `FormDropdown<T>` | `inputs/dropdown_input.dart` | Generic searchable dropdown — **always use instead of `DropdownButtonFormField`**; supports multi-select, settings footer, custom items |
 | `ZerpaiDatePicker` | `inputs/zerpai_date_picker.dart` | Standard date picker — anchored calendar popup below target field — **use for all ERP date inputs** |
 | `ZerpaiCalendar` | `inputs/zerpai_calendar.dart` | Reusable calendar with day/month/year selector modes and date range constraints |
+| `FavoriteFilterDropdown` | `inputs/favorite_filter_dropdown.dart` | List-page view/status filter rendered as the page title with chevron. Search box, collapsible FAVORITES + DEFAULT FILTERS sections, star toggle persisted per user/entity in the `favorites` table (`module_name` bucket, e.g. `sales_orders`, `credit_notes`). **Always use instead of a hand-rolled view dropdown**; pass `isCompact: true` in split/detail views |
 | `ZTooltip` | `inputs/z_tooltip.dart` | 220px-max-width tooltip with arrow — **always use instead of Flutter's `Tooltip`**; trigger icon `LucideIcons.helpCircle` size 14-15 |
+| `HoverRevealText` | `inputs/hover_reveal_text.dart` | Reveals a truncated grid-cell value in a white box below the cell on hover. For the cell's own value (category, pack size, bin) — not help text; use `ZTooltip` for that. Wraps any child; pass `text` for a static value or `controller` to follow a live field. |
 | `FileUploadButton` | `inputs/file_upload_button.dart` | File picker button with badge count and overlay listing selected files |
 | `GstinPrefillBanner` | `inputs/gstin_prefill_banner.dart` | Info banner prompting GSTIN prefill; params: `entityLabel` (e.g. `'Vendor'` or `'Customer'`), `onPrefill` |
 | `FieldLabel` | `inputs/field_label.dart` | Label text with optional required asterisk |
@@ -91,6 +93,7 @@ standalone depending on the variant.
 | `ColumnCustomizerDialog` | `tables/column_customizer.dart` | Reorderable list dialog for table column customization (visibility, order, locking); uses `ColumnConfig` model |
 | `ColumnConfig` | `../models/column_config.dart` | Model for table column settings: id, label, isVisible, orderIndex, isLocked |
 | `ZModuleTable<T>` | `tables/z_module_table.dart` | Reusable module list table shell (Sales-Orders-style): header menu, select-all/row select, sortable headers, configurable columns, wrap/clip text toggle, row-cell builder hooks |
+| `ZTableMetrics` | `tables/table_metrics.dart` | Single source of truth for fixed-width table chrome (`hPad`, `menuIcon`, `checkbox`). **Always build a table's total width with `ZTableMetrics.chrome(hasSelection:)` + the sum of visible column widths — never hardcode a literal.** Fixed-width column tables have no slack, so any drift between the declared width and the row content shows as a RenderFlex overflow across every row. |
 
 ### Dialogs
 
@@ -98,6 +101,7 @@ standalone depending on the variant.
 |-------------------|------|-------------|
 | `showZerpaiConfirmationDialog()` | `dialogs/zerpai_confirmation_dialog.dart` | Standard confirmation dialog (warning / danger variants) |
 | `showUnsavedChangesDialog()` | `dialogs/unsaved_changes_dialog.dart` | Confirmation dialog specifically for unsaved changes prompts |
+| `showExportRecordsDialog()` | `dialogs/export_records_dialog.dart` | Shared "Export &lt;Module&gt;" dialog for list/report pages: module dropdown, All/Specific period, decimal format, CSV/XLS/XLSX file format, optional file-protection password, and the 25,000-row note. Pops an `ExportRecordsRequest` (module, period, decimalFormat, fileFormat, password) — the caller performs the export. Inputs: `moduleLabel`, `modules?`, `onBackupData?`. Used by Delivery Challans report. **Items has an older private `showExportItemsDialog` with extra PII/batch/serial options — fold it into this when those options are parameterized.** |
 | `AddressDialog` | `dialogs/address_dialog.dart` | Shared popup dialog for editing/creating billing, shipping, or warehouse addresses with inputs constraints, phone prefixes, and automatic lookup fallback matches |
 | `ManageListDialog` | `inputs/manage_list_dialog.dart` | Two-level dialog: view list → edit individual item |
 | `ManagePaymentTermsDialog` | `inputs/manage_payment_terms_dialog.dart` | Dialog for managing payment term schedules |
@@ -119,6 +123,18 @@ standalone depending on the variant.
 | Widget | File | Description |
 |--------|------|-------------|
 | `ZerpaiLinkText` | `texts/zerpai_link_text.dart` | Clickable link text with primary blue color and underline on hover |
+| `SubstitutedProductText` | `texts/substituted_product_text.dart` | Product name that renders a substitution: superseded name struck through/faded, arc arrow, then the replacement. Pass `substitutionChain` (empty = plain `Text`). Used by the demand pool grid and the sales order detail/edit pages. Pair with `salesOrderSubstitutionsProvider` (`shared/providers/substitution_providers.dart`) to load the chains for a sales order. |
+
+---
+
+## Domain Reusables — `lib/modules/`
+
+Cross-page components owned by a domain (not `shared/`, because they depend on that domain's models/providers).
+
+| Widget | File | Description |
+|--------|------|-------------|
+| `CustomerGstTreatmentRow` / `ConfigureTaxPreferencesPopover` | `modules/sales/customers/presentation/widgets/customer_gst_treatment_row.dart` | "GST Treatment: <value>" line (plus optional GSTIN line) with an edit pencil that opens the Configure Tax Preferences popover. Changes always apply to the open document; they persist to the customer record only when "Make it permanent?" is ticked. Treatment list is exported as `kGstTreatments`. Inputs: `customer`, `onCustomerChanged`, `showGstin?`. Used by Delivery Challans create. **Sales Orders and Invoices still carry private copies (`_ConfigureTaxPreferencesDialog`) — migrate them to this widget.** |
+| `CustomerAddressPanel` | `modules/sales/customers/presentation/widgets/customer_address_panel.dart` | Billing + shipping address block for customer-bound sales documents. Pencil on a column header opens an anchored list of the customer's saved addresses; picking one sets it as the document's billing/shipping address, and the pencil on a card opens the shared `AddressDialog` to edit it. Resolves country/state names → UUIDs and persists via `salesOrderControllerProvider.updateCustomer` (which invalidates `salesCustomersProvider`). Inputs: `customer`, `onCustomerChanged`, `columnGap?`. Used by Delivery Challans create. **Sales Orders, Invoices, and Credit Notes still carry near-identical private copies — migrate them to this widget.** |
 
 ---
 
@@ -191,6 +207,7 @@ standalone depending on the variant.
 | `DisplayNameUtils` | `display_name_utils.dart` | Generates Zoho-style display name option lists from salutation/first/last name parts; `generateOptions(...)` and `defaultOption(...)` |
 | `GstinPrefillUtils` | `gstin_prefill_utils.dart` | Applies GSTIN lookup result maps to controller maps, extracts PAN from GSTIN string, validates GSTIN format |
 | `FormControllersManager` | `form_controllers_manager.dart` | Keyed `TextEditingController` lifecycle manager — `init`, `get`/`[]`, `set`, `clear`, `clearAll`, `toMap`, `dispose`; eliminates 40-50 manual controller declarations per create/edit screen |
+| `indianAmountInWords` | `indian_number_words.dart` | Converts a `double` amount to words using the Indian numbering system (thousand/lakh/crore), e.g. `2252.0 → "Two Thousand Two Hundred Fifty-Two Only"`. Use for "amount in words" on PDF/print document views. |
 
 ---
 

@@ -4,8 +4,16 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:zerpai_erp/modules/items/items/services/lookups_api_service.dart';
 import 'package:lucide_icons/lucide_icons.dart';
+import 'package:go_router/go_router.dart';
+import 'package:zerpai_erp/core/logging/app_logger.dart';
+import 'package:zerpai_erp/core/routing/app_routes.dart';
 import 'package:zerpai_erp/core/theme/app_theme.dart';
+import 'package:zerpai_erp/modules/sales/credit_note/providers/credit_note_provider.dart';
 import 'package:zerpai_erp/modules/items/items/controllers/items_controller.dart';
+import 'package:zerpai_erp/modules/items/items/models/tax_rate_model.dart';
+import 'package:zerpai_erp/modules/sales/controllers/sales_order_controller.dart';
+import 'package:zerpai_erp/modules/sales/sales_return/providers/sales_return_provider.dart';
+import 'package:zerpai_erp/shared/utils/zerpai_toast.dart';
 import 'package:zerpai_erp/modules/items/items/models/item_model.dart';
 import 'package:zerpai_erp/modules/sales/credit_note/presentation/pages/sales_item_quick_edit_dialog.dart';
 import 'package:zerpai_erp/shared/widgets/dialogs/bulk_items_dialog.dart';
@@ -20,15 +28,40 @@ import 'package:zerpai_erp/shared/widgets/dialogs/advanced_customer_search_modal
 import 'package:zerpai_erp/shared/widgets/inputs/z_tooltip.dart';
 import 'package:zerpai_erp/shared/widgets/inputs/warehouse_popover.dart';
 import 'package:zerpai_erp/modules/sales/credit_note/presentation/pages/widgets/cn_grid_header.dart';
+import 'package:zerpai_erp/modules/accounts/chart_of_accounts/providers/accountant_chart_of_accounts_provider.dart';
+import 'package:zerpai_erp/modules/accounts/chart_of_accounts/models/accountant_chart_of_accounts_account_model.dart';
 import 'package:intl/intl.dart';
 import 'package:file_picker/file_picker.dart';
+import 'package:zerpai_erp/shared/widgets/skeleton.dart';
+import 'package:zerpai_erp/shared/services/lookup_service.dart';
+import 'package:zerpai_erp/shared/constants/currency_constants.dart';
+import 'package:zerpai_erp/modules/sales/customers/data/models/sales_customer_model.dart';
+import 'package:zerpai_erp/modules/sales/customers/presentation/widgets/customer_sidebar.dart';
 
 /// Credit Note Add Page
 class CreditNoteCreatePage extends ConsumerStatefulWidget {
   final String? initialCustomer;
   final String? creditNoteId;
 
-  const CreditNoteCreatePage({super.key, this.initialCustomer, this.creditNoteId});
+  /// RMA# of a sales return this credit note is being raised from. The form
+  /// loads that return and pre-fills its lines.
+  ///
+  /// Carried as a query parameter rather than `state.extra`: the app's
+  /// top-level redirect rewrites every path to add the org system id, and
+  /// GoRouter drops `extra` across a redirect.
+  final String? fromRmaNumber;
+
+  /// Id of an existing credit note to edit. When set, the form loads that note
+  /// (header + lines) and saving updates it in place rather than creating one.
+  final String? editId;
+
+  const CreditNoteCreatePage({
+    super.key,
+    this.initialCustomer,
+    this.creditNoteId,
+    this.fromRmaNumber,
+    this.editId,
+  });
 
   @override
   ConsumerState<CreditNoteCreatePage> createState() => _CreditNoteCreatePageState();
@@ -36,15 +69,26 @@ class CreditNoteCreatePage extends ConsumerStatefulWidget {
 
 class _CreditNoteCreatePageState extends ConsumerState<CreditNoteCreatePage> {
   static const double _tableFieldHeight = 44;
-  static const double _accountColumnWidth = 150;
+  static const double _accountColumnWidth = 190;
   static const double _quantityColumnWidth = 105;
   static const double _rateColumnWidth = 140;
-  static const double _discountColumnWidth = 120;
+  static const double _discountColumnWidth = 150;
   static const double _taxColumnWidth = 160;
   static const double _amountColumnWidth = 170;
   // --- Form State ---
   String? _selectedCustomer;
   String? _selectedReason;
+
+  bool _isSaving = false;
+
+  /// Set when editing an existing credit note; saving then updates this id.
+  String? _editingId;
+  bool _isLoadingEdit = false;
+
+  /// Source sales return, when this credit note was raised from one. Sent to
+  /// the server so it can resolve the batches behind the credited quantities.
+  String? _sourceRmaNumber;
+  String? _sourceWarehouseId;
   String? _selectedTransactionSeries = 'Default Transaction Series';
   String? _selectedSalesperson;
   String? _selectedPlaceOfSupply;
@@ -71,12 +115,52 @@ class _CreditNoteCreatePageState extends ConsumerState<CreditNoteCreatePage> {
 
   // Summary section state
   String _taxType = 'TDS';
-  String? _selectedTaxRate;
+
+  /// Selected `tax_groups.id`, or null when no TDS/TCS is applied. Holds the id
+  /// rather than a label so the row survives a group being renamed.
+  String? _selectedTaxGroupId;
+
+  /// `tax_groups` rows, refreshed from the items controller on every build so
+  /// the dropdown and the totals always resolve against the same list.
+  List<TaxRate> _taxGroups = const <TaxRate>[];
+
+  TaxRate? get _selectedTaxGroup {
+    final id = _selectedTaxGroupId;
+    if (id == null) return null;
+    for (final group in _taxGroups) {
+      if (group.id == id) return group;
+    }
+    return null;
+  }
+
+  /// Label shown in the dropdown, e.g. `GST12 [12%]` — matches how tax groups
+  /// are presented on the line items.
+  String _taxGroupLabel(TaxRate group) =>
+      '${group.taxName} [${_formatRate(group.taxRate)}%]';
+
+  /// TDS/TCS amount, applied to the running total above this row (sub total +
+  /// shipping + GST), which is what the panel reads top-to-bottom.
+  double get _taxWithholdingAmount {
+    final group = _selectedTaxGroup;
+    if (group == null) return 0;
+    final base = _subTotal + _shippingAmount + _taxSummaryAmount;
+    return base * group.taxRate / 100;
+  }
+
+  /// TDS is withheld from what the customer pays; TCS is collected on top.
+  double get _signedTaxWithholding =>
+      _taxType == 'TDS' ? -_taxWithholdingAmount : _taxWithholdingAmount;
   late final TextEditingController _shippingController;
   late final TextEditingController _adjustmentController;
 
   bool _showItemDetailsPanel = false;
   _CnLineItem? _detailsItem;
+  int _detailsInitialTab = _CnItemTab.details;
+  int _detailsOpenRequest = 0;
+  /// Full customer record backing the shared customer sidebar.
+  SalesCustomer? _customerDetails;
+  String? _customerCurrencyLabel;
+  bool _isLoadingCustomerDetails = false;
   bool _showCustomerDetailsPanel = false;
 
   // Adjusted constants: Reduced width as requested, fixed overflow by ensuring 32px height is handled by components
@@ -86,6 +170,41 @@ class _CreditNoteCreatePageState extends ConsumerState<CreditNoteCreatePage> {
   static const double _fieldWidth = _rowMaxWidth - _labelWidth - _gapWidth;
   static const double _customerFieldWidth = 500.0;
   static const double _fieldHeight = 32.0;
+
+  /// How far right of the form's `_rowMaxWidth` cap the "<name>'s Details" tag
+  /// is drawn. Raise this to push the tag further right.
+  ///
+  /// The whole form sits in a `MaxWidthContainer(_rowMaxWidth)`, so simply
+  /// widening the customer row does nothing — `_CompactFormRow` clamps to the
+  /// width the container allows. Widening `_rowMaxWidth` itself would move the
+  /// item grid and every other row too. Drawing the tag past the cap is what
+  /// moves it alone, and nothing between it and the scroll viewport clips
+  /// (`MaxWidthContainer` is an `Align` + `ConstrainedBox`, and the header
+  /// band's `Stack` uses `Clip.none`).
+  /// At a ~1920 window this puts the tag's right edge ~12px from the window
+  /// edge — past the page's own 40px content margin, which is deliberate.
+  static const double _customerDetailsTagOffset = 228.0;
+
+  /// Gap held between the tag and the window edge. This is what actually limits
+  /// how far right the tag can go: the shift is clamped to
+  /// `windowWidth - _customerDetailsTagMinWindow`, so raising the offset alone
+  /// does nothing until this gutter shrinks. Kept below the page's 40px margin
+  /// so the tag can sit nearer the edge than the rest of the content.
+  static const double _customerDetailsTagRightGutter = 12.0;
+
+  /// Window width at which the full offset fits: sidebar (240) + left page
+  /// padding (40) + the form (`_rowMaxWidth`) + the gutter. Below this the tag
+  /// would be pushed past the viewport edge and clipped, so the shift tapers.
+  static const double _customerDetailsTagMinWindow =
+      240.0 + 40.0 + _rowMaxWidth + _customerDetailsTagRightGutter;
+
+  /// Horizontal nudge applied to the customer details tag, clamped so the tag
+  /// never leaves the viewport on a narrow window.
+  double _customerDetailsTagShift(BuildContext context) {
+    final slack =
+        MediaQuery.sizeOf(context).width - _customerDetailsTagMinWindow;
+    return slack.clamp(0.0, _customerDetailsTagOffset);
+  }
 
   final List<_CnLineItem> _items = [];
 
@@ -109,6 +228,452 @@ class _CreditNoteCreatePageState extends ConsumerState<CreditNoteCreatePage> {
     _selectedCustomer = widget.initialCustomer;
     _items.clear();
     _addItem(); // Add first row by default
+
+    // Populates `taxGroups` for the TDS/TCS dropdown. The page never requested
+    // lookups before, so nothing else on this route loads them.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      ref.read(itemsControllerProvider.notifier).loadLookupData();
+    });
+
+    final editId = widget.editId;
+    final fromRma = widget.fromRmaNumber;
+    if (editId != null && editId.trim().isNotEmpty) {
+      _editingId = editId.trim();
+      WidgetsBinding.instance.addPostFrameCallback(
+        (_) => _loadCreditNoteForEdit(editId.trim()),
+      );
+    } else if (fromRma != null && fromRma.trim().isNotEmpty) {
+      WidgetsBinding.instance.addPostFrameCallback(
+        (_) => _loadFromSalesReturn(fromRma.trim()),
+      );
+    }
+  }
+
+  /// Loads an existing credit note and pre-fills the whole form for editing.
+  ///
+  /// Products are resolved from the item master so each line carries a real
+  /// `sourceItem` (the picker, tax and warehouse popover all key off it), the
+  /// same way the sales-return prefill does.
+  Future<void> _loadCreditNoteForEdit(String id) async {
+    setState(() => _isLoadingEdit = true);
+    try {
+      final note = await ref.read(getCreditNoteProvider)(id);
+      if (!mounted) return;
+
+      // 1. Resolve Customer name if missing
+      if (_selectedCustomer == null || _selectedCustomer!.trim().isEmpty) {
+        if (note.customerName != null && note.customerName!.trim().isNotEmpty) {
+          _selectedCustomer = note.customerName;
+        } else if (note.customerId != null && note.customerId!.trim().isNotEmpty) {
+          try {
+            final customers = await ref.read(salesCustomersProvider.future);
+            final c = customers
+                .where((cust) => cust.id == note.customerId)
+                .firstOrNull;
+            if (c != null) _selectedCustomer = c.displayName;
+          } catch (_) {}
+        }
+      }
+
+      // 2. Resolve products for the note's lines so the grid has full item data.
+      final controller = ref.read(itemsControllerProvider.notifier);
+      final allProducts = ref.read(itemsControllerProvider).items;
+      final cached = <String, Item>{
+        for (final p in allProducts)
+          if (p.id != null && p.id!.isNotEmpty) p.id!: p,
+      };
+
+      final missing = note.items
+          .map((i) => i.productId)
+          .whereType<String>()
+          .where((pid) => pid.isNotEmpty && !cached.containsKey(pid))
+          .toSet();
+
+      if (missing.isNotEmpty) {
+        try {
+          final fetched = await Future.wait(
+            missing.map((pid) => controller.ensureItemLoaded(pid).catchError((_) => null)),
+          );
+          if (mounted) {
+            for (final p in fetched) {
+              if (p?.id != null && p!.id!.isNotEmpty) cached[p.id!] = p;
+            }
+          }
+        } catch (e) {
+          AppLogger.info(
+            'Some item master details could not be loaded: $e',
+            module: 'CreditNoteCreate',
+          );
+        }
+      }
+
+      final lines = <_CnLineItem>[];
+      for (final item in note.items) {
+        Item? product = item.productId != null ? cached[item.productId] : null;
+
+        // If product is still null, construct a resilient placeholder Item
+        // so sourceItem is non-null and the line item is editable and saveable.
+        if (product == null && item.productId != null && item.productId!.isNotEmpty) {
+          product = Item(
+            id: item.productId,
+            type: 'goods',
+            unitId: '',
+            productName: (item.productName?.trim().isNotEmpty ?? false)
+                ? item.productName!
+                : ((item.itemCode?.trim().isNotEmpty ?? false)
+                    ? item.itemCode!
+                    : 'Item'),
+            itemCode: item.itemCode ?? '',
+            sellingPrice: item.rate,
+            costPrice: item.rate,
+          );
+        }
+
+        final itemName = (product?.productName.trim().isNotEmpty ?? false)
+            ? product!.productName
+            : ((item.productName?.trim().isNotEmpty ?? false)
+                ? item.productName!
+                : ((item.itemCode?.trim().isNotEmpty ?? false)
+                    ? item.itemCode!
+                    : (item.productId ?? 'Item')));
+
+        final line = _CnLineItem(
+          name: itemName,
+          description: item.description ?? '',
+          shipped: '0',
+          returned: '0',
+          returnQty: _quantityText(item.quantity),
+          stock: '0 pcs',
+          hsnCode: product?.hsnCode ?? '30049084',
+          rate: item.rate.toStringAsFixed(2),
+          discountValue: item.discountValue == 0
+              ? ''
+              : _quantityText(item.discountValue),
+          discountIsPercent: item.discountType != 'FIXED',
+          tax: _taxLabelFromPercent(item.taxPercentage),
+          costPrice: product?.costPrice ?? 0,
+        )..sourceItem = product;
+
+        if (product?.salesAccountName != null &&
+            product!.salesAccountName!.trim().isNotEmpty) {
+          line.account = product.salesAccountName;
+        } else {
+          line.account = 'Sales';
+        }
+        lines.add(line);
+      }
+
+      setState(() {
+        _rmaNumberController.text = note.creditNoteNumber;
+        _referenceNumberController.text = note.referenceNumber ?? '';
+        _customerNotesController.text = note.customerNotes ?? '';
+        _termsController.text = note.termsConditions ?? '';
+        if (note.creditNoteDate != null) {
+          _rmaDate = note.creditNoteDate!;
+          _rmaDateController.text =
+              DateFormat('dd-MM-yyyy').format(note.creditNoteDate!);
+        }
+
+        for (final existing in _items) {
+          existing.dispose();
+        }
+        _items.clear();
+        if (lines.isEmpty) {
+          _addItem();
+        } else {
+          _items.addAll(lines);
+        }
+        _isLoadingEdit = false;
+      });
+    } catch (e, st) {
+      AppLogger.error(
+        'Failed to load credit note for edit',
+        error: e,
+        stackTrace: st,
+        module: 'CreditNoteCreate',
+      );
+      if (mounted) {
+        setState(() => _isLoadingEdit = false);
+        ZerpaiToast.error(context, 'Could not load this credit note to edit.');
+      }
+    }
+  }
+
+  /// Maps a stored GST percentage back onto one of the grid's tax labels.
+  String _taxLabelFromPercent(double percent) {
+    if (percent <= 0) return 'Non-Taxable';
+    for (final option in _cnTaxOptions) {
+      if (option.isHeader) continue;
+      final match = RegExp(r'(\d+(?:\.\d+)?)\s*%').firstMatch(option.label);
+      if (match == null) continue;
+      if (double.tryParse(match.group(1)!) == percent) return option.label;
+    }
+    return 'GST 5%';
+  }
+
+  static String _quantityText(double value) =>
+      value % 1 == 0 ? value.toInt().toString() : value.toString();
+
+  /// Pre-fills the form from the sales return being credited.
+  ///
+  /// Loads the return by RMA# and maps every line into the grid. The product
+  /// master supplies what `sales_return_items` does not carry — display name,
+  /// HSN and rate — so it is awaited rather than read as a snapshot.
+  Future<void> _loadFromSalesReturn(String rmaNumber) async {
+    try {
+      final returns = await ref.read(salesReturnsListProvider(null).future);
+      if (!mounted) return;
+
+      final source =
+          returns.where((r) => r.rmaNumber == rmaNumber).firstOrNull;
+      if (source == null) {
+        ZerpaiToast.error(context, 'Could not load $rmaNumber to credit.');
+        return;
+      }
+
+      final products = ref.read(itemsControllerProvider).items;
+      final productById = {
+        for (final p in products)
+          if (p.id != null) p.id!: p,
+      };
+
+      // Returned lines can reference products outside the cached first page.
+      // Fetch those individually so no line falls back to a raw product id.
+      final missingIds = source.items
+          .map((line) => line.productId)
+          .where((id) => id.isNotEmpty && !productById.containsKey(id))
+          .toSet();
+      if (missingIds.isNotEmpty) {
+        final controller = ref.read(itemsControllerProvider.notifier);
+        final fetched = await Future.wait(
+          missingIds.map(controller.ensureItemLoaded),
+        );
+        if (!mounted) return;
+        for (final product in fetched) {
+          if (product?.id != null) productById[product!.id!] = product;
+        }
+      }
+
+      String qty(double v) =>
+          v % 1 == 0 ? v.toInt().toString() : v.toString();
+
+      final lines = <_CnLineItem>[];
+      for (final line in source.items) {
+        final product = productById[line.productId];
+        lines.add(
+          _CnLineItem(
+            name: product?.productName ?? line.productId,
+            description: line.remarks ?? '',
+            shipped: qty(line.invoicedQty),
+            returned: qty(line.alreadyReturnedQty),
+            returnQty: qty(line.returnQty),
+            stock: '0 pcs',
+            hsnCode: product?.hsnCode ?? '30049084',
+            rate: _cnProductRate(product).toStringAsFixed(2),
+            costPrice: product?.costPrice ?? 0,
+          )..sourceItem = product,
+        );
+      }
+
+      if (lines.isEmpty) {
+        ZerpaiToast.error(context, '$rmaNumber has no items to credit.');
+        return;
+      }
+
+      setState(() {
+        _sourceRmaNumber = source.rmaNumber;
+        _sourceWarehouseId = source.warehouseId;
+        _referenceNumberController.text = source.rmaNumber;
+        if (_rmaReasonController.text.trim().isEmpty) {
+          _rmaReasonController.text = source.reason ?? '';
+        }
+        for (final existing in _items) {
+          existing.dispose();
+        }
+        _items
+          ..clear()
+          ..addAll(lines);
+      });
+
+      await _applyCustomerFromReturn(source.customerId);
+    } catch (e) {
+      AppLogger.error('Failed to pre-fill credit note from sales return',
+          error: e, module: 'CreditNoteCreate');
+      if (mounted) {
+        ZerpaiToast.error(context, 'Could not load $rmaNumber to credit.');
+      }
+    }
+  }
+
+  /// Selects the return's customer.
+  ///
+  /// The dropdown is still backed by a hardcoded name list, so a real customer
+  /// is injected into the options via [_customerOptions] — otherwise
+  /// `FormDropdown` would find no matching item and render the field blank.
+  Future<void> _applyCustomerFromReturn(String customerId) async {
+    try {
+      final customers = await ref.read(salesCustomersProvider.future);
+      if (!mounted) return;
+      final match = customers.where((c) => c.id == customerId).firstOrNull;
+      if (match != null) {
+        setState(() => _selectedCustomer = match.displayName);
+      }
+    } catch (e) {
+      AppLogger.warning('Could not resolve customer for credit note',
+          module: 'CreditNoteCreate', data: {'customerId': customerId});
+    }
+  }
+
+  /// Saves the credit note. `approve` posts it to the accounting ledger
+  /// server-side; a draft is stored without affecting stock.
+  Future<void> _saveCreditNote({required bool approve}) async {
+    if (_isSaving) return;
+
+    final customerName = _selectedCustomer?.trim();
+    if (customerName == null || customerName.isEmpty) {
+      ZerpaiToast.error(context, 'Please select a customer');
+      return;
+    }
+
+    // Only lines bound to a real product can be persisted — product_id is
+    // required on credit_note_items and on the ledger.
+    final lines = _items
+        .where((i) => (i.sourceItem?.id ?? '').isNotEmpty)
+        .toList();
+    if (lines.isEmpty) {
+      ZerpaiToast.error(context, 'Please add at least one item');
+      return;
+    }
+
+    setState(() => _isSaving = true);
+    try {
+      final customers = await ref.read(salesCustomersProvider.future);
+      if (!mounted) return;
+      final customer =
+          customers.where((c) => c.displayName == customerName).firstOrNull;
+      if (customer == null) {
+        ZerpaiToast.error(
+          context,
+          'Could not resolve "$customerName" in the customer master.',
+        );
+        return;
+      }
+
+      final payload = <String, dynamic>{
+        'customerId': customer.id,
+        'creditNoteNumber': _rmaNumberController.text.trim(),
+        if (_referenceNumberController.text.trim().isNotEmpty)
+          'referenceNumber': _referenceNumberController.text.trim(),
+        'creditNoteDate': DateFormat('yyyy-MM-dd').format(_rmaDate),
+        'status': approve ? 'APPROVED' : 'DRAFT',
+        'grandTotal': _grandTotal,
+        'subTotal': _subTotal,
+        'taxTotal': _taxSummaryAmount,
+        'shippingAmount': _shippingAmount,
+        'adjustmentAmount': _adjustmentAmount,
+        // Stored unsigned; `_taxType` decides which of the two is populated.
+        'tdsTotal': _taxType == 'TDS' ? _taxWithholdingAmount : 0.0,
+        'tcsTotal': _taxType == 'TCS' ? _taxWithholdingAmount : 0.0,
+        if (_customerNotesController.text.trim().isNotEmpty)
+          'customerNotes': _customerNotesController.text.trim(),
+        if (_termsController.text.trim().isNotEmpty)
+          'termsAndConditions': _termsController.text.trim(),
+        // Lets the server resolve which batches the credited goods came back
+        // on — a credit note carries no batch detail of its own.
+        if (_sourceRmaNumber != null) 'fromRmaNumber': _sourceRmaNumber,
+        if (_sourceWarehouseId != null) 'warehouseId': _sourceWarehouseId,
+        'items': [
+          for (final item in lines)
+            () {
+              final quantity = _parseMoney(item.returnQtyController.text);
+              final rate = _parseMoney(item.rateController.text);
+              final discount = _parseMoney(item.discountController.text);
+              final gross = quantity * rate;
+              final discountAmount =
+                  item.discountIsPercent ? gross * discount / 100 : discount;
+              final taxable = _lineSubtotal(item);
+              final taxPercent = _taxPercentFromLabel(item.tax);
+              return <String, dynamic>{
+                'productId': item.sourceItem!.id,
+                if (item.descriptionController.text.trim().isNotEmpty)
+                  'description': item.descriptionController.text.trim(),
+                'quantity': quantity,
+                'rate': rate,
+                'discountType':
+                    item.discountIsPercent ? 'PERCENTAGE' : 'FIXED',
+                'discountValue': discount,
+                'discountAmount': discountAmount,
+                'taxableAmount': taxable,
+                'taxPercentage': taxPercent,
+                'taxAmount': taxable * taxPercent / 100,
+                'lineTotal': taxable + (taxable * taxPercent / 100),
+              };
+            }(),
+        ],
+      };
+
+      final editingId = _editingId;
+      if (editingId != null) {
+        // PUT replaces the header and full line set and reposts the ledger.
+        await ref.read(updateCreditNoteProvider)(editingId, payload);
+      } else {
+        final id = await ref.read(createCreditNoteProvider)(payload);
+        if (!mounted) return;
+        if (id == null) {
+          ZerpaiToast.error(context, 'Failed to save credit note.');
+          return;
+        }
+      }
+      if (!mounted) return;
+
+      // Refresh the overview list so the change shows without a manual reload.
+      ref.invalidate(creditNotesListProvider);
+
+      ZerpaiToast.show(
+        context,
+        _editingId != null
+            ? (approve
+                  ? 'Credit note updated and posted to accounting.'
+                  : 'Credit note updated.')
+            : (approve
+                  ? 'Credit note approved and posted to accounting.'
+                  : 'Credit note saved as draft.'),
+      );
+      context.go(AppRoutes.salesCreditNotes);
+    } catch (e) {
+      AppLogger.error('Failed to save credit note',
+          error: e, module: 'CreditNoteCreate');
+      if (mounted) ZerpaiToast.error(context, 'Failed to save credit note.');
+    } finally {
+      if (mounted) setState(() => _isSaving = false);
+    }
+  }
+
+  /// Customer master, refreshed from the provider on every build. Backing the
+  /// dropdown with real records is what lets the details tag resolve an id — a
+  /// hardcoded name list can only be matched by string, which silently fails
+  /// whenever the master spells a name differently.
+  List<SalesCustomer> _customers = const <SalesCustomer>[];
+
+  SalesCustomer? _customerByName(String? name) {
+    final needle = name?.trim();
+    if (needle == null || needle.isEmpty) return null;
+    return _customers
+        .where((c) => c.displayName.trim() == needle)
+        .firstOrNull;
+  }
+
+  /// Dropdown options: every customer in the master, plus the currently
+  /// selected name when it is not among them (an edit whose customer has since
+  /// been renamed, say) so `FormDropdown` still renders the field.
+  List<String> get _customerOptions {
+    final names = _customers.map((c) => c.displayName).toList();
+    final selected = _selectedCustomer;
+    if (selected != null && selected.isNotEmpty && !names.contains(selected)) {
+      return [selected, ...names];
+    }
+    return names;
   }
 
   void _addItem() {
@@ -231,10 +796,15 @@ class _CreditNoteCreatePageState extends ConsumerState<CreditNoteCreatePage> {
     });
   }
 
-  void _openItemDetails(_CnLineItem item) {
+  void _openItemDetails(
+    _CnLineItem item, [
+    int tab = _CnItemTab.details,
+  ]) {
     setState(() {
       _showItemDetailsPanel = true;
       _detailsItem = item;
+      _detailsInitialTab = tab;
+      _detailsOpenRequest++;
       _showCustomerDetailsPanel = false;
     });
   }
@@ -268,7 +838,14 @@ class _CreditNoteCreatePageState extends ConsumerState<CreditNoteCreatePage> {
             lineItem.sourceItem = updated;
             lineItem.name = updated.productName;
             lineItem.hsnCode = updated.hsnCode ?? lineItem.hsnCode;
-            lineItem.rateController.text = updated.sellingPrice.toString();
+            lineItem.costPrice = updated.costPrice ?? lineItem.costPrice;
+            // The dialog is seeded with this row's rate as `sellingPrice`, so
+            // the edited value comes back on the same field. Guarded and
+            // formatted: a bare `.toString()` on a null price wrote the literal
+            // text "null" into the rate cell, and printed "152.0" for the rest.
+            lineItem.rateController.text =
+                (updated.sellingPrice ?? updated.costPrice ?? 0)
+                    .toStringAsFixed(2);
           });
         },
       ),
@@ -315,14 +892,87 @@ class _CreditNoteCreatePageState extends ConsumerState<CreditNoteCreatePage> {
     );
   }
 
-  void _openCustomerDetails() {
-    if (_selectedCustomer == null) return;
+  /// Resolves the label for a currency id, falling back to INR — same shape as
+  /// the sales order create page, whose sidebar this now shares.
+  String _resolveCurrencyLabel(
+    String? currencyId,
+    List<CurrencyOption> currencies,
+  ) {
+    final raw = (currencyId ?? '').trim();
+    if (raw.isEmpty) return 'INR - Indian Rupee';
+
+    for (final currency in currencies) {
+      if (currency.id == raw) {
+        return currency.label.isNotEmpty
+            ? currency.label
+            : '${currency.code} - ${currency.name}';
+      }
+    }
+    return raw;
+  }
+
+  /// Opens the shared customer sidebar with the real customer record.
+  ///
+  /// The dropdown only tracks the display name, so the id is resolved from the
+  /// customer master first and the full record fetched by id — the list payload
+  /// is a lighter projection and would leave the sidebar's figures blank.
+  Future<void> _openCustomerDetails() async {
+    final name = _selectedCustomer?.trim();
+    if (name == null || name.isEmpty || _isLoadingCustomerDetails) return;
 
     setState(() {
-      _showCustomerDetailsPanel = true;
+      _isLoadingCustomerDetails = true;
       _showItemDetailsPanel = false;
       _detailsItem = null;
     });
+
+    try {
+      // Prefer the already-loaded master; fall back to a fetch if the tag is
+      // tapped before the provider has resolved.
+      var match = _customerByName(name);
+      if (match == null) {
+        final customers = await ref.read(salesCustomersProvider.future);
+        match = customers
+            .where((c) => c.displayName.trim() == name)
+            .firstOrNull;
+      }
+      if (match == null) {
+        if (mounted) {
+          ZerpaiToast.error(
+            context,
+            'Could not resolve "$name" in the customer master.',
+          );
+        }
+        return;
+      }
+
+      final customer = await ref.read(
+        salesCustomerByIdProvider(match.id).future,
+      );
+      final currencies = await ref.read(currenciesProvider(null).future);
+      if (!mounted) return;
+
+      setState(() {
+        _customerDetails = customer;
+        _customerCurrencyLabel = _resolveCurrencyLabel(
+          customer.currencyId,
+          currencies,
+        );
+        _showCustomerDetailsPanel = true;
+      });
+    } catch (e, st) {
+      AppLogger.error(
+        'Failed to load customer details',
+        error: e,
+        stackTrace: st,
+        module: 'CreditNoteCreate',
+      );
+      if (mounted) {
+        ZerpaiToast.error(context, 'Failed to load customer details: $e');
+      }
+    } finally {
+      if (mounted) setState(() => _isLoadingCustomerDetails = false);
+    }
   }
 
   void _showAddContactPersonDialog() {
@@ -393,7 +1043,10 @@ class _CreditNoteCreatePageState extends ConsumerState<CreditNoteCreatePage> {
     );
   }
 
-  double _parseMoney(String value) {
+  /// Static so the line-item row can parse with exactly the same rules the
+  /// totals use — a row that parsed differently showed 0.00 against a total
+  /// that counted the line.
+  static double _parseMoney(String value) {
     return double.tryParse(value.trim().replaceAll(',', '')) ?? 0;
   }
 
@@ -516,19 +1169,53 @@ class _CreditNoteCreatePageState extends ConsumerState<CreditNoteCreatePage> {
   }
 
   double get _grandTotal {
-    return _subTotal + _shippingAmount + _taxSummaryAmount + _adjustmentAmount;
+    return _subTotal +
+        _shippingAmount +
+        _taxSummaryAmount +
+        _signedTaxWithholding +
+        _adjustmentAmount;
   }
 
   @override
   Widget build(BuildContext context) {
     final taxSummaryLines = _taxSummaryLines;
+    // Customer master backing the name dropdown and the details tag.
+    _customers =
+        ref.watch(salesCustomersProvider).valueOrNull ??
+        const <SalesCustomer>[];
+    final accountsState = ref.watch(chartOfAccountsProvider);
+    // `tax_groups`, backing the TDS/TCS dropdown in the summary panel.
+    _taxGroups = ref.watch(
+      itemsControllerProvider.select((s) => s.taxGroups),
+    );
+    // Item master (Supabase `products`) backing the line-item picker. Watched so
+    // rows repaint as the first page streams in and as searches merge results.
+    final products = ref.watch(itemsControllerProvider).items;
+    final List<String> accountOptions = [];
+    void collectAccountNames(List<AccountNode> nodes) {
+      for (final node in nodes) {
+        if (node.name.trim().isNotEmpty && !accountOptions.contains(node.name.trim())) {
+          accountOptions.add(node.name.trim());
+        }
+        collectAccountNames(node.children);
+      }
+    }
+    collectAccountNames(accountsState.roots);
+    if (accountOptions.isEmpty) {
+      accountOptions.addAll(const [
+        'Sales',
+        'Cost of Goods Sold',
+        'Other Income',
+        'Discount',
+      ]);
+    }
 
     return Stack(
       children: [
         Container(
           color: Colors.white,
           child: ZerpaiLayout(
-            pageTitle: widget.creditNoteId != null
+            pageTitle: _editingId != null
                 ? 'Edit Credit Note'
                 : 'New Credit Note',
             enableBodyScroll: true,
@@ -544,11 +1231,19 @@ class _CreditNoteCreatePageState extends ConsumerState<CreditNoteCreatePage> {
                 maxWidth: _rowMaxWidth,
                 child: Row(
                   children: [
-                    ZButton.primary(label: 'Save as Draft', onPressed: () {}),
+                    ZButton.primary(
+                      label: 'Save as Draft',
+                      loading: _isSaving,
+                      onPressed: (_isSaving || _isLoadingEdit)
+                          ? null
+                          : () => _saveCreditNote(approve: false),
+                    ),
                     const SizedBox(width: 12),
                     ZButton.secondary(
                       label: 'Save and Approve',
-                      onPressed: () {},
+                      onPressed: (_isSaving || _isLoadingEdit)
+                          ? null
+                          : () => _saveCreditNote(approve: true),
                     ),
                     const SizedBox(width: 12),
                     ZButton.secondary(
@@ -562,7 +1257,15 @@ class _CreditNoteCreatePageState extends ConsumerState<CreditNoteCreatePage> {
             child: Container(
               width: double.infinity,
               color: Colors.white,
-              child: MaxWidthContainer(
+              child: LayoutBuilder(
+                builder: (context, bodyConstraints) {
+                  // Editing fetches the note, its customer and every line's
+                  // product before the form can be populated. Without this the
+                  // user stares at a blank form that fills in field by field.
+                  if (_isLoadingEdit) {
+                    return const _CreditNoteFormSkeleton();
+                  }
+                  return MaxWidthContainer(
                 maxWidth: _rowMaxWidth,
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -592,7 +1295,7 @@ class _CreditNoteCreatePageState extends ConsumerState<CreditNoteCreatePage> {
                                         Expanded(
                                           child: FormDropdown<String>(
                                             value: _selectedCustomer,
-                                            items: _cnCustomerDropdownNames,
+                                            items: _customerOptions,
                                             hint: 'Select a customer',
                                             placeholder: 'Search',
                                             height: _fieldHeight,
@@ -601,14 +1304,16 @@ class _CreditNoteCreatePageState extends ConsumerState<CreditNoteCreatePage> {
                                             displayStringForValue: (customer) =>
                                                 customer,
                                             searchStringForValue: (customer) {
-                                              final details =
-                                                  _cnCustomerDropdownDetails[customer];
+                                              final match = _customerByName(
+                                                customer,
+                                              );
                                               return [
                                                 customer,
-                                                if (details != null)
-                                                  details.code,
-                                                if (details != null)
-                                                  details.addressLine,
+                                                if (match?.customerNumber !=
+                                                    null)
+                                                  match!.customerNumber!,
+                                                if (match?.companyName != null)
+                                                  match!.companyName!,
                                               ].join(' ');
                                             },
                                             itemBuilder:
@@ -617,15 +1322,15 @@ class _CreditNoteCreatePageState extends ConsumerState<CreditNoteCreatePage> {
                                                   isSelected,
                                                   isHovered,
                                                 ) {
-                                                  final details =
-                                                      _cnCustomerDropdownDetails[customer];
+                                                  final match =
+                                                      _customerByName(customer);
                                                   return _CnCustomerDropdownItem(
                                                     customerName: customer,
                                                     customerCode:
-                                                        details?.code ??
-                                                        'CUS-00000',
+                                                        match?.customerNumber ??
+                                                        '-',
                                                     addressLine:
-                                                        details?.addressLine ??
+                                                        match?.companyName ??
                                                         customer,
                                                     highlighted:
                                                         isSelected || isHovered,
@@ -687,22 +1392,23 @@ class _CreditNoteCreatePageState extends ConsumerState<CreditNoteCreatePage> {
                                   if (_selectedCustomer != null) ...[
                                     const SizedBox(width: 12),
                                     const _CnCurrencyBadge(),
-                                    Expanded(
-                                      child: Align(
-                                        alignment: Alignment.centerRight,
-                                        child: Transform.translate(
-                                          offset: Offset(
-                                            MediaQuery.of(context).size.width <
-                                                    1000
-                                                ? 16.0
-                                                : 40.0,
-                                            0,
-                                          ),
-                                          child: _CnCustomerDetailsTag(
-                                            customerName: _selectedCustomer!,
-                                            onTap: _openCustomerDetails,
-                                          ),
-                                        ),
+                                    // Inline (not absolutely positioned) so the
+                                    // tag stays inside the content box — the
+                                    // scroll viewport clips anything past it.
+                                    const Spacer(),
+                                    // Drawn past the form's max-width cap —
+                                    // see `_customerDetailsTagOffset`. Taps
+                                    // follow the offset, since Transform
+                                    // participates in hit testing.
+                                    Transform.translate(
+                                      offset: Offset(
+                                        _customerDetailsTagShift(context),
+                                        0,
+                                      ),
+                                      child: _CnCustomerDetailsTag(
+                                        customerName: _selectedCustomer!,
+                                        isLoading: _isLoadingCustomerDetails,
+                                        onTap: _openCustomerDetails,
                                       ),
                                     ),
                                   ],
@@ -973,6 +1679,8 @@ class _CreditNoteCreatePageState extends ConsumerState<CreditNoteCreatePage> {
                     // --- Items Grid ---
                     _CnItemsGrid(
                       items: _items,
+                      products: products,
+                      accountOptions: accountOptions,
                       creditOnly: _creditOnlyGoods,
                       warehouse: _warehouseLocation,
                       onInsertItem: _insertItemAfter,
@@ -1362,6 +2070,8 @@ class _CreditNoteCreatePageState extends ConsumerState<CreditNoteCreatePage> {
                     const SizedBox(height: 60),
                   ],
                 ),
+                  );
+                },
               ),
             ),
           ),
@@ -1374,21 +2084,29 @@ class _CreditNoteCreatePageState extends ConsumerState<CreditNoteCreatePage> {
             width: 380,
             child: _CnItemDetailsSidePanel(
               item: _detailsItem!,
+              initialTab: _detailsInitialTab,
+              openRequest: _detailsOpenRequest,
               onClose: () => setState(() {
                 _showItemDetailsPanel = false;
                 _detailsItem = null;
               }),
             ),
           ),
-        if (_showCustomerDetailsPanel && _selectedCustomer != null)
+        // Shared with the sales order create page so both show the same real
+        // customer record rather than a page-local mock.
+        if (_showCustomerDetailsPanel && _customerDetails != null)
           Positioned(
             top: 0,
             right: 0,
             bottom: 0,
-            width: 440,
-            child: _CnCustomerDetailsSidePanel(
-              customerName: _selectedCustomer!,
-              onClose: () => setState(() => _showCustomerDetailsPanel = false),
+            child: Material(
+              color: Colors.transparent,
+              child: CustomerDetailsSidebar(
+                customer: _customerDetails!,
+                currencyLabel: _customerCurrencyLabel,
+                onClose: () =>
+                    setState(() => _showCustomerDetailsPanel = false),
+              ),
             ),
           ),
       ],
@@ -1495,18 +2213,25 @@ class _CreditNoteCreatePageState extends ConsumerState<CreditNoteCreatePage> {
           Flexible(
             fit: FlexFit.tight,
             child: FormDropdown<String>(
-              value: _selectedTaxRate,
-              items: const ['5%', '10%', '15%', '20%', '28%'],
+              value: _selectedTaxGroup == null ? null : _selectedTaxGroupId,
+              items: _taxGroups.map((group) => group.id).toList(),
               hint: 'Select a Tax',
               height: 34,
-              onChanged: (val) => setState(() => _selectedTaxRate = val),
+              displayStringForValue: (id) {
+                for (final group in _taxGroups) {
+                  if (group.id == id) return _taxGroupLabel(group);
+                }
+                return '';
+              },
+              onChanged: (val) => setState(() => _selectedTaxGroupId = val),
             ),
           ),
           const SizedBox(width: 8),
           SizedBox(
             width: 60,
             child: Text(
-              _taxType == 'TDS' ? '- 0.00' : '0.00',
+              '${_taxType == 'TDS' && _taxWithholdingAmount > 0 ? '- ' : ''}'
+              '${_formatMoney(_taxWithholdingAmount)}',
               style: const TextStyle(
                 fontSize: 13,
                 fontWeight: FontWeight.w600,
@@ -1678,6 +2403,21 @@ class _CnTaxSummaryLine {
 }
 
 /// Custom Compact Form Row with Overflow Fixes
+/// Rate to show in the item grid for [product], sourced from
+/// `products.cost_price`.
+///
+/// The grid previously read `selling_price`, which is populated on only a
+/// handful of rows — `cost_price` is the column actually maintained — so the
+/// rate (and therefore the amount) landed on 0.00 for nearly every item.
+/// `selling_price` is kept as a fallback for the rare row that has a selling
+/// price but no cost price, so a real rate still wins over a zero.
+double _cnProductRate(Item? product) {
+  if (product == null) return 0;
+  final costPrice = product.costPrice;
+  if (costPrice != null && costPrice > 0) return costPrice;
+  return product.sellingPrice ?? 0;
+}
+
 class _CompactFormRow extends StatelessWidget {
   final String label;
   final bool required;
@@ -3187,60 +3927,71 @@ class _CnCurrencyBadge extends StatelessWidget {
   }
 }
 
+/// Trigger for the shared customer sidebar, mirroring the sales order create
+/// page so both pages expose the same affordance.
 class _CnCustomerDetailsTag extends StatelessWidget {
   final String customerName;
+  final bool isLoading;
   final VoidCallback onTap;
 
   const _CnCustomerDetailsTag({
     required this.customerName,
     required this.onTap,
+    this.isLoading = false,
   });
 
   @override
   Widget build(BuildContext context) {
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final availableWidth = constraints.hasBoundedWidth
-            ? constraints.maxWidth
-            : 360.0;
-        final tagWidth = availableWidth < 360.0 ? availableWidth : 360.0;
-
-        return Material(
-          color: AppTheme.textSecondary,
-          borderRadius: BorderRadius.circular(6),
-          child: InkWell(
-            onTap: onTap,
-            borderRadius: BorderRadius.circular(6),
-            child: Container(
-              width: tagWidth.clamp(0.0, 220.0),
-              height: 34,
-              padding: const EdgeInsets.symmetric(horizontal: 10),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      customerName,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w600,
-                        color: AppTheme.backgroundColor,
+    return Material(
+      color: AppTheme.textSecondary,
+      borderRadius: BorderRadius.circular(6),
+      child: InkWell(
+        // Disabled mid-fetch so a second tap cannot stack duplicate requests.
+        onTap: isLoading ? null : onTap,
+        borderRadius: BorderRadius.circular(6),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 360),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (isLoading) ...[
+                  const SizedBox(
+                    width: 14,
+                    height: 14,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      valueColor: AlwaysStoppedAnimation<Color>(
+                        AppTheme.backgroundColor,
                       ),
                     ),
                   ),
-                  const SizedBox(width: 6),
-                  const Icon(
-                    LucideIcons.chevronRight,
-                    size: 14,
-                    color: AppTheme.backgroundColor,
-                  ),
+                  const SizedBox(width: 10),
                 ],
-              ),
+                Flexible(
+                  child: Text(
+                    "$customerName's Details",
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                      color: AppTheme.backgroundColor,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                const Icon(
+                  LucideIcons.chevronRight,
+                  size: 16,
+                  color: AppTheme.backgroundColor,
+                ),
+              ],
             ),
           ),
-        );
-      },
+        ),
+      ),
     );
   }
 }
@@ -3972,13 +4723,19 @@ class _CnItemsGrid extends StatefulWidget {
   final bool creditOnly;
   final String warehouse;
   final List<_CnLineItem> items;
+
+  /// Item master rows loaded from the `products` table, used to populate the
+  /// line-item picker.
+  final List<Item> products;
+  final List<String> accountOptions;
   final VoidCallback onAddItem;
   final VoidCallback onAddBulkItems;
   final Function(int) onInsertItem;
   final Function(int) onCloneItem;
   final Function(int) onRemoveItem;
   final Function(int) onItemSelected;
-  final Function(_CnLineItem) onViewItemDetails;
+  /// `(item, tab)` — the tab the item details panel should open on.
+  final void Function(_CnLineItem, int) onViewItemDetails;
   final Function(_CnLineItem) onEditItem;
   final Function(_CnLineItem) onAddBatches;
   final VoidCallback? onTotalsChanged;
@@ -3987,6 +4744,8 @@ class _CnItemsGrid extends StatefulWidget {
     required this.creditOnly,
     required this.warehouse,
     required this.items,
+    this.products = const [],
+    this.accountOptions = const [],
     required this.onAddItem,
     required this.onAddBulkItems,
     required this.onInsertItem,
@@ -4008,6 +4767,11 @@ class _CnItemsGridState extends State<_CnItemsGrid> {
   static const double _rowActionWidth = 28;
   static const double _rowActionsWidth = _rowActionWidth * 2;
   static const double _rowMenuWidth = 220;
+
+  /// Fill for the "Item Table" title band. Deliberately lighter than the shared
+  /// [AppTheme.tableHeaderBg] so it reads as a soft cap on the grid. The
+  /// column-label row below it is left white.
+  static const Color _headerBg = AppTheme.bgLight;
 
   bool _isBulkUpdateActive = false;
   String _selectedUpdateField = '';
@@ -4099,8 +4863,10 @@ class _CnItemsGridState extends State<_CnItemsGrid> {
           ),
           child: Column(
             children: [
-              // Item Table title row - inside the box
-              Padding(
+              // Item Table title row - inside the box. This band carries the
+              // grey fill; the column-label row below it stays white.
+              Container(
+                color: _headerBg,
                 padding: const EdgeInsets.symmetric(
                   horizontal: 12,
                   vertical: 10,
@@ -4306,7 +5072,7 @@ class _CnItemsGridState extends State<_CnItemsGrid> {
                   children: [
                     _CnGridCell(
                       isExpanded: true,
-                      backgroundColor: AppTheme.tableHeaderBg,
+                      backgroundColor: Colors.white,
                       alignment: Alignment.topLeft,
                       child: const Row(
                         children: [
@@ -4318,19 +5084,19 @@ class _CnItemsGridState extends State<_CnItemsGrid> {
                     ),
                     _CnGridCell(
                       width: _CreditNoteCreatePageState._accountColumnWidth,
-                      backgroundColor: AppTheme.tableHeaderBg,
+                      backgroundColor: Colors.white,
                       alignment: Alignment.topLeft,
                       child: const CnGridHeader(label: 'ACCOUNT'),
                     ),
                     _CnGridCell(
                       width: _CreditNoteCreatePageState._quantityColumnWidth,
-                      backgroundColor: AppTheme.tableHeaderBg,
+                      backgroundColor: Colors.white,
                       alignment: Alignment.topRight,
                       child: const CnGridHeader(label: 'QUANTITY'),
                     ),
                     _CnGridCell(
                       width: _CreditNoteCreatePageState._rateColumnWidth,
-                      backgroundColor: AppTheme.tableHeaderBg,
+                      backgroundColor: Colors.white,
                       alignment: Alignment.topRight,
                       child: const Row(
                         mainAxisAlignment: MainAxisAlignment.end,
@@ -4354,13 +5120,13 @@ class _CnItemsGridState extends State<_CnItemsGrid> {
                     ),
                     _CnGridCell(
                       width: _CreditNoteCreatePageState._discountColumnWidth,
-                      backgroundColor: AppTheme.tableHeaderBg,
+                      backgroundColor: Colors.white,
                       alignment: Alignment.topRight,
                       child: const CnGridHeader(label: 'DISCOUNT'),
                     ),
                     _CnGridCell(
                       width: _CreditNoteCreatePageState._taxColumnWidth,
-                      backgroundColor: AppTheme.tableHeaderBg,
+                      backgroundColor: Colors.white,
                       alignment: Alignment.topLeft,
                       child: const Row(
                         children: [
@@ -4382,7 +5148,7 @@ class _CnItemsGridState extends State<_CnItemsGrid> {
                     ),
                     _CnGridCell(
                       width: _CreditNoteCreatePageState._amountColumnWidth,
-                      backgroundColor: AppTheme.tableHeaderBg,
+                      backgroundColor: Colors.white,
                       alignment: Alignment.topRight,
                       showDivider: false,
                       child: const CnGridHeader(label: 'AMOUNT'),
@@ -4424,14 +5190,20 @@ class _CnItemsGridState extends State<_CnItemsGrid> {
                         children: [
                           _CnItemRowWidget(
                             item: widget.items[index],
+                            allItems: widget.items,
+                            products: widget.products,
+                            accountOptions: widget.accountOptions,
                             creditOnly: widget.creditOnly,
                             warehouse: widget.warehouse,
                             selectedStockView: _selectedStockView,
                             onStockViewChanged: (val) =>
                                 setState(() => _selectedStockView = val),
                             onItemSelected: () => widget.onItemSelected(index),
-                            onViewItemDetails: () =>
-                                widget.onViewItemDetails(widget.items[index]),
+                            onViewItemDetails: (tab) =>
+                                widget.onViewItemDetails(
+                                  widget.items[index],
+                                  tab,
+                                ),
                             onEditItem: () =>
                                 widget.onEditItem(widget.items[index]),
                             onAddBatches: () =>
@@ -4700,14 +5472,24 @@ class _CnItemsGridState extends State<_CnItemsGrid> {
   }
 }
 
-class _CnItemRowWidget extends StatefulWidget {
+class _CnItemRowWidget extends ConsumerStatefulWidget {
   final _CnLineItem item;
+
+  /// Every line in the grid — used to reject picking a product that another
+  /// row already carries.
+  final List<_CnLineItem> allItems;
+
+  /// Item master rows loaded from the `products` table.
+  final List<Item> products;
+  final List<String> accountOptions;
   final bool creditOnly;
   final String warehouse;
   final String selectedStockView;
   final ValueChanged<String>? onStockViewChanged;
   final VoidCallback? onItemSelected;
-  final VoidCallback? onViewItemDetails;
+
+  /// Receives the tab the item details panel should open on.
+  final void Function(int)? onViewItemDetails;
   final VoidCallback? onEditItem;
   final VoidCallback? onAddBatches;
   final VoidCallback? onRemoveItem;
@@ -4715,6 +5497,9 @@ class _CnItemRowWidget extends StatefulWidget {
 
   const _CnItemRowWidget({
     required this.item,
+    this.allItems = const [],
+    this.products = const [],
+    this.accountOptions = const [],
     required this.creditOnly,
     required this.warehouse,
     required this.selectedStockView,
@@ -4728,10 +5513,10 @@ class _CnItemRowWidget extends StatefulWidget {
   });
 
   @override
-  State<_CnItemRowWidget> createState() => _CnItemRowWidgetState();
+  ConsumerState<_CnItemRowWidget> createState() => _CnItemRowWidgetState();
 }
 
-class _CnItemRowWidgetState extends State<_CnItemRowWidget> {
+class _CnItemRowWidgetState extends ConsumerState<_CnItemRowWidget> {
   late final FocusNode _rateFocusNode;
   double _previousRate = 0.0;
 
@@ -4744,8 +5529,121 @@ class _CnItemRowWidgetState extends State<_CnItemRowWidget> {
   final LayerLink _exemptionLayerLink = LayerLink();
   OverlayEntry? _exemptionOverlay;
 
+  // Discount type (% / ₹) popover, anchored to the suffix inside the field.
+  final LayerLink _discountLayerLink = LayerLink();
+  OverlayEntry? _discountOverlay;
+
+  /// Products pulled in by a picker search that are outside the controller's
+  /// first cached page. Keyed by product id so the dropdown can still resolve
+  /// a label and a rate for them.
+  final Map<String, Item> _searchedProducts = {};
+
   void _notifyTotalsChanged() {
     widget.onTotalsChanged?.call();
+  }
+
+  /// Item master rows the picker can offer: the cached page plus anything a
+  /// search pulled in, de-duplicated by id and ordered by name.
+  List<Item> get _productPool {
+    final pool = <String, Item>{};
+    for (final p in widget.products) {
+      final id = p.id;
+      if (id != null && id.isNotEmpty) pool[id] = p;
+    }
+    pool.addAll(_searchedProducts);
+    final list = pool.values.toList()
+      ..sort(
+        (a, b) =>
+            a.productName.toLowerCase().compareTo(b.productName.toLowerCase()),
+      );
+    return list;
+  }
+
+  Item? _productById(String id) {
+    for (final p in _productPool) {
+      if (p.id == id) return p;
+    }
+    return null;
+  }
+
+  /// Hits the item master directly so the picker is not capped at the page the
+  /// controller has cached. Results are held locally for label resolution.
+  Future<List<String>> _searchProducts(String query) async {
+    final results = await ref
+        .read(itemsControllerProvider.notifier)
+        .searchProductsNoState(query);
+    if (!mounted) return const [];
+    final ids = <String>[];
+    for (final p in results) {
+      final id = p.id;
+      if (id == null || id.isEmpty) continue;
+      _searchedProducts[id] = p;
+      ids.add(id);
+    }
+    if (ids.isNotEmpty) setState(() {});
+    return ids;
+  }
+
+  /// Maps a product's configured GST rate onto one of the grid's tax options,
+  /// so the tax column reflects the item master instead of the row default.
+  String? _taxLabelForProduct(Item product) {
+    final preference = product.taxPreference?.toLowerCase();
+    if (preference == 'non-taxable') return 'Non-Taxable';
+    if (preference == 'exempt') return 'Non-Taxable';
+
+    final taxName = product.intraStateTaxName ?? product.interStateTaxName;
+    if (taxName == null || taxName.trim().isEmpty) return null;
+
+    final percentMatch = RegExp(r'(\d+(?:\.\d+)?)').firstMatch(taxName);
+    if (percentMatch == null) return null;
+    final percent = double.tryParse(percentMatch.group(1)!);
+    if (percent == null) return null;
+
+    for (final option in _cnTaxOptions) {
+      if (option.isHeader) continue;
+      final optionMatch = RegExp(r'(\d+(?:\.\d+)?)\s*%').firstMatch(option.label);
+      if (optionMatch == null) continue;
+      if (double.tryParse(optionMatch.group(1)!) == percent) return option.label;
+    }
+    return null;
+  }
+
+  /// Applies an item-master row onto this line: name, description, HSN, rate,
+  /// cost, sales account and tax all come from `products`.
+  void _applyProduct(Item product) {
+    final item = widget.item;
+    setState(() {
+      item.sourceItem = product;
+      item.name = product.productName;
+      item.hsnCode = product.hsnCode ?? '';
+      item.costPrice = product.costPrice ?? 0.0;
+      item.rateController.text = _cnProductRate(product).toStringAsFixed(2);
+
+      // A blank row carries no quantity, so amount (qty x rate) rendered as
+      // 0.00 even though the rate had just been filled in. Default to a single
+      // unit on selection; a quantity the user already typed is left alone.
+      final currentQty =
+          double.tryParse(item.returnQtyController.text.trim()) ?? 0;
+      if (currentQty <= 0) item.returnQtyController.text = '1';
+
+      final description = product.salesDescription?.trim() ?? '';
+      if (description.isNotEmpty) {
+        item.description = description;
+        item.descriptionController.text = description;
+      }
+
+      final accountName = product.salesAccountName?.trim();
+      if (accountName != null &&
+          accountName.isNotEmpty &&
+          widget.accountOptions.contains(accountName)) {
+        item.account = accountName;
+      }
+
+      final taxLabel = _taxLabelForProduct(product);
+      if (taxLabel != null) item.tax = taxLabel;
+    });
+    widget.onItemSelected?.call();
+    _notifyTotalsChanged();
   }
 
   @override
@@ -4768,6 +5666,7 @@ class _CnItemRowWidgetState extends State<_CnItemRowWidget> {
     _rateFocusNode.dispose();
     _closeHsnOverlay();
     _closeExemptionOverlay();
+    _closeDiscountOverlay();
     _hsnEditController.dispose();
     super.dispose();
   }
@@ -4876,6 +5775,151 @@ class _CnItemRowWidgetState extends State<_CnItemRowWidget> {
   void _saveHsn() {
     setState(() => widget.item.hsnCode = _hsnEditController.text.trim());
     _closeHsnOverlay();
+  }
+
+  /// Percent discounts above 100 are meaningless, so the field clamps rather
+  /// than letting a bad value flow into the totals.
+  void _clampPercentDiscount() {
+    if (!widget.item.discountIsPercent) return;
+    final value = double.tryParse(widget.item.discountController.text) ?? 0;
+    if (value <= 100) return;
+    widget.item.discountController.text = '100';
+    widget.item.discountController.selection = TextSelection.fromPosition(
+      TextPosition(offset: widget.item.discountController.text.length),
+    );
+  }
+
+  /// The `% / ₹` toggle rendered inside the discount field, matching the
+  /// sales order grid.
+  Widget _buildDiscountTypeSelector() {
+    return CompositedTransformTarget(
+      link: _discountLayerLink,
+      child: InkWell(
+        onTap: _toggleDiscountOverlay,
+        borderRadius: const BorderRadius.only(
+          topRight: Radius.circular(4),
+          bottomRight: Radius.circular(4),
+        ),
+        child: SizedBox(
+          width: 48,
+          height: _CreditNoteCreatePageState._tableFieldHeight,
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Text(
+                widget.item.discountIsPercent ? '%' : '₹',
+                style: const TextStyle(
+                  fontSize: 13,
+                  color: AppTheme.textPrimary,
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+              const SizedBox(width: 2),
+              const Icon(
+                Icons.arrow_drop_down,
+                size: 16,
+                color: AppTheme.textPrimary,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _closeDiscountOverlay() {
+    _discountOverlay?.remove();
+    _discountOverlay = null;
+    if (mounted) setState(() {});
+  }
+
+  void _toggleDiscountOverlay() {
+    if (_discountOverlay != null) {
+      _closeDiscountOverlay();
+      return;
+    }
+
+    _discountOverlay = OverlayEntry(
+      builder: (context) => Stack(
+        children: [
+          Positioned.fill(
+            child: GestureDetector(
+              onTap: _closeDiscountOverlay,
+              behavior: HitTestBehavior.opaque,
+              child: const SizedBox.expand(),
+            ),
+          ),
+          CompositedTransformFollower(
+            link: _discountLayerLink,
+            showWhenUnlinked: false,
+            offset: const Offset(-8, 44),
+            child: Material(
+              color: Colors.transparent,
+              child: Container(
+                width: 58,
+                padding: const EdgeInsets.all(4),
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(8),
+                  boxShadow: [
+                    BoxShadow(
+                      color: Colors.black.withValues(alpha: 0.12),
+                      blurRadius: 12,
+                      offset: const Offset(0, 4),
+                    ),
+                  ],
+                  border: Border.all(color: AppTheme.borderLight),
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [true, false].map((isPercent) {
+                    final isSelected =
+                        isPercent == widget.item.discountIsPercent;
+                    return InkWell(
+                      onTap: () {
+                        setState(() {
+                          widget.item.discountIsPercent = isPercent;
+                          _clampPercentDiscount();
+                        });
+                        _notifyTotalsChanged();
+                        _closeDiscountOverlay();
+                      },
+                      borderRadius: BorderRadius.circular(6),
+                      child: Container(
+                        width: double.infinity,
+                        height: 38,
+                        margin: const EdgeInsets.only(bottom: 2),
+                        decoration: BoxDecoration(
+                          color: isSelected
+                              ? AppTheme.primaryBlue
+                              : Colors.transparent,
+                          borderRadius: BorderRadius.circular(6),
+                        ),
+                        alignment: Alignment.center,
+                        child: Text(
+                          isPercent ? '%' : '₹',
+                          style: TextStyle(
+                            color: isSelected
+                                ? Colors.white
+                                : AppTheme.textSecondary,
+                            fontSize: 15,
+                            fontWeight: isSelected
+                                ? FontWeight.w600
+                                : FontWeight.w500,
+                          ),
+                        ),
+                      ),
+                    );
+                  }).toList(),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+    Overlay.of(context).insert(_discountOverlay!);
+    setState(() {});
   }
 
   bool get _isNonTaxable {
@@ -5106,9 +6150,10 @@ class _CnItemRowWidgetState extends State<_CnItemRowWidget> {
   }
 
   String _computeAmount(_CnLineItem item) {
-    final qty = double.tryParse(item.returnQtyController.text) ?? 0;
-    final rate = double.tryParse(item.rateController.text) ?? 0;
-    final discount = double.tryParse(item.discountController.text) ?? 0;
+    const parse = _CreditNoteCreatePageState._parseMoney;
+    final qty = parse(item.returnQtyController.text);
+    final rate = parse(item.rateController.text);
+    final discount = parse(item.discountController.text);
     final gross = qty * rate;
     final discountAmount = item.discountIsPercent
         ? gross * discount / 100
@@ -5120,6 +6165,11 @@ class _CnItemRowWidgetState extends State<_CnItemRowWidget> {
   @override
   Widget build(BuildContext context) {
     final item = widget.item;
+    final itemsLoading = ref.watch(
+      itemsControllerProvider.select(
+        (s) => s.isLoadingList && s.items.isEmpty,
+      ),
+    );
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -5156,19 +6206,27 @@ class _CnItemRowWidgetState extends State<_CnItemRowWidget> {
                         child: item.name.isEmpty
                             ? FormDropdown<String>(
                                 value: null,
-                                items: const [
-                                  'BATCH TARCK ITEM',
-                                  'Item A',
-                                  'Item B',
-                                  'Item C',
-                                  'Item D',
-                                  'Item E',
-                                  'ITEM-5',
-                                  'ITEM-6',
-                                  'ITEM-7',
-                                  'ITEM-8',
-                                ],
-                                hint: 'Type or click to select an item.',
+                                items: _productPool
+                                    .map((p) => p.id!)
+                                    .toList(),
+                                displayStringForValue: (id) =>
+                                    _productById(id)?.productName ?? '',
+                                searchStringForValue: (id) {
+                                  final p = _productById(id);
+                                  if (p == null) return '';
+                                  return [
+                                    p.productName,
+                                    p.sku ?? '',
+                                    p.itemCode,
+                                  ].where((s) => s.isNotEmpty).join(' ');
+                                },
+                                onSearch: _searchProducts,
+                                isLoading: itemsLoading,
+                                hint: itemsLoading
+                                    ? 'Loading items…'
+                                    : (_productPool.isEmpty
+                                          ? 'No items found. Add an item first.'
+                                          : 'Type or click to select an item.'),
                                 height:
                                     _CreditNoteCreatePageState._tableFieldHeight,
                                 hideBorderDefault: true,
@@ -5189,6 +6247,14 @@ class _CnItemRowWidgetState extends State<_CnItemRowWidget> {
                                 },
                                 itemBuilder: (val, isSelected, isHovered) {
                                   final active = isHovered || isSelected;
+                                  final product = _productById(val);
+                                  final sku = product?.sku?.trim() ?? '';
+                                  final rate = product?.sellingPrice;
+                                  final subtitle = [
+                                    if (sku.isNotEmpty) 'SKU: $sku',
+                                    if (rate != null)
+                                      'Rate: ₹${rate.toStringAsFixed(2)}',
+                                  ].join('  •  ');
                                   return Container(
                                     color: active
                                         ? AppTheme.primaryBlue
@@ -5203,7 +6269,7 @@ class _CnItemRowWidgetState extends State<_CnItemRowWidget> {
                                       mainAxisSize: MainAxisSize.min,
                                       children: [
                                         Text(
-                                          val,
+                                          product?.productName ?? '',
                                           style: TextStyle(
                                             fontSize: 13,
                                             fontWeight: FontWeight.w500,
@@ -5212,34 +6278,40 @@ class _CnItemRowWidgetState extends State<_CnItemRowWidget> {
                                                 : AppTheme.textPrimary,
                                           ),
                                         ),
-                                        Text(
-                                          'Rate: ₹200.00',
-                                          style: TextStyle(
-                                            fontSize: 11,
-                                            color: active
-                                                ? Colors.white70
-                                                : AppTheme.textMuted,
+                                        if (subtitle.isNotEmpty)
+                                          Text(
+                                            subtitle,
+                                            style: TextStyle(
+                                              fontSize: 11,
+                                              color: active
+                                                  ? Colors.white70
+                                                  : AppTheme.textMuted,
+                                            ),
                                           ),
-                                        ),
                                       ],
                                     ),
                                   );
                                 },
                                 onChanged: (val) {
-                                  if (val != null) {
-                                    setState(() {
-                                      item.name = val;
-                                      if (val == 'BATCH TARCK ITEM') {
-                                        item.descriptionController.text =
-                                            'sales description demo txt';
-                                        item.costPrice = 95.0;
-                                      } else {
-                                        item.costPrice = 0.0;
-                                      }
-                                    });
-                                    widget.onItemSelected?.call();
-                                    _notifyTotalsChanged();
+                                  if (val == null) return;
+                                  final product = _productById(val);
+                                  if (product == null) return;
+
+                                  final duplicateIndex = widget.allItems
+                                      .indexWhere(
+                                        (line) =>
+                                            !identical(line, item) &&
+                                            line.sourceItem?.id == val,
+                                      );
+                                  if (duplicateIndex != -1) {
+                                    ZerpaiToast.error(
+                                      context,
+                                      "'${product.productName}' is already selected in row ${duplicateIndex + 1}.",
+                                    );
+                                    return;
                                   }
+
+                                  _applyProduct(product);
                                 },
                               )
                             : Column(
@@ -5280,7 +6352,9 @@ class _CnItemRowWidgetState extends State<_CnItemRowWidget> {
                                         iconSize: 16,
                                         onSelected: (val) {
                                           if (val == 'view') {
-                                            widget.onViewItemDetails?.call();
+                                            widget.onViewItemDetails?.call(
+                                              _CnItemTab.details,
+                                            );
                                           }
                                           if (val == 'edit') {
                                             widget.onEditItem?.call();
@@ -5391,14 +6465,21 @@ class _CnItemRowWidgetState extends State<_CnItemRowWidget> {
                   width: _CreditNoteCreatePageState._accountColumnWidth,
                   alignment: Alignment.topLeft,
                   child: FormDropdown<String>(
-                    value: item.account,
-                    items: const [
-                      'Sales',
-                      'Cost of Goods Sold',
-                      'Other Income',
-                    ],
+                    value: (item.account != null && widget.accountOptions.contains(item.account))
+                        ? item.account
+                        : null,
+                    items: widget.accountOptions.isNotEmpty
+                        ? widget.accountOptions
+                        : const [
+                            'Sales',
+                            'Cost of Goods Sold',
+                            'Other Income',
+                          ],
                     hint: 'Select Account',
                     height: _CreditNoteCreatePageState._tableFieldHeight,
+                    // Chart-of-accounts names run long; the menu is widened past
+                    // the column so options are readable without truncation.
+                    menuWidth: 340,
                     hideBorderDefault: true,
                     onChanged: (val) => setState(() => item.account = val),
                   ),
@@ -5569,7 +6650,11 @@ class _CnItemRowWidgetState extends State<_CnItemRowWidget> {
                         ),
                         const SizedBox(height: 4),
                         InkWell(
-                          onTap: () => widget.onViewItemDetails?.call(),
+                          // Opens the side panel straight on its TRANSACTIONS
+                          // tab — that is the whole point of this link.
+                          onTap: () => widget.onViewItemDetails?.call(
+                            _CnItemTab.transactions,
+                          ),
                           child: const Text(
                             'Recent Transactions',
                             style: TextStyle(
@@ -5587,113 +6672,29 @@ class _CnItemRowWidgetState extends State<_CnItemRowWidget> {
                 _CnGridCell(
                   width: _CreditNoteCreatePageState._discountColumnWidth,
                   alignment: Alignment.topRight,
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Expanded(
-                        child: CustomTextField(
-                          controller: item.discountController,
-                          hintText: '0',
-                          height: _CreditNoteCreatePageState._tableFieldHeight,
-                          hideBorderDefault: true,
-                          keyboardType: TextInputType.number,
-                          textAlign: TextAlign.right,
-                          onChanged: (val) {
-                            if (item.discountIsPercent) {
-                              final doubleValue = double.tryParse(val) ?? 0;
-                              if (doubleValue > 100) {
-                                item.discountController.text = '100';
-                                item
-                                    .discountController
-                                    .selection = TextSelection.fromPosition(
-                                  TextPosition(
-                                    offset: item.discountController.text.length,
-                                  ),
-                                );
-                              }
-                            }
-                            setState(() {});
-                            _notifyTotalsChanged();
-                          },
+                  child: CustomTextField(
+                    controller: item.discountController,
+                    hintText: '0',
+                    height: _CreditNoteCreatePageState._tableFieldHeight,
+                    hideBorderDefault: true,
+                    keyboardType: const TextInputType.numberWithOptions(
+                      decimal: true,
+                    ),
+                    contentCase: ContentCase.none,
+                    textAlign: TextAlign.right,
+                    padding: const EdgeInsets.only(left: 12, right: 0),
+                    suffixSeparator: true,
+                    suffixWidget: _buildDiscountTypeSelector(),
+                    onTap: () => item.discountController.selection =
+                        TextSelection(
+                          baseOffset: 0,
+                          extentOffset: item.discountController.text.length,
                         ),
-                      ),
-                      const SizedBox(width: 4),
-                      PopupMenuButton<bool>(
-                        offset: const Offset(0, 4),
-                        constraints: const BoxConstraints(
-                          minWidth: 44,
-                          maxWidth: 44,
-                        ),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(8),
-                          side: const BorderSide(color: AppTheme.borderLight),
-                        ),
-                        color: Colors.white,
-                        elevation: 4,
-                        tooltip: '',
-                        onSelected: (val) {
-                          setState(() {
-                            item.discountIsPercent = val;
-                            if (item.discountIsPercent) {
-                              final doubleValue =
-                                  double.tryParse(
-                                    item.discountController.text,
-                                  ) ??
-                                  0;
-                              if (doubleValue > 100) {
-                                item.discountController.text = '100';
-                              }
-                            }
-                          });
-                          _notifyTotalsChanged();
-                        },
-                        itemBuilder: (context) => [
-                          PopupMenuItem<bool>(
-                            value: true,
-                            padding: EdgeInsets.zero,
-                            height: 40,
-                            child: _CnDiscountTypeOption(
-                              label: '%',
-                              selected: item.discountIsPercent,
-                            ),
-                          ),
-                          PopupMenuItem<bool>(
-                            value: false,
-                            padding: EdgeInsets.zero,
-                            height: 40,
-                            child: _CnDiscountTypeOption(
-                              label: '₹',
-                              selected: !item.discountIsPercent,
-                            ),
-                          ),
-                        ],
-                        child: Container(
-                          height: _CreditNoteCreatePageState._tableFieldHeight,
-                          padding: const EdgeInsets.symmetric(horizontal: 4),
-                          decoration: BoxDecoration(
-                            border: Border.all(color: AppTheme.borderLight),
-                            borderRadius: BorderRadius.circular(4),
-                          ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Text(
-                                item.discountIsPercent ? '%' : '₹',
-                                style: const TextStyle(
-                                  fontSize: 12,
-                                  color: AppTheme.textSecondary,
-                                ),
-                              ),
-                              const Icon(
-                                Icons.keyboard_arrow_down,
-                                size: 14,
-                                color: AppTheme.textSecondary,
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ],
+                    onChanged: (_) {
+                      _clampPercentDiscount();
+                      setState(() {});
+                      _notifyTotalsChanged();
+                    },
                   ),
                 ),
                 // TAX
@@ -5873,11 +6874,33 @@ class _CnItemRowWidgetState extends State<_CnItemRowWidget> {
   }
 }
 
+/// Tab indices for [_CnItemDetailsSidePanel], so callers don't pass bare
+/// integers around.
+abstract final class _CnItemTab {
+  static const int details = 0;
+  static const int stockLocations = 1;
+  static const int transactions = 2;
+}
+
 class _CnItemDetailsSidePanel extends StatefulWidget {
   final _CnLineItem item;
   final VoidCallback onClose;
 
-  const _CnItemDetailsSidePanel({required this.item, required this.onClose});
+  /// Tab to select when the panel opens. "Recent Transactions" opens straight
+  /// on [_CnItemTab.transactions]; everything else lands on the details tab.
+  final int initialTab;
+
+  /// Bumped by the parent on every open request. Without it, re-opening on the
+  /// same tab the user has since navigated away from would not re-select it —
+  /// the State survives, so `initialTab` alone would look unchanged.
+  final int openRequest;
+
+  const _CnItemDetailsSidePanel({
+    required this.item,
+    required this.onClose,
+    this.initialTab = _CnItemTab.details,
+    this.openRequest = 0,
+  });
 
   @override
   State<_CnItemDetailsSidePanel> createState() =>
@@ -5885,7 +6908,16 @@ class _CnItemDetailsSidePanel extends StatefulWidget {
 }
 
 class _CnItemDetailsSidePanelState extends State<_CnItemDetailsSidePanel> {
-  int _tab = 0;
+  late int _tab = widget.initialTab;
+
+  @override
+  void didUpdateWidget(covariant _CnItemDetailsSidePanel oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.openRequest != oldWidget.openRequest) {
+      setState(() => _tab = widget.initialTab);
+    }
+  }
+
   bool _otherDetailsExpanded = false;
   String _stockView = 'Physical Stock';
   bool _stockDropdownOpen = false;
@@ -6023,18 +7055,21 @@ class _CnItemDetailsSidePanelState extends State<_CnItemDetailsSidePanel> {
               children: [
                 _PanelTabButton(
                   label: 'ITEM DETAILS',
-                  selected: _tab == 0,
-                  onTap: () => setState(() => _tab = 0),
+                  selected: _tab == _CnItemTab.details,
+                  onTap: () =>
+                      setState(() => _tab = _CnItemTab.details),
                 ),
                 _PanelTabButton(
                   label: 'STOCK LOCATIONS',
-                  selected: _tab == 1,
-                  onTap: () => setState(() => _tab = 1),
+                  selected: _tab == _CnItemTab.stockLocations,
+                  onTap: () =>
+                      setState(() => _tab = _CnItemTab.stockLocations),
                 ),
                 _PanelTabButton(
                   label: 'TRANSACTIONS',
-                  selected: _tab == 2,
-                  onTap: () => setState(() => _tab = 2),
+                  selected: _tab == _CnItemTab.transactions,
+                  onTap: () =>
+                      setState(() => _tab = _CnItemTab.transactions),
                 ),
               ],
             ),
@@ -6043,9 +7078,9 @@ class _CnItemDetailsSidePanelState extends State<_CnItemDetailsSidePanel> {
           Expanded(
             child: SingleChildScrollView(
               padding: const EdgeInsets.all(20),
-              child: _tab == 0
+              child: _tab == _CnItemTab.details
                   ? _buildItemDetailsTab()
-                  : _tab == 1
+                  : _tab == _CnItemTab.stockLocations
                   ? _buildStockLocationsTab()
                   : _buildTransactionsTab(),
             ),
@@ -6553,526 +7588,6 @@ class _CnItemDetailsSidePanelState extends State<_CnItemDetailsSidePanel> {
             ),
           ),
       ],
-    );
-  }
-}
-
-class _CnCustomerDetailsSidePanel extends StatefulWidget {
-  final String customerName;
-  final VoidCallback onClose;
-
-  const _CnCustomerDetailsSidePanel({
-    required this.customerName,
-    required this.onClose,
-  });
-
-  @override
-  State<_CnCustomerDetailsSidePanel> createState() =>
-      _CnCustomerDetailsSidePanelState();
-}
-
-class _CnCustomerDetailsSidePanelState
-    extends State<_CnCustomerDetailsSidePanel> {
-  int _tab = 0;
-  bool _showContactPersons = false;
-  bool _showAddress = false;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      decoration: BoxDecoration(
-        color: AppTheme.backgroundColor,
-        border: const Border(left: BorderSide(color: AppTheme.borderLight)),
-        boxShadow: [
-          BoxShadow(
-            color: AppTheme.textPrimary.withValues(alpha: 0.12),
-            blurRadius: 14,
-            offset: const Offset(-4, 0),
-          ),
-        ],
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(20, 16, 16, 16),
-            child: Row(
-              children: [
-                Container(
-                  width: 46,
-                  height: 46,
-                  alignment: Alignment.center,
-                  decoration: BoxDecoration(
-                    color: AppTheme.bgDisabled,
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: Text(
-                    widget.customerName.isEmpty
-                        ? '?'
-                        : widget.customerName[0].toUpperCase(),
-                    style: const TextStyle(
-                      fontSize: 18,
-                      fontWeight: FontWeight.w600,
-                      color: AppTheme.textMuted,
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 14),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const Text(
-                        'Customer',
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: AppTheme.textSecondary,
-                        ),
-                      ),
-                      const SizedBox(height: 3),
-                      Row(
-                        children: [
-                          Flexible(
-                            child: Text(
-                              widget.customerName,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                fontSize: 18,
-                                fontWeight: FontWeight.w700,
-                                color: AppTheme.textPrimary,
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 6),
-                          Container(
-                            width: 24,
-                            height: 24,
-                            decoration: BoxDecoration(
-                              border: Border.all(color: AppTheme.primaryBlue),
-                              borderRadius: BorderRadius.circular(4),
-                            ),
-                            child: const Icon(
-                              LucideIcons.externalLink,
-                              size: 14,
-                              color: AppTheme.primaryBlue,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ],
-                  ),
-                ),
-                InkWell(
-                  onTap: widget.onClose,
-                  borderRadius: BorderRadius.circular(4),
-                  child: const Padding(
-                    padding: EdgeInsets.all(6),
-                    child: Icon(
-                      LucideIcons.x,
-                      size: 20,
-                      color: AppTheme.errorRed,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          Container(
-            decoration: const BoxDecoration(
-              border: Border(
-                top: BorderSide(color: AppTheme.borderLight),
-                bottom: BorderSide(color: AppTheme.borderLight),
-              ),
-            ),
-            child: Row(
-              children: [
-                _PanelTabButton(
-                  label: 'Details',
-                  selected: _tab == 0,
-                  onTap: () => setState(() => _tab = 0),
-                ),
-                _PanelTabButton(
-                  label: 'Activity Log',
-                  selected: _tab == 1,
-                  onTap: () => setState(() => _tab = 1),
-                ),
-              ],
-            ),
-          ),
-          Expanded(
-            child: _tab == 0
-                ? SingleChildScrollView(
-                    padding: const EdgeInsets.all(20),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        const _CnCustomerSummaryCards(),
-                        const SizedBox(height: 18),
-                        _CnCustomerContactCard(
-                          customerName: widget.customerName,
-                        ),
-                        const SizedBox(height: 16),
-                        _CnCustomerPanelActionTile(
-                          label: 'Contact Persons',
-                          count: 1,
-                          expanded: _showContactPersons,
-                          onTap: () => setState(
-                            () => _showContactPersons = !_showContactPersons,
-                          ),
-                        ),
-                        if (_showContactPersons) ...[
-                          const SizedBox(height: 8),
-                          _CnContactPersonsDropdown(
-                            customerName: widget.customerName,
-                          ),
-                        ],
-                        const SizedBox(height: 10),
-                        _CnCustomerPanelActionTile(
-                          label: 'Address',
-                          expanded: _showAddress,
-                          onTap: () =>
-                              setState(() => _showAddress = !_showAddress),
-                        ),
-                        if (_showAddress) ...[
-                          const SizedBox(height: 8),
-                          _CnCustomerAddressDropdown(
-                            customerName: widget.customerName,
-                          ),
-                        ],
-                      ],
-                    ),
-                  )
-                : const Center(
-                    child: Text(
-                      'No activity log available.',
-                      style: TextStyle(
-                        fontSize: 13,
-                        color: AppTheme.textSecondary,
-                      ),
-                    ),
-                  ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _CnCustomerSummaryCards extends StatelessWidget {
-  const _CnCustomerSummaryCards();
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      decoration: BoxDecoration(
-        border: Border.all(color: AppTheme.borderLight),
-        borderRadius: BorderRadius.circular(8),
-      ),
-      child: IntrinsicHeight(
-        child: Row(
-          children: const [
-            Expanded(
-              child: _CnCustomerMetricCard(
-                icon: LucideIcons.alertTriangle,
-                iconColor: AppTheme.warningOrange,
-                label: 'Outstanding Receivables',
-                value: '₹0.00',
-              ),
-            ),
-            VerticalDivider(width: 1, color: AppTheme.borderLight),
-            Expanded(
-              child: _CnCustomerMetricCard(
-                icon: LucideIcons.badgeDollarSign,
-                iconColor: AppTheme.successGreen,
-                label: 'Unused Credits',
-                value: '₹0.00',
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _CnCustomerMetricCard extends StatelessWidget {
-  final IconData icon;
-  final Color iconColor;
-  final String label;
-  final String value;
-
-  const _CnCustomerMetricCard({
-    required this.icon,
-    required this.iconColor,
-    required this.label,
-    required this.value,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 18),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(icon, size: 20, color: iconColor),
-          const SizedBox(height: 12),
-          Text(
-            label,
-            textAlign: TextAlign.center,
-            style: const TextStyle(fontSize: 13, color: AppTheme.textSecondary),
-          ),
-          const SizedBox(height: 10),
-          Text(
-            value,
-            style: const TextStyle(
-              fontSize: 20,
-              fontWeight: FontWeight.w700,
-              color: AppTheme.textPrimary,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _CnCustomerContactCard extends StatelessWidget {
-  final String customerName;
-
-  const _CnCustomerContactCard({required this.customerName});
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      decoration: BoxDecoration(
-        color: AppTheme.backgroundColor,
-        border: Border.all(color: AppTheme.borderLight),
-        borderRadius: BorderRadius.circular(8),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          const Padding(
-            padding: EdgeInsets.all(16),
-            child: Text(
-              'Contact Details',
-              style: TextStyle(
-                fontSize: 16,
-                fontWeight: FontWeight.w700,
-                color: AppTheme.textPrimary,
-              ),
-            ),
-          ),
-          const Divider(height: 1, color: AppTheme.borderLight),
-          Padding(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              children: [
-                const _PanelDetailRow(
-                  label: 'Customer Type',
-                  value: 'Individual',
-                ),
-                const SizedBox(height: 14),
-                const _PanelDetailRow(label: 'Currency', value: 'INR'),
-                const SizedBox(height: 14),
-                const _PanelDetailRow(label: 'Credit Limit', value: '₹0.00'),
-                const SizedBox(height: 14),
-                const _PanelDetailRow(label: 'Payment Terms', value: 'Net 360'),
-                const SizedBox(height: 14),
-                const _PanelDetailRow(
-                  label: 'Portal Status',
-                  value: 'Disabled',
-                ),
-                const SizedBox(height: 14),
-                const _PanelDetailRow(
-                  label: 'Customer Language',
-                  value: 'English',
-                ),
-                const SizedBox(height: 14),
-                const _PanelDetailRow(label: 'Price List', value: 'Pricelist'),
-                const SizedBox(height: 14),
-                const _PanelDetailRow(
-                  label: 'GST Treatment',
-                  value: 'Unregistered Business',
-                ),
-                const SizedBox(height: 14),
-                const _PanelDetailRow(
-                  label: 'Place of Supply',
-                  value: 'Kerala',
-                ),
-                const SizedBox(height: 14),
-                const _PanelDetailRow(
-                  label: 'Tax Preference',
-                  value: 'Taxable',
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _CnCustomerPanelActionTile extends StatelessWidget {
-  final String label;
-  final int? count;
-  final bool expanded;
-  final VoidCallback onTap;
-
-  const _CnCustomerPanelActionTile({
-    required this.label,
-    this.count,
-    this.expanded = false,
-    required this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(8),
-      child: Container(
-        height: 52,
-        padding: const EdgeInsets.symmetric(horizontal: 14),
-        decoration: BoxDecoration(
-          color: AppTheme.backgroundColor,
-          border: Border.all(color: AppTheme.borderLight),
-          borderRadius: BorderRadius.circular(8),
-        ),
-        child: Row(
-          children: [
-            Text(
-              label,
-              style: const TextStyle(
-                fontSize: 14,
-                fontWeight: FontWeight.w500,
-                color: AppTheme.textPrimary,
-              ),
-            ),
-            if (count != null) ...[
-              const SizedBox(width: 8),
-              Container(
-                width: 20,
-                height: 20,
-                alignment: Alignment.center,
-                decoration: BoxDecoration(
-                  color: AppTheme.textMuted,
-                  borderRadius: BorderRadius.circular(6),
-                ),
-                child: Text(
-                  '$count',
-                  style: const TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w700,
-                    color: AppTheme.backgroundColor,
-                  ),
-                ),
-              ),
-            ],
-            const Spacer(),
-            Icon(
-              expanded ? LucideIcons.chevronUp : LucideIcons.chevronDown,
-              size: 18,
-              color: AppTheme.textSecondary,
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _CnContactPersonsDropdown extends StatelessWidget {
-  final String customerName;
-
-  const _CnContactPersonsDropdown({required this.customerName});
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: AppTheme.backgroundColor,
-        border: Border.all(color: AppTheme.borderLight),
-        borderRadius: BorderRadius.circular(8),
-      ),
-      child: Column(
-        children: [
-          _PanelDetailRow(label: 'Name', value: customerName),
-          const SizedBox(height: 10),
-          const _PanelDetailRow(label: 'Phone', value: '+91-9895357101'),
-          const SizedBox(height: 10),
-          const _PanelDetailRow(label: 'Email', value: '-'),
-        ],
-      ),
-    );
-  }
-}
-
-class _CnCustomerAddressDropdown extends StatelessWidget {
-  final String customerName;
-
-  const _CnCustomerAddressDropdown({required this.customerName});
-
-  Widget _buildAddressBlock(String title, List<String> lines) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          title,
-          style: const TextStyle(
-            fontSize: 11,
-            fontWeight: FontWeight.w700,
-            color: AppTheme.textSecondary,
-            letterSpacing: 0.5,
-          ),
-        ),
-        const SizedBox(height: 8),
-        Text(
-          customerName,
-          style: const TextStyle(
-            fontSize: 13,
-            fontWeight: FontWeight.w600,
-            color: AppTheme.textPrimary,
-          ),
-        ),
-        const SizedBox(height: 4),
-        ...lines.map(
-          (line) => Padding(
-            padding: const EdgeInsets.only(bottom: 3),
-            child: Text(
-              line,
-              style: const TextStyle(
-                fontSize: 12,
-                color: AppTheme.textSecondary,
-              ),
-            ),
-          ),
-        ),
-      ],
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: AppTheme.backgroundColor,
-        border: Border.all(color: AppTheme.borderLight),
-        borderRadius: BorderRadius.circular(8),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          _buildAddressBlock('BILLING ADDRESS', _cnBillingAddressLines),
-          const Divider(height: 24, color: AppTheme.borderLight),
-          _buildAddressBlock('SHIPPING ADDRESS', _cnShippingAddressLines),
-        ],
-      ),
     );
   }
 }
@@ -7683,6 +8198,152 @@ class _RmaPreferencesDialogState extends State<_RmaPreferencesDialog> {
   }
 }
 
+/// Placeholder shown while an existing credit note is being fetched for edit.
+/// Mirrors the real form: grey header band of label/field rows, the numbering
+/// block, then the line-items grid and totals.
+class _CreditNoteFormSkeleton extends StatelessWidget {
+  const _CreditNoteFormSkeleton();
+
+  Widget _fieldRow({double labelWidth = 110, double fieldWidth = 330}) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 8),
+      child: Row(
+        children: [
+          Skeleton(width: labelWidth, height: 13),
+          const SizedBox(width: 24),
+          Skeleton(width: fieldWidth, height: 36, borderRadius: 4),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return MaxWidthContainer(
+      maxWidth: _CreditNoteCreatePageState._rowMaxWidth,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const SizedBox(height: 24),
+          // Header band — grey, matching _HeaderBackgroundBand.
+          Container(
+            color: AppTheme.bgDisabled,
+            padding: const EdgeInsets.symmetric(vertical: 16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                _fieldRow(fieldWidth: 490),
+                // Billing / shipping address blocks.
+                Padding(
+                  padding: const EdgeInsets.only(left: 134, top: 8, bottom: 8),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      for (var block = 0; block < 2; block++) ...[
+                        Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: const [
+                            Skeleton(width: 110, height: 11),
+                            SizedBox(height: 10),
+                            Skeleton(width: 200, height: 12),
+                            SizedBox(height: 6),
+                            Skeleton(width: 160, height: 11),
+                            SizedBox(height: 6),
+                            Skeleton(width: 140, height: 11),
+                            SizedBox(height: 6),
+                            Skeleton(width: 170, height: 11),
+                          ],
+                        ),
+                        const SizedBox(width: 60),
+                      ],
+                    ],
+                  ),
+                ),
+                _fieldRow(),
+                _fieldRow(),
+                _fieldRow(),
+              ],
+            ),
+          ),
+          const SizedBox(height: 24),
+          // Numbering block.
+          _fieldRow(fieldWidth: 490),
+          _fieldRow(),
+          _fieldRow(),
+          const SizedBox(height: 32),
+          // Line items grid.
+          Container(
+            height: 40,
+            color: AppTheme.bgLight,
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            child: Row(
+              children: const [
+                Expanded(flex: 4, child: Skeleton(height: 12)),
+                SizedBox(width: 16),
+                Expanded(flex: 2, child: Skeleton(height: 12)),
+                SizedBox(width: 16),
+                Expanded(child: Skeleton(height: 12)),
+                SizedBox(width: 16),
+                Expanded(child: Skeleton(height: 12)),
+                SizedBox(width: 16),
+                Expanded(flex: 2, child: Skeleton(height: 12)),
+              ],
+            ),
+          ),
+          ...List.generate(
+            3,
+            (_) => Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 16),
+              decoration: const BoxDecoration(
+                border: Border(
+                  bottom: BorderSide(color: AppTheme.borderLight),
+                ),
+              ),
+              child: Row(
+                children: const [
+                  Expanded(flex: 4, child: Skeleton(height: 13)),
+                  SizedBox(width: 16),
+                  Expanded(flex: 2, child: Skeleton(height: 13)),
+                  SizedBox(width: 16),
+                  Expanded(child: Skeleton(height: 13)),
+                  SizedBox(width: 16),
+                  Expanded(child: Skeleton(height: 13)),
+                  SizedBox(width: 16),
+                  Expanded(flex: 2, child: Skeleton(height: 13)),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 24),
+          // Totals block, right aligned.
+          Align(
+            alignment: Alignment.centerRight,
+            child: SizedBox(
+              width: 320,
+              child: Column(
+                children: [
+                  for (var row = 0; row < 4; row++)
+                    const Padding(
+                      padding: EdgeInsets.symmetric(vertical: 9),
+                      child: Row(
+                        children: [
+                          Skeleton(width: 90, height: 13),
+                          Spacer(),
+                          Skeleton(width: 70, height: 13),
+                        ],
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 60),
+        ],
+      ),
+    );
+  }
+}
+
 class MaxWidthContainer extends StatelessWidget {
   final double maxWidth;
   final Widget child;
@@ -7717,9 +8378,11 @@ class _HeaderBackgroundBand extends StatelessWidget {
 
     return LayoutBuilder(
       builder: (context, constraints) {
-        final bodyWidth = screenWidth - (horizontalPadding * 2);
+        // Window-derived width: overshoots by the sidebar, which is fine for a
+        // background fill that only needs to be *at least* wide enough.
+        final windowBodyWidth = screenWidth - (horizontalPadding * 2);
         final rightBleed =
-            (bodyWidth - constraints.maxWidth + horizontalPadding)
+            (windowBodyWidth - constraints.maxWidth + horizontalPadding)
                 .clamp(0.0, double.infinity)
                 .toDouble();
 
@@ -8532,16 +9195,6 @@ const List<String> _cnBillingAddressLines = [
   'Kerala 679322',
   'India',
   'Phone: +91-9895357101',
-];
-
-const List<String> _cnShippingAddressLines = [
-  'malayanakath(h)',
-  'vengoor',
-  'PERINTHALMANNA',
-  'perinthalmanna',
-  'kerala 679322',
-  'India',
-  'Phone: +91-08606259910',
 ];
 
 class _CnCustomerAddressPanel extends StatefulWidget {
@@ -10511,41 +11164,6 @@ class _CnAddressEditDialogState extends State<_CnAddressEditDialog> {
 }
 
 // ──────────────────────────────────────────────────────────────────────────────
-
-class _CnDiscountTypeOption extends StatelessWidget {
-  final String label;
-  final bool selected;
-
-  const _CnDiscountTypeOption({required this.label, required this.selected});
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 3),
-      child: Container(
-        width: 36,
-        height: 34,
-        decoration: BoxDecoration(
-          color: selected ? AppTheme.primaryBlue : Colors.white,
-          borderRadius: BorderRadius.circular(6),
-          border: Border.all(
-            color: selected ? AppTheme.primaryBlueDark : Colors.transparent,
-            width: 2,
-          ),
-        ),
-        alignment: Alignment.center,
-        child: Text(
-          label,
-          style: TextStyle(
-            fontSize: 13,
-            fontWeight: FontWeight.w500,
-            color: selected ? Colors.white : AppTheme.textSecondary,
-          ),
-        ),
-      ),
-    );
-  }
-}
 
 class _CnCostPriceButton extends StatefulWidget {
   final _CnLineItem item;

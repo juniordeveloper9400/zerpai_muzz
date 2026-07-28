@@ -135,12 +135,33 @@ class _PurchaseReturnsReportPageState
       _columns.where((c) => c.isVisible).toList()
         ..sort((a, b) => a.orderIndex.compareTo(b.orderIndex));
 
-  double get _tableWidth {
-    final colSum = _visibleColumns.fold(
-      0.0,
-      (sum, c) => sum + (_colWidths[c.id] ?? 120),
-    );
-    return colSum + 92; // 16(pad) + 28(icon) + 32(checkbox) + 16(pad)
+  /// Row chrome outside the columns: 16(pad) + 28(icon) + 32(checkbox) + 16(pad).
+  static const double _kRowChrome = 92;
+
+  /// Column widths grown to fill [available], so the table spans the viewport
+  /// instead of bunching to the left with dead space beside it.
+  ///
+  /// Surplus is shared out in proportion to each column's own width, so a
+  /// column the user widened stays proportionally wider. When the viewport is
+  /// too narrow the declared widths are returned untouched and the table
+  /// scrolls horizontally as before.
+  Map<String, double> _stretchedColWidths(
+    List<ColumnConfig> cols,
+    double available,
+  ) {
+    final base = <String, double>{
+      for (final c in cols) c.id: _colWidths[c.id] ?? 120,
+    };
+    final baseSum = base.values.fold(0.0, (a, b) => a + b);
+    if (baseSum <= 0) return base;
+
+    final surplus = available - (baseSum + _kRowChrome);
+    if (surplus <= 0) return base;
+
+    return {
+      for (final entry in base.entries)
+        entry.key: entry.value + surplus * (entry.value / baseSum),
+    };
   }
 
   void _onColumnResize(String id, double delta) {
@@ -802,18 +823,20 @@ class _PurchaseReturnsReportPageState
 
   Widget _buildFullTable(List<_PrListRow> rows) {
     final visibleCols = _visibleColumns;
-    final tWidth = _tableWidth;
-    return Scrollbar(
-      controller: _hScrollController,
-      thumbVisibility: true,
-      trackVisibility: true,
-      child: SingleChildScrollView(
+    return LayoutBuilder(builder: (context, constraints) {
+      // Measure the space actually handed to the table. MediaQuery would report
+      // the whole window, including the sidebar and any open detail panel.
+      final available = constraints.maxWidth;
+      final colWidths = _stretchedColWidths(visibleCols, available);
+      final tWidth = colWidths.values.fold(0.0, (a, b) => a + b) + _kRowChrome;
+
+      return Scrollbar(
         controller: _hScrollController,
-        scrollDirection: Axis.horizontal,
-        child: ConstrainedBox(
-          constraints: BoxConstraints(
-            minWidth: MediaQuery.of(context).size.width,
-          ),
+        thumbVisibility: true,
+        trackVisibility: true,
+        child: SingleChildScrollView(
+          controller: _hScrollController,
+          scrollDirection: Axis.horizontal,
           child: SizedBox(
             width: tWidth,
             child: Column(
@@ -823,7 +846,7 @@ class _PurchaseReturnsReportPageState
                   link: _columnMenuLink,
                   child: _PrTableHeader(
                     columns: visibleCols,
-                    colWidths: _colWidths,
+                    colWidths: colWidths,
                     columnMenuOpen: _columnMenuOpen,
                     onColumnMenuTap: () =>
                         setState(() => _columnMenuOpen = !_columnMenuOpen),
@@ -861,7 +884,7 @@ class _PurchaseReturnsReportPageState
                           row: row,
                           fmt: _fmt,
                           columns: visibleCols,
-                          colWidths: _colWidths,
+                          colWidths: colWidths,
                           textMode: _textMode,
                           checked: _selectedIndices.contains(index),
                           hasSelection: _selectedIndices.isNotEmpty,
@@ -889,8 +912,8 @@ class _PurchaseReturnsReportPageState
             ),
           ),
         ),
-      ),
-    );
+      );
+    });
   }
 
   // ── Split view ───────────────────────────────────────────────────────────────

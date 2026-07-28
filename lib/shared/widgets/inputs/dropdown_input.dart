@@ -758,7 +758,10 @@ class _FormDropdownState<T> extends State<FormDropdown<T>> {
                                   splashColor: Colors.transparent,
                                   highlightColor: Colors.transparent,
                                   child: Container(
-                                    color: itemBg,
+                                    decoration: BoxDecoration(
+                                      color: itemBg,
+                                      borderRadius: AppTheme.hoverRadius,
+                                    ),
                                     child: widget.itemBuilder!(
                                       item,
                                       isSelected,
@@ -838,7 +841,10 @@ class _FormDropdownState<T> extends State<FormDropdown<T>> {
                                   splashColor: Colors.transparent,
                                   highlightColor: Colors.transparent,
                                   child: Container(
-                                    color: itemBg,
+                                    decoration: BoxDecoration(
+                                      color: itemBg,
+                                      borderRadius: AppTheme.hoverRadius,
+                                    ),
                                     child: rowChild,
                                   ),
                                 ),
@@ -983,70 +989,83 @@ class _FormDropdownState<T> extends State<FormDropdown<T>> {
       );
     }
 
-    return Wrap(
-      spacing: 6,
-      runSpacing: 6,
-      children: widget.selectedValues.map((item) {
-        final String label = widget.displayStringForValue != null
-            ? widget.displayStringForValue!(item)
-            : item.toString();
-        final bool canRemove =
-            widget.isSelectedValueRemovable?.call(item) ?? true;
-        final bool isHovered = _hoveredSelectedChips.contains(item);
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        // Per-chip chrome ≈ horizontal padding (16) + gap before close (4)
+        // + close icon (14) + right margin (4) = 38px. Cap the label width to
+        // the field's available width so a single chip can never exceed the
+        // field and overflow horizontally in narrow filter fields.
+        final double available =
+            constraints.maxWidth.isFinite ? constraints.maxWidth : 140.0;
+        final double chipMaxTextWidth =
+            (available - 38).clamp(24.0, 140.0).toDouble();
 
-        return MouseRegion(
-          onEnter: (_) => setState(() => _hoveredSelectedChips.add(item)),
-          onExit: (_) => setState(() => _hoveredSelectedChips.remove(item)),
-          child: Container(
-            margin: const EdgeInsets.only(right: 4),
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-            decoration: BoxDecoration(
-              color: isHovered ? Colors.white : AppTheme.bgDisabled,
-              borderRadius: BorderRadius.circular(4),
-              border: isHovered
-                  ? Border.all(color: AppTheme.borderColor)
-                  : null,
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 140),
-                  child: Text(
-                    label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      fontSize: 12,
-                      color: AppTheme.textPrimary,
-                    ),
-                  ),
+        return Wrap(
+          spacing: 6,
+          runSpacing: 6,
+          children: widget.selectedValues.map((item) {
+            final String label = widget.displayStringForValue != null
+                ? widget.displayStringForValue!(item)
+                : item.toString();
+            final bool canRemove =
+                widget.isSelectedValueRemovable?.call(item) ?? true;
+            final bool isHovered = _hoveredSelectedChips.contains(item);
+
+            return MouseRegion(
+              onEnter: (_) => setState(() => _hoveredSelectedChips.add(item)),
+              onExit: (_) => setState(() => _hoveredSelectedChips.remove(item)),
+              child: Container(
+                margin: const EdgeInsets.only(right: 4),
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                decoration: BoxDecoration(
+                  color: isHovered ? Colors.white : AppTheme.bgDisabled,
+                  borderRadius: BorderRadius.circular(4),
+                  border: isHovered
+                      ? Border.all(color: AppTheme.borderColor)
+                      : null,
                 ),
-                if (canRemove) ...[
-                  const SizedBox(width: 4),
-                  GestureDetector(
-                    onTap: widget.enabled
-                        ? () {
-                            final List<T> nextValues = List<T>.from(
-                              widget.selectedValues,
-                            )..remove(item);
-                            widget.onSelectedValuesChanged?.call(nextValues);
-                          }
-                        : null,
-                    child: Icon(
-                      Icons.close,
-                      size: 14,
-                      color: isHovered
-                          ? AppTheme.errorRed
-                          : AppTheme.textSecondary,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    ConstrainedBox(
+                      constraints: BoxConstraints(maxWidth: chipMaxTextWidth),
+                      child: Text(
+                        label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 12,
+                          color: AppTheme.textPrimary,
+                        ),
+                      ),
                     ),
-                  ),
-                ],
-              ],
-            ),
-          ),
+                    if (canRemove) ...[
+                      const SizedBox(width: 4),
+                      GestureDetector(
+                        onTap: widget.enabled
+                            ? () {
+                                final List<T> nextValues = List<T>.from(
+                                  widget.selectedValues,
+                                )..remove(item);
+                                widget.onSelectedValuesChanged?.call(nextValues);
+                              }
+                            : null,
+                        child: Icon(
+                          Icons.close,
+                          size: 14,
+                          color: isHovered
+                              ? AppTheme.errorRed
+                              : AppTheme.textSecondary,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            );
+          }).toList(),
         );
-      }).toList(),
+      },
     );
   }
 

@@ -97,6 +97,7 @@ class _SalesCustomerCreateScreenState
 
   bool get _isEditMode =>
       widget.initialCustomer != null || widget.customerId != null;
+  bool get _isEmbedded => !widget.showLayout;
   String? get _editingCustomerId =>
       widget.customerId ?? widget.initialCustomer?.id;
   String get _draftKey =>
@@ -214,6 +215,16 @@ class _SalesCustomerCreateScreenState
     }
 
     _draftCache[_draftKey] = _createDraft();
+
+    // Embedded in another page's overlay (e.g. the "+ New Customer" panel on a
+    // challan/order/invoice form): this screen does not own the route, so tabs
+    // switch in place instead of navigating to the standalone customer page.
+    if (_isEmbedded) {
+      if (mounted) {
+        setState(() {});
+      }
+      return;
+    }
 
     final tab = _tabKeys[_tabController.index];
     final routeName = _isEditMode

@@ -43,7 +43,11 @@ class SalesReturnRepositoryImpl implements SalesReturnRepository {
         stackTrace: st,
         module: 'sales_return',
       );
-      return [];
+      // Rethrow rather than returning an empty list. Swallowing the error made
+      // an auth/network failure render as "no returns", which is
+      // indistinguishable from an empty table — the report's own error state
+      // could never fire.
+      rethrow;
     }
   }
 
@@ -78,6 +82,35 @@ class SalesReturnRepositoryImpl implements SalesReturnRepository {
     } catch (e, st) {
       AppLogger.error(
         'Failed to create sales return',
+        error: e,
+        stackTrace: st,
+        module: 'sales_return',
+      );
+      rethrow;
+    }
+  }
+
+  @override
+  Future<SalesReturn> updateSalesReturn(
+    String id,
+    CreateSalesReturnPayload payload,
+  ) async {
+    try {
+      // PUT replaces the header and the full line set server-side.
+      final response = await _apiClient.put(
+        '${ApiEndpoints.salesReturns}/$id',
+        data: payload.toJson(),
+      );
+      final data = response.data;
+      final json = data is Map<String, dynamic>
+          ? (data['data'] is Map<String, dynamic>
+              ? data['data'] as Map<String, dynamic>
+              : data)
+          : <String, dynamic>{};
+      return SalesReturn.fromJson(json);
+    } catch (e, st) {
+      AppLogger.error(
+        'Failed to update sales return',
         error: e,
         stackTrace: st,
         module: 'sales_return',
@@ -140,6 +173,21 @@ class SalesReturnRepositoryImpl implements SalesReturnRepository {
     } catch (e, st) {
       AppLogger.error(
         'Failed to delete sales return receive',
+        error: e,
+        stackTrace: st,
+        module: 'sales_return',
+      );
+      rethrow;
+    }
+  }
+
+  @override
+  Future<void> deleteSalesReturn(String id) async {
+    try {
+      await _apiClient.delete(ApiEndpoints.salesReturnById(id));
+    } catch (e, st) {
+      AppLogger.error(
+        'Failed to delete sales return',
         error: e,
         stackTrace: st,
         module: 'sales_return',

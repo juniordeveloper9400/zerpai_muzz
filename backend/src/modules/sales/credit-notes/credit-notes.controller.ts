@@ -1,4 +1,13 @@
-import { Body, Controller, Get, Param, Post, Query } from "@nestjs/common";
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  Param,
+  Post,
+  Put,
+  Query,
+} from "@nestjs/common";
 import { Tenant } from "../../../common/decorators/tenant.decorator";
 import { TenantContext } from "../../../common/middleware/tenant.middleware";
 import { CreditNotesService } from "./credit-notes.service";
@@ -38,5 +47,19 @@ export class CreditNotesController {
   @Get(":id")
   async findOne(@Param("id") id: string, @Tenant() tenant: TenantContext) {
     return this.creditNotesService.findOne(id, tenant);
+  }
+
+  @Put(":id")
+  async update(
+    @Param("id") id: string,
+    @Body() dto: CreateCreditNoteDto,
+    @Tenant() tenant: TenantContext,
+  ) {
+    return this.creditNotesService.update(id, dto, tenant);
+  }
+
+  @Delete(":id")
+  async remove(@Param("id") id: string, @Tenant() tenant: TenantContext) {
+    return this.creditNotesService.remove(id, tenant);
   }
 }

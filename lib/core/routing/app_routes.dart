@@ -155,16 +155,21 @@ class AppRoutes {
   // Sales — Returns
   static const String salesReturns = '/sales/returns';
   static const String salesReturnsOverview = salesReturns;
+  static const String salesReturnsReport = '/sales/returns/report';
   static const String salesReturnsCreate = '/sales/returns/create';
   static const String salesReturnsDetail = '/sales/returns/:id';
 
   // Sales — Credit Notes
   static const String salesCreditNotes = '/sales/credit-notes';
+  static const String salesCreditNotesOverview = salesCreditNotes;
+  static const String salesCreditNotesReport = '/sales/credit-notes/report';
   static const String salesCreditNotesCreate = '/sales/credit-notes/create';
   static const String salesCreditNotesEdit = '/sales/credit-notes/edit/:id';
   static const String salesCreditNotesDetail = '/sales/credit-notes/:id';
   // Compatibility aliases used by imported modules
   static const String creditNotes = salesCreditNotes;
+  static const String creditNotesOverview = salesCreditNotesOverview;
+  static const String creditNotesReport = salesCreditNotesReport;
   static const String creditNotesCreate = salesCreditNotesCreate;
   static const String creditNotesEdit = salesCreditNotesEdit;
 
@@ -311,6 +316,7 @@ class AppRoutes {
   // Purchases - Vendor Credits
   static const String vendorCredits = '/purchases/vendor-credits';
   static const String vendorCreditsCreate = '/purchases/vendor-credits/create';
+  static const String vendorCreditDetail = '/purchases/vendor-credits/detail';
 
   // Reports
   static const String reports = '/reports';

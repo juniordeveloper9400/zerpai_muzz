@@ -7,207 +7,9 @@ import 'package:zerpai_erp/core/models/org_settings_model.dart';
 import 'package:zerpai_erp/core/providers/org_settings_provider.dart';
 import 'package:zerpai_erp/core/theme/app_theme.dart';
 import 'package:zerpai_erp/core/routing/app_routes.dart';
+import 'package:zerpai_erp/modules/purchases/vendor_credits/models/vendor_credit_models.dart';
+import 'package:zerpai_erp/modules/purchases/vendor_credits/providers/vendor_credits_providers.dart';
 import 'package:zerpai_erp/shared/widgets/zerpai_layout.dart';
-
-// ── Models & State ───────────────────────────────────────────────────────────
-
-class VendorCreditDetail {
-  final String id;
-  final String creditNoteNumber;
-  final String referenceNumber;
-  final DateTime date;
-  final String vendorName;
-  final String billingAddress;
-  final String destinationOfSupply;
-  final String sourceOfSupply;
-  final String status;
-  final double subtotal;
-  final double taxAmount;
-  final double shipping;
-  final double adjustment;
-  final double total;
-  final double balance;
-  final List<VendorCreditItem> items;
-
-  const VendorCreditDetail({
-    required this.id,
-    required this.creditNoteNumber,
-    required this.referenceNumber,
-    required this.date,
-    required this.vendorName,
-    required this.billingAddress,
-    required this.destinationOfSupply,
-    required this.sourceOfSupply,
-    required this.status,
-    required this.subtotal,
-    required this.taxAmount,
-    required this.shipping,
-    required this.adjustment,
-    required this.total,
-    required this.balance,
-    required this.items,
-  });
-}
-
-class VendorCreditItem {
-  final String name;
-  final String description;
-  final double quantity;
-  final double rate;
-  final String taxRate;
-  final double amount;
-
-  const VendorCreditItem({
-    required this.name,
-    required this.description,
-    required this.quantity,
-    required this.rate,
-    required this.taxRate,
-    required this.amount,
-  });
-}
-
-// Per-vendor-credit detail mock provider
-final vendorCreditDetailProvider = Provider.family<VendorCreditDetail, String>((
-  ref,
-  id,
-) {
-  final cleanId = id.contains('VC-') ? id : 'VC-00001';
-  if (cleanId == 'VC-00002') {
-    return VendorCreditDetail(
-      id: 'VC-00002',
-      creditNoteNumber: 'VC-00002',
-      referenceNumber: 'REF-2026-050',
-      date: DateTime(2026, 4, 22),
-      vendorName: 'ACME SUPPLIES',
-      billingAddress:
-          '45, Industrial Area, Sector 4\nBengaluru, Karnataka - 560001\nGSTIN: 29AABCA9876E1Z2',
-      sourceOfSupply: '[KA] - Karnataka',
-      destinationOfSupply: '[KL] - Kerala', // Interstate
-      status: 'Closed',
-      subtotal: 10550.85,
-      taxAmount: 1899.15,
-      shipping: 0.00,
-      adjustment: 0.00,
-      total: 12450.00,
-      balance: 0.00,
-      items: const [
-        VendorCreditItem(
-          name: 'Office Chairs',
-          description: 'Ergonomic mesh office chair with lumbar support',
-          quantity: 3,
-          rate: 3000.00,
-          taxRate: '18% GST',
-          amount: 9000.00,
-        ),
-        VendorCreditItem(
-          name: 'Desk Organizer',
-          description: 'Wooden multi-compartment organizer',
-          quantity: 5,
-          rate: 310.17,
-          taxRate: '18% GST',
-          amount: 1550.85,
-        ),
-      ],
-    );
-  } else if (cleanId == 'VC-00003') {
-    return VendorCreditDetail(
-      id: 'VC-00003',
-      creditNoteNumber: 'VC-00003',
-      referenceNumber: 'REF-2026-051',
-      date: DateTime(2026, 4, 25),
-      vendorName: 'GLOBAL IMAGING',
-      billingAddress:
-          'Flat 102, Skyline Towers\nChennai, Tamil Nadu - 600002\nGSTIN: 33AAACG4321F2Z9',
-      sourceOfSupply: '[TN] - Tamil Nadu',
-      destinationOfSupply: '[KL] - Kerala', // Interstate
-      status: 'Void',
-      subtotal: 1949.15,
-      taxAmount: 350.85,
-      shipping: 0.00,
-      adjustment: 0.00,
-      total: 2300.00,
-      balance: 0.00,
-      items: const [
-        VendorCreditItem(
-          name: 'Ink Cartridge HP 680',
-          description: 'HP 680 Black Original Ink Advantage Cartridge',
-          quantity: 2,
-          rate: 974.58,
-          taxRate: '18% GST',
-          amount: 1949.15,
-        ),
-      ],
-    );
-  } else if (cleanId == 'VC-00004') {
-    return VendorCreditDetail(
-      id: 'VC-00004',
-      creditNoteNumber: 'VC-00004',
-      referenceNumber: 'REF-2026-052',
-      date: DateTime(2026, 4, 28),
-      vendorName: 'TECH DISTRIBUTORS',
-      billingAddress:
-          'Shop 12, Electronics Plaza\nKochi, Kerala - 682025\nGSTIN: 32AABBD4321C1Z4',
-      sourceOfSupply: '[KL] - Kerala',
-      destinationOfSupply: '[KL] - Kerala',
-      status: 'Draft',
-      subtotal: 8305.08,
-      taxAmount: 1494.92,
-      shipping: 0.00,
-      adjustment: 0.00,
-      total: 9800.00,
-      balance: 9800.00,
-      items: const [
-        VendorCreditItem(
-          name: 'Wireless Router AC1200',
-          description: 'Dual-band Gigabit wireless router',
-          quantity: 4,
-          rate: 2076.27,
-          taxRate: '18% GST',
-          amount: 8305.08,
-        ),
-      ],
-    );
-  }
-
-  // Default to VC-00001
-  return VendorCreditDetail(
-    id: 'VC-00001',
-    creditNoteNumber: 'VC-00001',
-    referenceNumber: 'REF-2026-049',
-    date: DateTime(2026, 4, 20),
-    vendorName: 'ZERPAI TESTING',
-    billingAddress:
-        '32/4, MG Road, Landmark Building\nKochi, Kerala - 682016\nGSTIN: 32AABBC1234D1Z5',
-    sourceOfSupply: '[KL] - Kerala',
-    destinationOfSupply: '[KL] - Kerala',
-    status: 'Open',
-    subtotal: 4100.00,
-    taxAmount: 738.00,
-    shipping: 0.00,
-    adjustment: 0.00,
-    total: 4838.00,
-    balance: 4838.00,
-    items: const [
-      VendorCreditItem(
-        name: 'Computer Keyboard',
-        description: 'Standard USB mechanical keyboard (QWERTY layout)',
-        quantity: 2,
-        rate: 800.00,
-        taxRate: '18% GST',
-        amount: 1600.00,
-      ),
-      VendorCreditItem(
-        name: 'USB Optical Mouse',
-        description: 'High-precision optical wired mouse',
-        quantity: 10,
-        rate: 250.00,
-        taxRate: '18% GST',
-        amount: 2500.00,
-      ),
-    ],
-  );
-});
 
 // ── Screen ───────────────────────────────────────────────────────────────────
 
@@ -439,11 +241,40 @@ class _VendorCreditDetailPageState
     );
   }
 
+  /// Shell used by the loading / not-found / error states so the page chrome
+  /// stays put while the credit resolves.
+  Widget _buildShell(Widget body) => ZerpaiLayout(
+        pageTitle: widget.vendorCreditId,
+        enableBodyScroll: false,
+        child: Center(child: body),
+      );
+
   @override
   Widget build(BuildContext context) {
-    final creditNote = ref.watch(
+    final creditNoteAsync = ref.watch(
       vendorCreditDetailProvider(widget.vendorCreditId),
     );
+
+    return creditNoteAsync.when(
+      loading: () => _buildShell(const CircularProgressIndicator()),
+      error: (e, _) => _buildShell(
+        Text(
+          'Failed to load ${widget.vendorCreditId}',
+          style: const TextStyle(fontSize: 13, color: AppTheme.textMuted),
+        ),
+      ),
+      data: (creditNote) => creditNote == null
+          ? _buildShell(
+              Text(
+                'Vendor credit ${widget.vendorCreditId} not found',
+                style: const TextStyle(fontSize: 13, color: AppTheme.textMuted),
+              ),
+            )
+          : _buildLoaded(context, creditNote),
+    );
+  }
+
+  Widget _buildLoaded(BuildContext context, VendorCreditDetail creditNote) {
     final orgSettings = ref.watch(orgSettingsProvider).asData?.value;
 
     return ZerpaiLayout(

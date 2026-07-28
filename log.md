@@ -3852,3 +3852,143 @@ Cleaned up the header and items row UI on the New Invoice screen, updated the sa
 - None.
 
 Timestamp of Log Update: July 3, 2026 - 3:30 PM (IST)
+
+
+## 274. Sales Return PDF Preview Corner Ribbon Clipping & Padding Fix (July 20, 2026)
+
+### Summary
+Fixed the Sales Return overview PDF preview status ribbon layout. Wrapped the outer white paper container in `ClipRect` so the diagonal status ribbon (`RECEIVED`, `APPROVED`, etc.) clips cleanly at paper boundaries without cut-off tails. Increased top content padding to 56px so company logo and header sit below the diagonal ribbon without overlapping.
+
+### Detailed Engineering Changes
+
+#### Frontend Files
+- `lib/modules/sales/sales_return/presentation/pages/sales_return_overview_page.dart`:
+  - **Ribbon Clipping**: Re-structured `_SrPdfPreview` to wrap the outer card container in `ClipRect` with an internal `Stack`, positioning `PdfCornerRibbon` at `top: 0, left: 0`.
+  - **Logo Spacing**: Adjusted top padding of document body content from `40px` to `56px`, preventing the ribbon from overlapping the organization logo.
+
+Timestamp of Log Update: July 20, 2026 - 4:00 PM (IST)
+
+
+
+## Sales Return Report to Overview UI Transition Fix (July 24, 2026)
+
+### Summary
+Resolved the layout flash and state flicker issue when selecting an item on the Sales Return report page to navigate to the overview page. Ensured SalesReturnsOverviewPage directly renders the split-view overview layout with synchronous detail index calculation, without briefly displaying the full report table UI.
+
+### Detailed Engineering Changes
+
+#### Frontend Files
+- lib/modules/sales/sales_return/presentation/pages/sales_return_overview_page.dart:
+  - Updated uild() method in _SalesReturnsOverviewPageState to directly render _buildSplitView(...) when data is loaded instead of checking if (_detailIndex != null) and falling back to _buildFullTable.
+  - Introduced _effectiveDetailIndex getter to synchronously calculate the target detail index from _detailIndex, widget.initialRmaNumber, or default 0 without post-frame callback delay.
+  - Added didUpdateWidget to reactively update _detailIndex when widget.initialRmaNumber changes while mounted.
+  - Removed post-frame callback setState side-effects from _filteredRows and _buildDetailPanel.
+  - Updated the compact list back button onPressed handler to navigate to AppRoutes.salesReturnsReport.
+- lib/modules/sales/sales_return/presentation/pages/sales_return_report_page.dart:
+  - Updated table row onTap handler to pass iew: 'overview' in query parameters alongside ma: row.rmaNumber.
+
+Timestamp of Log Update: July 24, 2026 - 11:45 AM (IST)
+
+
+## Credit Note Overview Split View Pure White Background Fix (July 24, 2026)
+
+### Summary
+Updated the detail panel (right view) of the split-view layout in CreditNotesOverviewPage to use a pure white #FFFFFF background (Colors.white), enforcing the Pure White Surface Rule across the ERP presentation layer.
+
+### Detailed Engineering Changes
+
+#### Frontend Files
+- lib/modules/sales/credit_note/presentation/pages/credit_note_overview_page.dart:
+  - Changed _buildDetailPanel() root container background color from AppTheme.bgLight to Colors.white.
+
+Timestamp of Log Update: July 24, 2026 - 11:55 AM (IST)
+
+
+## Credit Note Overview PDF Customize Button Positioning Fix (July 24, 2026)
+
+### Summary
+Adjusted the Positioned coordinates of the Customize button overlay in CreditNotesOverviewPage to 	op: 72, right: 72 so it sits neatly inside the top-right corner of the PDF paper document card rather than floating in the outer margin.
+
+### Detailed Engineering Changes
+
+#### Frontend Files
+- lib/modules/sales/credit_note/presentation/pages/credit_note_overview_page.dart:
+  - Updated Positioned offset for Customize hover button overlay from (top: 12, right: 12) to (top: 72, right: 72).
+
+Timestamp of Log Update: July 24, 2026 - 11:58 AM (IST)
+
+
+## Credit Note Apply-to-Invoices Dialog Conditional Column Fix (July 24, 2026)
+
+### Summary
+Updated the _ApplyToInvoicesDialog in CreditNotesOverviewPage so that the CREDITS APPLIED ON column and table column mapping dynamically show only when the Set Applied on Date toggle switch is enabled.
+
+### Detailed Engineering Changes
+
+#### Frontend Files
+- lib/modules/sales/credit_note/presentation/pages/credit_note_overview_page.dart:
+  - Dynamically updated columnWidths in _ApplyToInvoicesDialog based on _setAppliedOnDate.
+  - Wrapped CREDITS APPLIED ON header cell and body row cells with if (_setAppliedOnDate) checks.
+
+Timestamp of Log Update: July 24, 2026 - 12:00 PM (IST)
+
+
+## Credit Note Action Bar Refund & Apply Controls Update (July 24, 2026)
+
+### Summary
+Updated the detail action bar in CreditNotesOverviewPage to hide the Refund button alongside Apply to Invoices once a credit note's total credit amount has been fully applied to invoices.
+
+### Detailed Engineering Changes
+
+#### Frontend Files
+- lib/modules/sales/credit_note/presentation/pages/credit_note_overview_page.dart:
+  - Updated _showApplyToInvoicesDialog save handler to update ow.status to CLOSED when _isFullyApplied(row) returns true.
+  - Moved the Refund action button inside the if (!_isFullyApplied(row)) condition in _buildDetailPanel() so both Apply to Invoices and Refund actions hide when remaining credit reaches zero.
+
+Timestamp of Log Update: July 24, 2026 - 12:05 PM (IST)
+
+
+## Credit Note Create Page DB Accounts Integration (July 24, 2026)
+
+### Summary
+Updated CreditNoteCreatePage to watch chartOfAccountsProvider and bind the ACCOUNT column dropdown in the item grid table to real account master records loaded from the Supabase ccounts table.
+
+### Detailed Engineering Changes
+
+#### Frontend Files
+- lib/modules/sales/credit_note/presentation/pages/credit_note_create_page.dart:
+  - Imported chartOfAccountsProvider and AccountNode.
+  - In _CreditNoteCreatePageState.build, watched chartOfAccountsProvider and recursively collected account names into ccountOptions.
+  - Passed ccountOptions down to _CnItemsGrid and _CnItemRowWidget.
+  - Replaced hardcoded account strings in _CnItemRowWidget FormDropdown with widget.accountOptions.
+
+Timestamp of Log Update: July 24, 2026 - 12:15 PM (IST)
+
+
+## Credit Note Create Page Item Table Alignment (July 24, 2026)
+
+### Summary
+Verified and aligned the Credit Note Create item table's Account column (backed by live chartOfAccountsProvider DB records), Discount column (% and currency amount options), and sub-row Reporting Tags popover form to mirror the Sales Order Create page architecture.
+
+### Detailed Engineering Changes
+
+#### Frontend Files
+- lib/modules/sales/credit_note/presentation/pages/credit_note_create_page.dart:
+  - Enforced DB account lookup loading, discount calculation logic, and reporting tag sub-row form popup behavior.
+
+Timestamp of Log Update: July 24, 2026 - 12:22 PM (IST)
+
+
+## Credit Note Item Table Account & Discount Column UI Alignment (July 24, 2026)
+
+### Summary
+Updated CreditNoteCreatePage item table so the ACCOUNT and DISCOUNT columns match the exact UI layout and interaction design of the Sales Order Create page item table.
+
+### Detailed Engineering Changes
+
+#### Frontend Files
+- lib/modules/sales/credit_note/presentation/pages/credit_note_create_page.dart:
+  - **ACCOUNT Column**: Added custom itemBuilder to FormDropdown<String> with blue hover highlights, white text/check icons, and menuWidth: 260 matching Sales Orders.
+  - **DISCOUNT Column**: Replaced separate PopupMenuButton row with an integrated suffixWidget: _buildDiscountTypeSelector(item) inside CustomTextField using suffixSeparator: true and a vertical line divider identical to Sales Orders. Removed dead _CnDiscountTypeOption class.
+
+Timestamp of Log Update: July 24, 2026 - 12:28 PM (IST)

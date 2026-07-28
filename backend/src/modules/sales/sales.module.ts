@@ -9,6 +9,7 @@ import { SalesService } from "./services/sales.service";
 import { SequencesModule } from "../../sequences/sequences.module";
 import { SalesReturnsModule } from "./sales-returns/sales-returns.module";
 import { CreditNotesModule } from "./credit-notes/credit-notes.module";
+import { DeliveryChallansModule } from "./delivery-challans/delivery-challans.module";
 
 @Module({
   imports: [
@@ -17,6 +18,7 @@ import { CreditNotesModule } from "./credit-notes/credit-notes.module";
     SequencesModule,
     SalesReturnsModule,
     CreditNotesModule,
+    DeliveryChallansModule,
   ],
   controllers: [CustomersController, SalesController],
   providers: [

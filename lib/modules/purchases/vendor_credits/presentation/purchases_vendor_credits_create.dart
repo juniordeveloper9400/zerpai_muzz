@@ -1,4 +1,4 @@
-// ignore_for_file: deprecated_member_use
+﻿// ignore_for_file: deprecated_member_use
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -7,8 +7,7 @@ import 'package:intl/intl.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import 'package:zerpai_erp/core/routing/app_routes.dart';
 import 'package:zerpai_erp/core/theme/app_theme.dart';
-import 'package:zerpai_erp/modules/accounts/chart_of_accounts/models/accountant_chart_of_accounts_account_model.dart'
-    as acct_model;
+import 'package:zerpai_erp/modules/accounts/chart_of_accounts/models/accountant_chart_of_accounts_account_model.dart' as acct_model;
 import 'package:zerpai_erp/modules/accounts/chart_of_accounts/providers/accountant_chart_of_accounts_provider.dart';
 import 'package:zerpai_erp/modules/purchases/vendor_credits/providers/vendor_credits_tax_provider.dart';
 import 'package:zerpai_erp/shared/models/account_node.dart' as shared_acct;
@@ -27,8 +26,8 @@ import 'package:zerpai_erp/shared/widgets/inputs/file_upload_button.dart';
 import 'package:zerpai_erp/shared/widgets/z_button.dart';
 import 'package:zerpai_erp/modules/inventory/models/warehouse_model.dart';
 import 'package:zerpai_erp/modules/inventory/providers/warehouse_provider.dart';
-import 'package:zerpai_erp/modules/sales/customers/data/models/sales_customer_model.dart';
-import 'package:zerpai_erp/modules/sales/customers/providers/customers_provider.dart';
+import 'package:zerpai_erp/modules/sales/models/sales_customer_model.dart';
+import 'package:zerpai_erp/modules/sales/providers/customers_provider.dart';
 import 'package:zerpai_erp/shared/services/lookup_service.dart';
 import 'package:zerpai_erp/modules/pricelists/pricelist/models/pricelist_model.dart';
 import 'package:zerpai_erp/modules/pricelists/pricelist/providers/pricelist_provider.dart';
@@ -726,17 +725,13 @@ class _VendorCreditsCreatePageState extends ConsumerState<VendorCreditsCreatePag
                                             ),
                                             onPressed: () async {
                                               final List<SalesCustomer> customers = ref
-                                                      .read(customersProvider)
-                                                      .asData
-                                                      ?.value
-                                                      .cast<SalesCustomer>() ??
-                                                  const <SalesCustomer>[];
+                                                  .read(customersProvider)
+                                                  .asData
+                                                  ?.value.cast<SalesCustomer>() ?? const <SalesCustomer>[];
                                               final result =
                                                   await AdvancedCustomerSearchModal
                                                       .show(context, customers: customers);
-                                              if (result != null &&
-                                                  mounted &&
-                                                  customers.isNotEmpty) {
+                                              if (result != null && mounted) {
                                                 setState(() {
                                                   _selectedVendorObj = customers.firstWhere(
                                                     (c) => c.displayName == result,
@@ -2379,7 +2374,6 @@ class _VCVendorAddressPanelState extends State<_VCVendorAddressPanel> {
                         ]),
                       ),
                       const SizedBox(height: 6),
-                      // TODO(GSTIN): Add GSTIN format validation using validateGstin(value) helper
                       TextField(
                         controller: gstinCtrl,
                         maxLines: 1,
@@ -4808,7 +4802,6 @@ class _VCItemRowState extends State<_VCItemRow> {
                     ),
                     const SizedBox(height: 4),
                     WarehouseHoverPopover(
-                      productId: item.sourceItem?.id,
                       warehouseName:
                           item.warehouseLocation ?? widget.defaultWarehouse,
                       selectedView: widget.selectedStockView,

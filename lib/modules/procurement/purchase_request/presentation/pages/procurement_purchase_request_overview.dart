@@ -6,6 +6,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:zerpai_erp/core/routing/app_routes.dart';
 import 'package:zerpai_erp/core/theme/app_theme.dart';
 import 'package:zerpai_erp/core/logging/app_logger.dart';
+import 'package:zerpai_erp/modules/procurement/approvals/presentation/widgets/procurement_approvals_flow_panel.dart';
 import 'package:zerpai_erp/shared/widgets/skeleton.dart';
 import 'package:zerpai_erp/shared/widgets/document/zerpai_document_view.dart';
 
@@ -13,6 +14,9 @@ class _PrItem {
   const _PrItem({
     required this.productName,
     required this.requiredQty,
+    this.category,
+    this.description,
+    this.preferredVendor,
     this.plannedQty = 0,
     this.pendingQty = 0,
     this.estimatedRate = 0,
@@ -22,6 +26,9 @@ class _PrItem {
   });
   final String productName;
   final int requiredQty;
+  final String? category;
+  final String? description;
+  final String? preferredVendor;
   final int plannedQty;
   final int pendingQty;
   final double estimatedRate;
@@ -60,7 +67,6 @@ class _OverviewPageState
   bool _isProcessed = false;
   bool _isOnHold    = false;
   String _prStatus  = '';
-  String? _holdReason;
 
   List<_PrItem> _prItems = [];
   bool _itemsLoading = true;
@@ -68,6 +74,19 @@ class _OverviewPageState
   String? _expectedDate;   // DD-MM-YYYY for display
   double  _totalAmount = 0;
   String? _assigneeName;
+
+  // Header text fields captured on the create form
+  String? _reason;
+  String? _referenceNumber;
+  String? _internalNotes;
+  String? _notesToApprover;
+  String? _deliveryAddress;
+
+  // Approval flow panel data
+  String? _assigneeEmail;
+  String? _submittedOn;    // DD-MM-YYYY — purchase_requests.created_at
+  String? _approvedOn;     // DD-MM-YYYY — purchase_requests.approved_at
+  OverlayEntry? _approvalFlowOverlay;
 
   final _createLink = LayerLink();
   final _createKey  = GlobalKey();
@@ -146,7 +165,9 @@ class _OverviewPageState
 
       final prRes = await supabase
           .from('purchase_requests')
-          .select('id, expected_date, status, reason, users!assignee_id(full_name)')
+          .select('id, expected_date, status, reason, reference_number, '
+              'internal_notes, notes_to_approver, delivery_address, '
+              'created_at, approved_at, users!assignee_id(full_name, email)')
           .eq('request_number', fullRequestNumber)
           .maybeSingle();
 
@@ -168,24 +189,33 @@ class _OverviewPageState
       final dbStatus = (prRes['status'] as String? ?? '').toUpperCase();
       final userMap = prRes['users'] as Map<String, dynamic>?;
       final assigneeName = userMap?['full_name'] as String?;
-      final holdReason = prRes['reason'] as String?;
+      final assigneeEmail = userMap?['email'] as String?;
+      final submittedOn = _formatTimestamp(prRes['created_at'] as String?);
+      final approvedOn = _formatTimestamp(prRes['approved_at'] as String?);
 
       final prId = prRes['id'] as String;
       final itemsRes = await supabase
           .from('purchase_request_items')
           .select(
               'required_qty, planned_qty, pending_qty, estimated_rate, '
-              'discount_percentage, estimated_amount, line_status, products(product_name)')
+              'discount_percentage, estimated_amount, line_status, description, '
+              'products(product_name), categories(name), '
+              'vendors!preferred_vendor_id(display_name)')
           .eq('purchase_request_id', prId);
 
       if (!mounted) return;
       final items = (itemsRes as List<dynamic>).map((row) {
         final map = row as Map<String, dynamic>;
         final product = map['products'] as Map<String, dynamic>?;
+        final category = map['categories'] as Map<String, dynamic>?;
+        final vendor = map['vendors'] as Map<String, dynamic>?;
         return _PrItem(
           productName:
               product?['product_name'] as String? ?? 'Unknown Product',
           requiredQty: (map['required_qty'] as num?)?.toInt() ?? 0,
+          category: category?['name'] as String?,
+          description: map['description'] as String?,
+          preferredVendor: vendor?['display_name'] as String?,
           plannedQty: (map['planned_qty'] as num?)?.toInt() ?? 0,
           pendingQty: (map['pending_qty'] as num?)?.toInt() ?? 0,
           estimatedRate: (map['estimated_rate'] as num?)?.toDouble() ?? 0,
@@ -200,10 +230,17 @@ class _OverviewPageState
         _totalAmount = items.fold(0, (sum, i) => sum + i.estimatedAmount);
         _expectedDate = displayDate;
         _assigneeName = assigneeName;
+        _assigneeEmail = assigneeEmail;
+        _submittedOn = submittedOn;
+        _approvedOn = approvedOn;
         _prStatus = dbStatus;
         _isOnHold = dbStatus == 'ON_HOLD';
         _isProcessed = dbStatus == 'PROCESSED';
-        _holdReason = holdReason;
+        _reason = prRes['reason'] as String?;
+        _referenceNumber = prRes['reference_number'] as String?;
+        _internalNotes = prRes['internal_notes'] as String?;
+        _notesToApprover = prRes['notes_to_approver'] as String?;
+        _deliveryAddress = prRes['delivery_address'] as String?;
         _itemsLoading = false;
       });
     } catch (e) {
@@ -220,8 +257,51 @@ class _OverviewPageState
     _undoProcessedOverlay?.remove();
     _markOnHoldOverlay?.remove();
     _undoOnHoldOverlay?.remove();
+    _approvalFlowOverlay?.remove();
     _tabCtrl.dispose();
     super.dispose();
+  }
+
+  // Empty/unset text fields render as an em dash rather than a blank gap.
+  String _display(String? value) =>
+      (value == null || value.trim().isEmpty) ? '—' : value.trim();
+
+  // ISO timestamp → DD-MM-YYYY for display; null when absent.
+  String? _formatTimestamp(String? raw) {
+    if (raw == null || raw.isEmpty) return null;
+    final dt = DateTime.tryParse(raw);
+    if (dt == null) return null;
+    return '${dt.day.toString().padLeft(2, '0')}-'
+        '${dt.month.toString().padLeft(2, '0')}-'
+        '${dt.year}';
+  }
+
+  ApprovalFlowStatus get _approvalFlowStatus => switch (_prStatus) {
+        'APPROVED' || 'PROCESSED' => ApprovalFlowStatus.approved,
+        'REJECTED' => ApprovalFlowStatus.rejected,
+        _ => ApprovalFlowStatus.pending,
+      };
+
+  void _showApprovalFlow() {
+    _approvalFlowOverlay?.remove();
+    _approvalFlowOverlay = OverlayEntry(
+      builder: (_) => ApprovalFlowPanel(
+        entry: ApprovalFlowEntry(
+          approver: _assigneeName ?? '—',
+          approverEmail: _assigneeEmail,
+          status: _approvalFlowStatus,
+          submittedOn: _submittedOn ?? '—',
+          decidedOn: _approvedOn,
+        ),
+        onClose: _hideApprovalFlow,
+      ),
+    );
+    Overlay.of(context).insert(_approvalFlowOverlay!);
+  }
+
+  void _hideApprovalFlow() {
+    _approvalFlowOverlay?.remove();
+    _approvalFlowOverlay = null;
   }
 
   void _showMarkAsProcessedDialog() {
@@ -311,6 +391,27 @@ class _OverviewPageState
     Overlay.of(context).insert(_undoOnHoldOverlay!);
   }
 
+  /// Raise a purchase order from this request. The PR number travels as a query
+  /// param, so the prefilled PO create page is deep-linkable and survives a
+  /// refresh — `state.extra` would not.
+  void _createPurchaseOrder() {
+    if (_prStatus != 'APPROVED') {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Only an approved purchase request can be ordered.'),
+        ),
+      );
+      return;
+    }
+    final orgId =
+        GoRouterState.of(context).pathParameters['orgSystemId'] ?? '';
+    context.goNamed(
+      AppRoutes.purchaseOrdersCreate,
+      pathParameters: {'orgSystemId': orgId},
+      queryParameters: {'from_pr': _selectedPrId},
+    );
+  }
+
   void _toggleCreateOverlay(BuildContext context) {
     if (_createOverlay != null) {
       _createOverlay!.remove();
@@ -345,6 +446,7 @@ class _OverviewPageState
                   _createOverlay?.remove();
                   _createOverlay = null;
                   if (mounted) setState(() {});
+                  if (label == 'Purchase Order') _createPurchaseOrder();
                 },
               ),
             ),
@@ -472,16 +574,6 @@ class _OverviewPageState
                     ),
                     child: const Icon(LucideIcons.plus, size: 16, color: Colors.white),
                   ),
-                ),
-                const SizedBox(width: 8),
-                Container(
-                  width: 30,
-                  height: 30,
-                  decoration: BoxDecoration(
-                    border: Border.all(color: AppTheme.borderLight),
-                    borderRadius: BorderRadius.circular(4),
-                  ),
-                  child: const Icon(LucideIcons.moreHorizontal, size: 15, color: AppTheme.textSecondary),
                 ),
               ],
             ),
@@ -842,13 +934,6 @@ class _OverviewPageState
               color: Color(0xFF92400E),
             ),
           ),
-          if (_holdReason != null && _holdReason!.isNotEmpty) ...[
-            const SizedBox(width: 6),
-            Text(
-              'Reason: $_holdReason',
-              style: const TextStyle(fontSize: 13, color: Color(0xFF92400E)),
-            ),
-          ],
         ],
       ),
     );
@@ -1007,12 +1092,18 @@ class _OverviewPageState
                       ],
                     ),
                     const SizedBox(height: 6),
-                    const Text(
-                      'View approval flow',
-                      style: TextStyle(
-                        fontSize: 12,
-                        color: AppTheme.primaryBlue,
-                        fontWeight: FontWeight.w500,
+                    MouseRegion(
+                      cursor: SystemMouseCursors.click,
+                      child: GestureDetector(
+                        onTap: _showApprovalFlow,
+                        child: const Text(
+                          'View approval flow',
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: AppTheme.primaryBlue,
+                            fontWeight: FontWeight.w500,
+                          ),
+                        ),
                       ),
                     ),
                   ],
@@ -1020,37 +1111,57 @@ class _OverviewPageState
               ),
               const SizedBox(width: 32),
               Expanded(
-                child: _InfoField(label: 'Reason', value: '-'),
+                child: _InfoField(label: 'Reason', value: _display(_reason)),
               ),
             ],
           ),
           const SizedBox(height: 20),
-          // Row 2: Notes (left) + Delivery Address (right)
+          // Row 2: Notes to Approver (left) + Delivery Address (right)
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Expanded(
-                child: _InfoField(label: 'Notes', value: '-'),
+                child: _InfoField(
+                  label: 'Notes To Approver',
+                  value: _display(_notesToApprover),
+                ),
               ),
               const SizedBox(width: 32),
               Expanded(
                 child: _InfoField(
                   label: 'Delivery Address',
-                  value:
-                      'DEMO ADDRESS\nDEMO ST1\nDEMO ST2\nTIRUR , Kerala\nIndia , 679322\n08606259910',
+                  value: _display(_deliveryAddress),
                   bold: true,
                 ),
               ),
             ],
           ),
           const SizedBox(height: 20),
-          // Row 3: Reference# (left) + Documents (right)
+          // Row 3: Internal Notes (left) + Reference# (right)
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Expanded(
-                child: _InfoField(label: 'Reference#', value: '-'),
+                child: _InfoField(
+                  label: 'Internal Notes',
+                  value: _display(_internalNotes),
+                ),
               ),
+              const SizedBox(width: 32),
+              Expanded(
+                child: _InfoField(
+                  label: 'Reference#',
+                  value: _display(_referenceNumber),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 20),
+          // Row 4: Documents
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Expanded(child: SizedBox.shrink()),
               const SizedBox(width: 32),
               Expanded(
                 child: Column(
@@ -1152,8 +1263,9 @@ class _OverviewPageState
         final item = _prItems[i];
         return _ItemCard(
           itemName: item.productName,
-          category: item.lineStatus,
-          description: '-',
+          category: _display(item.category),
+          description: _display(item.description),
+          preferredVendor: _display(item.preferredVendor),
           quantityLabel: '${item.requiredQty} units',
           unitPriceLabel: item.estimatedRate > 0
               ? '₹${item.estimatedRate.toStringAsFixed(2)} / unit'
@@ -1298,6 +1410,7 @@ class _ItemCard extends StatelessWidget {
     required this.itemName,
     required this.category,
     required this.description,
+    required this.preferredVendor,
     required this.quantityLabel,
     required this.unitPriceLabel,
     required this.remainingLabel,
@@ -1308,6 +1421,7 @@ class _ItemCard extends StatelessWidget {
   final String itemName;
   final String category;
   final String description;
+  final String preferredVendor;
   final String quantityLabel;
   final String unitPriceLabel;
   final String remainingLabel;
@@ -1361,6 +1475,8 @@ class _ItemCard extends StatelessWidget {
                   children: [
                     _TagBadge(label: 'Category', value: category),
                     _TagBadge(label: 'Description', value: description),
+                    _TagBadge(
+                        label: 'Preferred vendor', value: preferredVendor),
                   ],
                 ),
               ],
@@ -1485,7 +1601,10 @@ class _MoreDropdownState extends State<_MoreDropdown> {
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 80),
           width: double.infinity,
-          color: isHovered ? AppTheme.primaryBlue : Colors.white,
+          decoration: BoxDecoration(
+            color: isHovered ? AppTheme.primaryBlue : Colors.white,
+            borderRadius: AppTheme.hoverRadius,
+          ),
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
           child: Row(
             children: [
@@ -1593,7 +1712,10 @@ class _CreateDropdownState extends State<_CreateDropdown> {
                 child: AnimatedContainer(
                   duration: const Duration(milliseconds: 80),
                   width: double.infinity,
-                  color: isHovered ? AppTheme.primaryBlue : Colors.white,
+                  decoration: BoxDecoration(
+                    color: isHovered ? AppTheme.primaryBlue : Colors.white,
+                    borderRadius: AppTheme.hoverRadius,
+                  ),
                   padding: const EdgeInsets.symmetric(
                       horizontal: 16, vertical: 14),
                   child: Text(

@@ -142,11 +142,17 @@ class PurchaseOrderCreateScreen extends ConsumerStatefulWidget {
   final String? initialOrderId;
   final bool isClone;
 
+  /// Request number (e.g. `PR-00090`) of an approved purchase request to raise
+  /// this order from. Carried as a query param rather than a `state.extra`
+  /// object so the prefilled page survives a browser refresh / direct URL.
+  final String? fromPurchaseRequest;
+
   const PurchaseOrderCreateScreen({
     super.key,
     this.initialOrder,
     this.initialOrderId,
     this.isClone = false,
+    this.fromPurchaseRequest,
   });
 
   @override
@@ -1215,6 +1221,135 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
     _adjustmentLabelCtrl.text = 'Adjustment';
   }
 
+  /// Prefills a brand-new order from an approved purchase request.
+  ///
+  /// Only lines that still have something left to order are carried over: a PR
+  /// line already consumed by an earlier PO would otherwise be ordered twice.
+  /// Quantity is the pending balance, falling back to the required qty for a PR
+  /// that has not been planned against yet.
+  Future<void> _hydrateFromPurchaseRequest(String requestNumber) async {
+    setState(() => _isHydratingInitialOrder = true);
+    final notifier = ref.read(purchaseOrderFormNotifierProvider.notifier);
+    notifier.reset();
+
+    try {
+      final fullNumber = requestNumber.startsWith('PR-')
+          ? requestNumber
+          : 'PR-$requestNumber';
+
+      final pr = await Supabase.instance.client
+          .from('purchase_requests')
+          .select('id, status, expected_date, reference_number, internal_notes, '
+              'purchase_request_items('
+              'product_id, required_qty, pending_qty, estimated_rate, '
+              'discount_percentage, description, preferred_vendor_id, '
+              'products(product_name, item_code, hsn_sac_code)'
+              ')')
+          .eq('request_number', fullNumber)
+          .maybeSingle();
+
+      if (!mounted) return;
+      if (pr == null) {
+        AppLogger.warning('Purchase request $fullNumber not found',
+            module: 'POCreate');
+        setState(() => _isHydratingInitialOrder = false);
+        return;
+      }
+
+      final rawItems =
+          (pr['purchase_request_items'] as List<dynamic>? ?? <dynamic>[]);
+
+      final poItems = <PurchaseOrderItem>[];
+      for (final row in rawItems) {
+        final m = row as Map<String, dynamic>;
+        final productId = m['product_id'] as String?;
+        if (productId == null || productId.isEmpty) continue;
+
+        final required = (m['required_qty'] as num?)?.toDouble() ?? 0;
+        final pending = (m['pending_qty'] as num?)?.toDouble() ?? 0;
+        final qty = pending > 0 ? pending : required;
+        if (qty <= 0) continue;
+
+        final rate = (m['estimated_rate'] as num?)?.toDouble() ?? 0;
+        final discount = (m['discount_percentage'] as num?)?.toDouble() ?? 0;
+        final product = m['products'] as Map<String, dynamic>?;
+
+        poItems.add(PurchaseOrderItem(
+          productId: productId,
+          productName: product?['product_name'] as String?,
+          itemCode: product?['item_code'] as String?,
+          hsnCode: product?['hsn_sac_code'] as String?,
+          description: m['description'] as String?,
+          quantity: qty,
+          rate: rate,
+          discount: discount,
+          amount: qty * rate * (1 - discount / 100),
+        ));
+      }
+
+      if (poItems.isEmpty) {
+        AppLogger.warning(
+            'Purchase request $fullNumber has no orderable lines left',
+            module: 'POCreate');
+        setState(() => _isHydratingInitialOrder = false);
+        return;
+      }
+
+      // reset() seeds one blank row — fill it, then append the rest.
+      notifier.updateItem(0, poItems.first);
+      for (final item in poItems.skip(1)) {
+        notifier.addItemRow(item: item);
+      }
+
+      _rowControllers.clear();
+      _headerTextControllers.clear();
+      for (final item in poItems) {
+        _addRowController(
+          initialName: item.productName,
+          initialQty: item.quantity,
+          initialRate: item.rate,
+          initialDiscount: item.discount,
+          initialDesc: item.description,
+        );
+      }
+
+      // Trace the order back to the request it came from.
+      _refCtrl.text = fullNumber;
+      _orderDateCtrl.text = DateFormat('dd-MM-yyyy').format(DateTime.now());
+      final expected = pr['expected_date'] as String?;
+      if (expected != null && expected.isNotEmpty) {
+        final parsed = DateTime.tryParse(expected);
+        if (parsed != null) {
+          _deliveryDateCtrl.text = DateFormat('dd-MM-yyyy').format(parsed);
+        }
+      }
+      _notesCtrl.text = pr['internal_notes'] as String? ?? '';
+      _discountCtrl.text = '0';
+      _adjustmentCtrl.text = '0';
+      _adjustmentLabelCtrl.text = 'Adjustment';
+
+      // Preselect the vendor only when every line agrees on one — a PO has a
+      // single vendor, so a mixed request must be resolved by the user.
+      final vendorIds = rawItems
+          .map((r) => (r as Map<String, dynamic>)['preferred_vendor_id'] as String?)
+          .where((v) => v != null && v.isNotEmpty)
+          .toSet();
+      if (vendorIds.length == 1) {
+        final vendors = ref.read(vendorProvider).vendors;
+        final match =
+            vendors.where((v) => v.id == vendorIds.first).firstOrNull;
+        if (match != null) _selectVendor(match, notifier);
+      }
+
+      if (!mounted) return;
+      setState(() => _isHydratingInitialOrder = false);
+    } catch (e) {
+      AppLogger.error('Failed to prefill PO from purchase request',
+          error: e, module: 'POCreate');
+      if (mounted) setState(() => _isHydratingInitialOrder = false);
+    }
+  }
+
   Future<void> _loadInitialOrder(String orderId) async {
     setState(() => _isHydratingInitialOrder = true);
     try {
@@ -1309,6 +1444,9 @@ class _POCreateState extends ConsumerState<PurchaseOrderCreateScreen> {
       } else if (widget.initialOrderId != null &&
           widget.initialOrderId!.isNotEmpty) {
         _loadInitialOrder(widget.initialOrderId!);
+      } else if (widget.fromPurchaseRequest != null &&
+          widget.fromPurchaseRequest!.isNotEmpty) {
+        _hydrateFromPurchaseRequest(widget.fromPurchaseRequest!);
       } else {
         ref.read(purchaseOrderFormNotifierProvider.notifier).reset();
         setState(() => _selectedPriceListId = null);

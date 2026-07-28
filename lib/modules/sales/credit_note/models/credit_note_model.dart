@@ -12,6 +12,9 @@ class CreditNoteItemModel {
   final double rate;
   final double lineTotal;
   final String? description;
+  final String discountType; // 'PERCENTAGE' | 'FIXED'
+  final double discountValue;
+  final double taxPercentage;
 
   const CreditNoteItemModel({
     required this.id,
@@ -22,19 +25,28 @@ class CreditNoteItemModel {
     required this.rate,
     required this.lineTotal,
     this.description,
+    this.discountType = 'PERCENTAGE',
+    this.discountValue = 0,
+    this.taxPercentage = 0,
   });
 
   factory CreditNoteItemModel.fromJson(Map<String, dynamic> json) {
     final product = json['product'] as Map<String, dynamic>?;
     return CreditNoteItemModel(
-      id: json['id'] as String,
-      productId: product?['id'] as String?,
-      productName: product?['product_name'] as String?,
-      itemCode: product?['item_code'] as String?,
+      id: json['id'] as String? ?? '',
+      productId: (product?['id'] ?? json['product_id']) as String?,
+      productName: (product?['product_name'] ?? json['product_name']) as String?,
+      itemCode: (product?['item_code'] ?? json['item_code']) as String?,
       quantity: _toDouble(json['quantity']),
       rate: _toDouble(json['rate']),
       lineTotal: _toDouble(json['line_total']),
       description: json['description'] as String?,
+      discountType:
+          (json['discount_type'] as String?)?.toUpperCase() == 'FIXED'
+          ? 'FIXED'
+          : 'PERCENTAGE',
+      discountValue: _toDouble(json['discount_value']),
+      taxPercentage: _toDouble(json['tax_percentage']),
     );
   }
 
@@ -61,6 +73,8 @@ class CreditNoteModel {
   final String? customerId;
   final String? customerName;
   final String? customerNumber;
+  final String? customerNotes;
+  final String? termsConditions;
   final List<CreditNoteItemModel> items;
 
   const CreditNoteModel({
@@ -77,10 +91,15 @@ class CreditNoteModel {
     this.customerId,
     this.customerName,
     this.customerNumber,
+    this.customerNotes,
+    this.termsConditions,
     required this.items,
   });
 
-  factory CreditNoteModel.fromJson(Map<String, dynamic> json) {
+  factory CreditNoteModel.fromJson(Map<String, dynamic> rawJson) {
+    final json = (rawJson.containsKey('data') && rawJson['data'] is Map<String, dynamic>)
+        ? rawJson['data'] as Map<String, dynamic>
+        : rawJson;
     final customer = json['customer'] as Map<String, dynamic>?;
     final rawItems = json['items'] as List<dynamic>? ?? [];
 
@@ -107,6 +126,8 @@ class CreditNoteModel {
       customerId: customer?['id'] as String?,
       customerName: customer?['display_name'] as String?,
       customerNumber: customer?['customer_number'] as String?,
+      customerNotes: json['customer_notes'] as String?,
+      termsConditions: json['terms_conditions'] as String?,
       items: rawItems
           .map((e) => CreditNoteItemModel.fromJson(e as Map<String, dynamic>))
           .toList(),

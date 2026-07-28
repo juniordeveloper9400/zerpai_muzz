@@ -192,6 +192,19 @@ class FormulationSection extends StatelessWidget {
     );
   }
 
+  /// Id for a [packSizeOptions] entry, which is deliberately `List<dynamic>`
+  /// because callers model pack sizes two different ways.
+  ///
+  /// The item create/edit page passes lookup maps keyed by `id`; the quick-edit
+  /// dialogs pass plain label strings, where the label *is* the id. Indexing a
+  /// String with `pack['id']` calls `String.operator[](int)` with a String and
+  /// threw `"id": type 'String' is not a subtype of type 'int'`, taking down
+  /// the whole Formulation tab.
+  static String _packOptionId(dynamic pack) {
+    if (pack is Map) return (pack['id'] ?? '').toString().trim();
+    return pack?.toString().trim() ?? '';
+  }
+
   Widget _packStyleDropdown({
     required String? value,
     required String hint,
@@ -200,7 +213,7 @@ class FormulationSection extends StatelessWidget {
     return FormDropdown<String>(
       value: value,
       items: packSizeOptions
-          .map((pack) => (pack['id'] ?? '').toString().trim())
+          .map(_packOptionId)
           .where((id) => id.isNotEmpty)
           .toList(),
       hint: hint,

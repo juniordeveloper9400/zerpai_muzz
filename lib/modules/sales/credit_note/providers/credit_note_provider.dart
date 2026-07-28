@@ -18,3 +18,20 @@ final createCreditNoteProvider =
   final repo = ref.read(creditNoteRepositoryProvider);
   return (payload) => repo.createCreditNote(payload);
 });
+
+final deleteCreditNoteProvider = Provider<Future<void> Function(String)>((ref) {
+  final repo = ref.read(creditNoteRepositoryProvider);
+  return (id) => repo.deleteCreditNote(id);
+});
+
+final getCreditNoteProvider =
+    Provider<Future<CreditNoteModel> Function(String)>((ref) {
+  final repo = ref.read(creditNoteRepositoryProvider);
+  return (id) => repo.getCreditNote(id);
+});
+
+final updateCreditNoteProvider =
+    Provider<Future<void> Function(String, Map<String, dynamic>)>((ref) {
+  final repo = ref.read(creditNoteRepositoryProvider);
+  return (id, payload) => repo.updateCreditNote(id, payload);
+});

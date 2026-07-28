@@ -7,6 +7,7 @@ import 'package:lucide_icons/lucide_icons.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:zerpai_erp/core/logging/app_logger.dart';
 import 'package:zerpai_erp/core/theme/app_theme.dart';
+import 'package:zerpai_erp/modules/procurement/approvals/presentation/widgets/procurement_approvals_flow_panel.dart';
 import 'package:zerpai_erp/shared/widgets/skeleton.dart';
 import 'package:zerpai_erp/shared/widgets/zerpai_layout.dart';
 
@@ -72,8 +73,12 @@ class _ApprovalDetail {
     required this.expectedDate,
     required this.processingStatus,
     required this.approver,
+    this.approverEmail,
     this.reason,
-    this.notes,
+    this.notesToApprover,
+    this.internalNotes,
+    this.rejectionReason,
+    this.prReferenceNumber,
     required this.deliveryAddress,
     required this.items,
   });
@@ -82,20 +87,32 @@ class _ApprovalDetail {
   final String submitter;
   final String submittedOn;
   final _EntityType entityType;
+  /// The PR's own document number (PR-00001) — identifies the request.
   final String referenceNumber;
   final double amount;
   final _ApprovalStatus status;
   final String expectedDate;
   final _ProcessingStatus processingStatus;
   final String approver;
+  final String? approverEmail;
+  /// Requester-entered fields from the create form.
   final String? reason;
-  final String? notes;
-  final String deliveryAddress;
+  final String? notesToApprover;
+  final String? internalNotes;
+  /// The approver's rejection note — unrelated to [reason].
+  final String? rejectionReason;
+  /// The requester's own Reference# (e.g. an external doc number).
+  final String? prReferenceNumber;
+  final String? deliveryAddress;
   final List<_ApprovalItem> items;
 }
 
+/// Empty/unset text fields render as an em dash rather than a blank gap.
+String _display(String? value) =>
+    (value == null || value.trim().isEmpty) ? '—' : value.trim();
+
 // ---------------------------------------------------------------------------
-// Hardcoded data
+// Default processing status — RFQ/PO/receive/bill flows are not wired up yet
 // ---------------------------------------------------------------------------
 
 const _kDefaultProcessing = _ProcessingStatus(
@@ -156,11 +173,15 @@ class _ProcurementApprovalsOverviewPageState
           .from('purchase_request_approval')
           .select('id, status, rejection_reason, notes, created_at, '
               'purchase_requests!inner('
-              'request_number, expected_date, '
-              'users!assignee_id(full_name), '
+              'request_number, expected_date, reason, reference_number, '
+              'internal_notes, notes_to_approver, delivery_address, '
+              'users!assignee_id(full_name, email), '
               'purchase_request_items('
               'required_qty, estimated_rate, estimated_amount, '
-              'products!inner(product_name)'
+              'discount_percentage, description, '
+              'products!inner(product_name), '
+              'categories(name), '
+              'vendors!preferred_vendor_id(display_name)'
               ')'
               ')')
           .order('created_at', ascending: false);
@@ -168,8 +189,9 @@ class _ProcurementApprovalsOverviewPageState
       final approvals = (res as List<dynamic>).map((row) {
         final m = row as Map<String, dynamic>;
         final pr = m['purchase_requests'] as Map<String, dynamic>;
-        final assigneeName =
-            (pr['users'] as Map<String, dynamic>?)?['full_name'] as String? ?? '—';
+        final assigneeUser = pr['users'] as Map<String, dynamic>?;
+        final assigneeName = assigneeUser?['full_name'] as String? ?? '—';
+        final assigneeEmail = assigneeUser?['email'] as String?;
 
         final rawItems = (pr['purchase_request_items'] as List<dynamic>?) ?? [];
         final total = rawItems.fold<double>(
@@ -181,15 +203,19 @@ class _ProcurementApprovalsOverviewPageState
           final im = item as Map<String, dynamic>;
           final productName =
               (im['products'] as Map<String, dynamic>?)?['product_name'] as String? ?? '—';
+          final categoryName =
+              (im['categories'] as Map<String, dynamic>?)?['name'] as String?;
+          final vendorName =
+              (im['vendors'] as Map<String, dynamic>?)?['display_name'] as String?;
           return _ApprovalItem(
             name: productName,
-            category: '',
-            description: '',
-            preferredVendor: '',
+            category: _display(categoryName),
+            description: _display(im['description'] as String?),
+            preferredVendor: _display(vendorName),
             quantity: ((im['required_qty'] as num?)?.toDouble() ?? 0).round(),
             unit: 'pcs',
             unitPrice: (im['estimated_rate'] as num?)?.toDouble() ?? 0,
-            discount: 0.0,
+            discount: (im['discount_percentage'] as num?)?.toDouble() ?? 0,
             estimatedAmount: (im['estimated_amount'] as num?)?.toDouble() ?? 0,
           );
         }).toList();
@@ -225,10 +251,14 @@ class _ProcurementApprovalsOverviewPageState
           status: approvalStatus,
           expectedDate: expectedDate,
           processingStatus: _kDefaultProcessing,
-          approver: '—',
-          reason: m['rejection_reason'] as String?,
-          notes: m['notes'] as String?,
-          deliveryAddress: '—',
+          approver: assigneeName,
+          approverEmail: assigneeEmail,
+          reason: pr['reason'] as String?,
+          notesToApprover: pr['notes_to_approver'] as String?,
+          internalNotes: pr['internal_notes'] as String?,
+          rejectionReason: m['rejection_reason'] as String?,
+          prReferenceNumber: pr['reference_number'] as String?,
+          deliveryAddress: pr['delivery_address'] as String?,
           items: approvalItems,
         );
       }).toList();
@@ -274,6 +304,9 @@ class _ProcurementApprovalsOverviewPageState
               .from('purchase_requests')
               .update({'status': 'APPROVED'})
               .eq('request_number', selected.referenceNumber))
+          // Only now (on approval) does this PR's qty count against the demand
+          // pool: planned_qty increases and pending (balance) reduces.
+          .then((_) => _applyApprovedQtyToDemandPool(selected.referenceNumber))
           .catchError((e) => AppLogger.error('Failed to approve PR', error: e, module: 'ApprovalsOverview'));
     }
     setState(() {
@@ -282,6 +315,77 @@ class _ProcurementApprovalsOverviewPageState
       _rejectReason = '';
     });
     _showToast(ctx, 'Purchase request approved');
+  }
+
+  /// On approval, allocate this PR's procured quantities against its linked
+  /// demand_pool rows: planned_qty accumulates, pending (balance) = required −
+  /// planned, and a fully-planned row is marked FULFILLED (drops off the pool).
+  Future<void> _applyApprovedQtyToDemandPool(String requestNumber) async {
+    final supabase = Supabase.instance.client;
+
+    final pr = await supabase
+        .from('purchase_requests')
+        .select('id')
+        .eq('request_number', requestNumber)
+        .maybeSingle();
+    if (pr == null) return;
+    final prId = pr['id'] as String;
+
+    // Qty this PR actually plans to procure, per product. Use planned_qty (what
+    // the buyer entered), NOT required_qty (the full read-only demand). Reducing
+    // by required_qty would always zero the pool balance and drop the item even
+    // when only part of it was planned.
+    final items = await supabase
+        .from('purchase_request_items')
+        .select('product_id, planned_qty')
+        .eq('purchase_request_id', prId);
+    final procuredByProduct = <String, double>{};
+    for (final it in items as List<dynamic>) {
+      final m = it as Map<String, dynamic>;
+      final pid = m['product_id'] as String? ?? '';
+      if (pid.isEmpty) continue;
+      procuredByProduct[pid] =
+          (procuredByProduct[pid] ?? 0) + ((m['planned_qty'] as num?)?.toDouble() ?? 0);
+    }
+    if (procuredByProduct.isEmpty) return;
+
+    // Demand pool rows linked to this PR.
+    final dpRows = await supabase
+        .from('demand_pool')
+        .select('id, product_id, required_qty, planned_qty')
+        .eq('purchase_request_id', prId);
+
+    final byProduct = <String, List<Map<String, dynamic>>>{};
+    for (final r in dpRows as List<dynamic>) {
+      final m = r as Map<String, dynamic>;
+      (byProduct[m['product_id'] as String? ?? ''] ??= []).add(m);
+    }
+
+    final futures = <Future>[];
+    for (final entry in byProduct.entries) {
+      final rows = entry.value;
+      final procured = procuredByProduct[entry.key] ?? 0;
+      // Distribute the procured qty across rows proportionally by required_qty.
+      final totalWeight = rows.fold<double>(
+        0, (s, r) => s + (((r['required_qty'] as num?)?.toDouble()) ?? 0),
+      );
+      for (final r in rows) {
+        final id = r['id'] as String;
+        final reqQty = ((r['required_qty'] as num?)?.toDouble()) ?? 0;
+        final curPlanned = ((r['planned_qty'] as num?)?.toDouble()) ?? 0;
+        final share = totalWeight > 0 ? reqQty / totalWeight : 1.0;
+        final newPlanned = (curPlanned + procured * share).clamp(0.0, reqQty);
+        final newPending = (reqQty - newPlanned).clamp(0.0, double.infinity);
+        futures.add(
+          supabase.from('demand_pool').update({
+            'planned_qty': newPlanned,
+            'pending_qty': newPending,
+            'status': newPending <= 0 ? 'FULFILLED' : 'PR_CREATED',
+          }).eq('id', id),
+        );
+      }
+    }
+    if (futures.isNotEmpty) await Future.wait(futures);
   }
 
   void _confirmProcessed(BuildContext ctx) {
@@ -312,9 +416,19 @@ class _ProcurementApprovalsOverviewPageState
   }
 
   void _showApprovalFlow(BuildContext context, _ApprovalDetail approval) {
+    _approvalFlowOverlay?.remove();
     _approvalFlowOverlay = OverlayEntry(
-      builder: (_) => _ApprovalFlowPanel(
-        approval: approval,
+      builder: (_) => ApprovalFlowPanel(
+        entry: ApprovalFlowEntry(
+          approver: approval.approver,
+          approverEmail: approval.approverEmail,
+          status: switch (approval.status) {
+            _ApprovalStatus.approved => ApprovalFlowStatus.approved,
+            _ApprovalStatus.rejected => ApprovalFlowStatus.rejected,
+            _ApprovalStatus.pending => ApprovalFlowStatus.pending,
+          },
+          submittedOn: approval.submittedOn,
+        ),
         onClose: _hideApprovalFlow,
       ),
     );
@@ -774,9 +888,12 @@ class _StatusFilterOptionState extends State<_StatusFilterOption> {
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 80),
           width: double.infinity,
-          color: (!widget.isSelected && _hovered)
-              ? AppTheme.infoBlue
-              : Colors.transparent,
+          decoration: BoxDecoration(
+            color: (!widget.isSelected && _hovered)
+                ? AppTheme.infoBlue
+                : Colors.transparent,
+            borderRadius: AppTheme.hoverRadius,
+          ),
           padding:
               const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
           child: widget.isSelected
@@ -1134,16 +1251,25 @@ class _DetailPanel extends StatelessWidget {
                 Text('Reason', style: _labelStyle),
                 const SizedBox(height: 6),
                 Text(
-                  approval.reason ?? '-',
+                  _display(approval.reason),
                   style: const TextStyle(
                       fontSize: 13, color: AppTheme.textBody),
                 ),
                 const SizedBox(height: 20),
-                // Notes
-                Text('Notes', style: _labelStyle),
+                // Notes to Approver
+                Text('Notes To Approver', style: _labelStyle),
                 const SizedBox(height: 6),
                 Text(
-                  approval.notes ?? '-',
+                  _display(approval.notesToApprover),
+                  style: const TextStyle(
+                      fontSize: 13, color: AppTheme.textBody),
+                ),
+                const SizedBox(height: 20),
+                // Internal Notes
+                Text('Internal Notes', style: _labelStyle),
+                const SizedBox(height: 6),
+                Text(
+                  _display(approval.internalNotes),
                   style: const TextStyle(
                       fontSize: 13, color: AppTheme.textBody),
                 ),
@@ -1152,7 +1278,7 @@ class _DetailPanel extends StatelessWidget {
                 Text('Delivery Address', style: _labelStyle),
                 const SizedBox(height: 6),
                 Text(
-                  approval.deliveryAddress,
+                  _display(approval.deliveryAddress),
                   style: const TextStyle(
                     fontSize: 13,
                     fontWeight: FontWeight.w500,
@@ -1165,7 +1291,7 @@ class _DetailPanel extends StatelessWidget {
                 Text('Reference#', style: _labelStyle),
                 const SizedBox(height: 6),
                 Text(
-                  approval.referenceNumber,
+                  _display(approval.prReferenceNumber),
                   style: const TextStyle(
                       fontSize: 13, color: AppTheme.textBody),
                 ),
@@ -1628,7 +1754,10 @@ class _MoreMenuItemState extends State<_MoreMenuItem> {
         onTap: widget.onTap,
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 80),
-          color: _hovered ? AppTheme.infoBlue : Colors.transparent,
+          decoration: BoxDecoration(
+            color: _hovered ? AppTheme.infoBlue : Colors.transparent,
+            borderRadius: AppTheme.hoverRadius,
+          ),
           width: double.infinity,
           padding: const EdgeInsets.symmetric(
               horizontal: 16, vertical: 10),
@@ -1975,7 +2104,9 @@ class _ItemCard extends StatelessWidget {
                         color: AppTheme.textSecondary)),
                 const SizedBox(height: 4),
                 Text(
-                  _fmt(item.discount),
+                  item.discount > 0
+                      ? '${item.discount.toStringAsFixed(2)}%'
+                      : '—',
                   style: const TextStyle(
                       fontSize: 13, color: AppTheme.textBody),
                 ),
@@ -2994,254 +3125,6 @@ class _ActionToast extends StatelessWidget {
           ),
         ),
       ],
-    );
-  }
-}
-
-// ---------------------------------------------------------------------------
-// Approval flow overlay panel
-// ---------------------------------------------------------------------------
-
-class _ApprovalFlowPanel extends StatelessWidget {
-  const _ApprovalFlowPanel(
-      {required this.approval, required this.onClose});
-
-  final _ApprovalDetail approval;
-  final VoidCallback onClose;
-
-  @override
-  Widget build(BuildContext context) {
-    return Stack(
-      children: [
-        Positioned.fill(
-          child: GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onTap: onClose,
-            child: ColoredBox(
-                color: Colors.black.withValues(alpha: 0.45)),
-          ),
-        ),
-        Positioned(
-          right: 0,
-          top: 0,
-          bottom: 0,
-          width: 460,
-          child: Material(
-            color: Colors.white,
-            elevation: 0,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                // Header
-                Padding(
-                  padding: const EdgeInsets.symmetric(
-                      horizontal: 24, vertical: 16),
-                  child: Row(
-                    children: [
-                      const Text(
-                        'Approval Details',
-                        style: TextStyle(
-                          fontSize: 18,
-                          fontWeight: FontWeight.w700,
-                          color: AppTheme.textPrimary,
-                        ),
-                      ),
-                      const Spacer(),
-                      MouseRegion(
-                        cursor: SystemMouseCursors.click,
-                        child: GestureDetector(
-                          onTap: onClose,
-                          child: Container(
-                            width: 32,
-                            height: 32,
-                            alignment: Alignment.center,
-                            decoration: BoxDecoration(
-                              color: AppTheme.bgDisabled,
-                              shape: BoxShape.circle,
-                            ),
-                            child: const Icon(LucideIcons.x,
-                                size: 16,
-                                color: AppTheme.errorRed),
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                const Divider(
-                    height: 1,
-                    thickness: 1,
-                    color: AppTheme.borderColor),
-                Expanded(
-                  child: SingleChildScrollView(
-                    padding: const EdgeInsets.all(24),
-                    child: _ApprovalFlowCard(approval: approval),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-class _ApprovalFlowCard extends StatelessWidget {
-  const _ApprovalFlowCard({required this.approval});
-
-  final _ApprovalDetail approval;
-
-  Color _statusColor(_ApprovalStatus s) => switch (s) {
-        _ApprovalStatus.approved => AppTheme.successGreen,
-        _ApprovalStatus.rejected => AppTheme.errorTextDark,
-        _ApprovalStatus.pending => AppTheme.warningTextDark,
-      };
-
-  String _statusLabel(_ApprovalStatus s) => switch (s) {
-        _ApprovalStatus.approved => 'APPROVED',
-        _ApprovalStatus.rejected => 'REJECTED',
-        _ApprovalStatus.pending => 'PENDING',
-      };
-
-  @override
-  Widget build(BuildContext context) {
-    final statusColor = _statusColor(approval.status);
-    final statusLabel = _statusLabel(approval.status);
-    final initial = approval.approver.trim().isEmpty
-        ? 'Z'
-        : approval.approver.trim()[0].toUpperCase();
-
-    return Container(
-      decoration: BoxDecoration(
-        border: Border.all(
-            color: statusColor.withValues(alpha: 0.35), width: 1.5),
-        borderRadius: BorderRadius.circular(12),
-      ),
-      padding: const EdgeInsets.fromLTRB(20, 16, 20, 20),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.center,
-        children: [
-          // Status badge
-          Container(
-            padding:
-                const EdgeInsets.symmetric(horizontal: 18, vertical: 5),
-            decoration: BoxDecoration(
-              border: Border.all(color: statusColor, width: 1.2),
-              borderRadius: BorderRadius.circular(20),
-            ),
-            child: Text(
-              statusLabel,
-              style: TextStyle(
-                fontSize: 11,
-                fontWeight: FontWeight.w700,
-                color: statusColor,
-                letterSpacing: 0.6,
-              ),
-            ),
-          ),
-          const SizedBox(height: 16),
-          const Divider(color: AppTheme.borderColor),
-          const SizedBox(height: 16),
-          // Avatar + name + email
-          Row(
-            children: [
-              Container(
-                width: 46,
-                height: 46,
-                alignment: Alignment.center,
-                decoration: BoxDecoration(
-                  color: AppTheme.successGreen.withValues(alpha: 0.12),
-                  border: Border.all(
-                      color: AppTheme.successGreen, width: 1.5),
-                  shape: BoxShape.circle,
-                ),
-                child: Text(
-                  initial,
-                  style: const TextStyle(
-                    fontSize: 18,
-                    fontWeight: FontWeight.w700,
-                    color: AppTheme.successGreen,
-                  ),
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      approval.approver,
-                      style: const TextStyle(
-                        fontSize: 14,
-                        fontWeight: FontWeight.w600,
-                        color: AppTheme.textPrimary,
-                      ),
-                    ),
-                    const SizedBox(height: 2),
-                    const Text(
-                      'zabnixprivatelimited@gmail.com',
-                      style: TextStyle(
-                          fontSize: 13,
-                          color: AppTheme.textSecondary),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 16),
-          const Divider(color: AppTheme.borderColor),
-          const SizedBox(height: 12),
-          // Submitted on / Approved on
-          Align(
-            alignment: Alignment.centerLeft,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                _DateRow(label: 'Submitted On:', date: approval.submittedOn),
-                const SizedBox(height: 6),
-                if (approval.status == _ApprovalStatus.approved)
-                  _DateRow(
-                      label: 'Approved On:', date: approval.submittedOn),
-                if (approval.status == _ApprovalStatus.rejected)
-                  _DateRow(
-                      label: 'Rejected On:', date: approval.submittedOn),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _DateRow extends StatelessWidget {
-  const _DateRow({required this.label, required this.date});
-
-  final String label;
-  final String date;
-
-  @override
-  Widget build(BuildContext context) {
-    return RichText(
-      text: TextSpan(
-        children: [
-          TextSpan(
-            text: '$label ',
-            style: const TextStyle(
-                fontSize: 13, color: AppTheme.textSecondary),
-          ),
-          TextSpan(
-            text: date,
-            style: const TextStyle(
-              fontSize: 13,
-              fontWeight: FontWeight.w500,
-              color: AppTheme.textPrimary,
-            ),
-          ),
-        ],
-      ),
     );
   }
 }

@@ -1,0 +1,9 @@
+# Dart/Flutter analyzer configuration.
+#
+# The `handoff/` tree holds reference snapshots of files copied verbatim for
+# integration handoffs. Those copies are NOT part of the build — analyzing them
+# produces false errors (e.g. relative imports that only resolve at the file's
+# real path). Exclude the whole tree so it never pollutes project analysis.
+analyzer:
+  exclude:
+    - handoff/**

@@ -7,29 +7,306 @@ import 'package:intl/intl.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import 'package:zerpai_erp/app/routing/app_router.dart';
 import 'package:zerpai_erp/core/theme/app_theme.dart';
+import 'package:zerpai_erp/core/logging/app_logger.dart';
+import 'package:zerpai_erp/modules/sales/credit_note/models/credit_note_model.dart';
+import 'package:zerpai_erp/modules/sales/credit_note/providers/credit_note_provider.dart';
+import 'package:zerpai_erp/shared/utils/zerpai_toast.dart';
 import 'package:zerpai_erp/modules/sales/credit_note/presentation/pages/column_customizer.dart';
 import 'package:zerpai_erp/modules/sales/credit_note/presentation/pages/credit_note_bulk_update_dialog.dart';
+import 'package:zerpai_erp/shared/widgets/inputs/favorite_filter_dropdown.dart';
 import 'package:zerpai_erp/shared/widgets/inputs/z_tooltip.dart';
+import 'package:zerpai_erp/shared/widgets/pdf_corner_ribbon.dart';
+import 'package:zerpai_erp/shared/widgets/skeleton.dart';
+import 'package:zerpai_erp/shared/widgets/tables/table_metrics.dart';
 import 'package:zerpai_erp/shared/widgets/z_button.dart';
 import 'package:zerpai_erp/shared/widgets/zerpai_layout.dart';
 
-class CreditNotesOverviewPage extends StatefulWidget {
-  const CreditNotesOverviewPage({super.key});
+// ── Loading skeleton (matching sales_return) ──────────────────────────────────
+
+class _CreditNotesOverviewSkeleton extends StatelessWidget {
+  /// Mirror the split (list + detail) layout rather than the full-width table.
+  /// The placeholder has to match the view it resolves into, otherwise the page
+  /// visibly snaps from one layout to the other the moment data lands.
+  final bool split;
+
+  const _CreditNotesOverviewSkeleton({this.split = false});
 
   @override
-  State<CreditNotesOverviewPage> createState() =>
+  Widget build(BuildContext context) => split ? _splitLayout() : _tableLayout();
+
+  /// Full-width table: toolbar, header row, then body rows.
+  Widget _tableLayout() {
+    const columnWidths = <double>[90, 130, 120, 90, 150, 100, 80, 90, 80, 90];
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Container(
+          height: 64,
+          padding: const EdgeInsets.symmetric(horizontal: 24),
+          child: Row(
+            children: const [
+              Skeleton(width: 180, height: 22),
+              Spacer(),
+              Skeleton(width: 72, height: 34, borderRadius: 4),
+              SizedBox(width: 12),
+              Skeleton(width: 36, height: 36, borderRadius: 4),
+            ],
+          ),
+        ),
+        const Divider(height: 1, color: AppTheme.borderLight),
+        Container(
+          height: 40,
+          color: AppTheme.bgLight,
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          child: Row(
+            children: [
+              const Skeleton(width: 16, height: 16, borderRadius: 3),
+              const SizedBox(width: 16),
+              for (final width in columnWidths) ...[
+                Skeleton(width: width, height: 12),
+                const SizedBox(width: 24),
+              ],
+            ],
+          ),
+        ),
+        const Divider(height: 1, color: AppTheme.borderLight),
+        Expanded(
+          child: ListView.separated(
+            padding: EdgeInsets.zero,
+            itemCount: 10,
+            separatorBuilder: (_, __) =>
+                const Divider(height: 1, color: AppTheme.borderLight),
+            itemBuilder: (_, __) => Padding(
+              padding: const EdgeInsets.symmetric(
+                horizontal: 16,
+                vertical: 16,
+              ),
+              child: Row(
+                children: [
+                  const Skeleton(width: 16, height: 16, borderRadius: 3),
+                  const SizedBox(width: 16),
+                  for (final width in columnWidths) ...[
+                    Skeleton(width: width, height: 12),
+                    const SizedBox(width: 24),
+                  ],
+                ],
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _splitLayout() {
+    return Row(
+      children: [
+        // Left panel — compact list skeleton
+        SizedBox(
+          width: 320,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              // Toolbar
+              Container(
+                height: 56,
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                decoration: const BoxDecoration(
+                  color: Colors.white,
+                  border: Border(
+                    bottom: BorderSide(color: AppTheme.borderLight),
+                  ),
+                ),
+                child: Row(
+                  children: const [
+                    Skeleton(width: 120, height: 18),
+                    Spacer(),
+                    Skeleton(width: 64, height: 28),
+                    SizedBox(width: 8),
+                    Skeleton(width: 28, height: 28),
+                  ],
+                ),
+              ),
+              // List items
+              Expanded(
+                child: ListView.separated(
+                  padding: EdgeInsets.zero,
+                  itemCount: 8,
+                  separatorBuilder: (_, __) =>
+                      const Divider(height: 1, color: AppTheme.borderLight),
+                  itemBuilder: (_, __) => Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 14,
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: const [
+                        Skeleton(width: 140, height: 13),
+                        SizedBox(height: 6),
+                        Skeleton(width: 100, height: 11),
+                        SizedBox(height: 4),
+                        Skeleton(width: 60, height: 11),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+        // Vertical divider
+        const VerticalDivider(width: 1, color: AppTheme.borderLight),
+        // Right panel — detail skeleton
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              // Header
+              Container(
+                height: 56,
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                decoration: const BoxDecoration(
+                  color: Colors.white,
+                  border: Border(
+                    bottom: BorderSide(color: AppTheme.borderLight),
+                  ),
+                ),
+                child: Row(
+                  children: const [
+                    Skeleton(width: 130, height: 18),
+                    SizedBox(width: 12),
+                    Skeleton(width: 70, height: 22, borderRadius: 12),
+                    Spacer(),
+                    Skeleton(width: 28, height: 28),
+                    SizedBox(width: 8),
+                    Skeleton(width: 28, height: 28),
+                  ],
+                ),
+              ),
+              // Action bar
+              Container(
+                height: 44,
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                decoration: const BoxDecoration(
+                  color: AppTheme.backgroundColor,
+                  border: Border(
+                    bottom: BorderSide(color: AppTheme.borderLight),
+                  ),
+                ),
+                child: Row(
+                  children: const [
+                    Skeleton(width: 50, height: 14),
+                    SizedBox(width: 20),
+                    Skeleton(width: 60, height: 14),
+                    SizedBox(width: 20),
+                    Skeleton(width: 80, height: 14),
+                    SizedBox(width: 20),
+                    Skeleton(width: 28, height: 14),
+                  ],
+                ),
+              ),
+              // Body
+              Expanded(
+                child: Padding(
+                  padding: const EdgeInsets.all(24),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Skeleton(width: 180, height: 20),
+                      const SizedBox(height: 8),
+                      const Skeleton(width: 120, height: 14),
+                      const SizedBox(height: 24),
+                      const Skeleton(height: 40),
+                      const SizedBox(height: 24),
+                      // Items table header
+                      Container(
+                        height: 36,
+                        color: const Color(0xFFF3F4F6),
+                        padding: const EdgeInsets.symmetric(horizontal: 16),
+                        child: Row(
+                          children: const [
+                            Skeleton(width: 24, height: 12),
+                            SizedBox(width: 16),
+                            Expanded(child: Skeleton(height: 12)),
+                            SizedBox(width: 16),
+                            Skeleton(width: 70, height: 12),
+                            SizedBox(width: 16),
+                            Skeleton(width: 60, height: 12),
+                            SizedBox(width: 16),
+                            Skeleton(width: 70, height: 12),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 1),
+                      // Items rows
+                      ...List.generate(
+                        3,
+                        (_) => Padding(
+                          padding: const EdgeInsets.symmetric(
+                            vertical: 14,
+                            horizontal: 16,
+                          ),
+                          child: Row(
+                            children: const [
+                              Skeleton(width: 24, height: 12),
+                              SizedBox(width: 16),
+                              Expanded(child: Skeleton(height: 12)),
+                              SizedBox(width: 16),
+                              Skeleton(width: 70, height: 12),
+                              SizedBox(width: 16),
+                              Skeleton(width: 60, height: 12),
+                              SizedBox(width: 16),
+                              Skeleton(width: 70, height: 12),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class CreditNotesOverviewPage extends ConsumerStatefulWidget {
+  /// Credit note number to open in the detail pane on arrival. Set by the
+  /// report page's row tap (`?cn=`) so the deep link restores the same view.
+  final String? initialCreditNoteNumber;
+
+  const CreditNotesOverviewPage({super.key, this.initialCreditNoteNumber});
+
+  @override
+  ConsumerState<CreditNotesOverviewPage> createState() =>
       _CreditNotesOverviewPageState();
 }
 
-class _CreditNotesOverviewPageState extends State<CreditNotesOverviewPage> {
+class _CreditNotesOverviewPageState
+    extends ConsumerState<CreditNotesOverviewPage> {
   late Map<String, double> _columnWidths;
 
+  /// Total width the header row and every body row lay out to.
+  ///
+  /// This must resolve each column exactly the way the cells do, including the
+  /// `forId` fallback: summing only the entries present in [_columnWidths]
+  /// under-counts any visible column missing from the map, and the row then
+  /// overflows by that column's width.
   double get _tableWidth {
-    final visibleIds = _visibleColumns.map((c) => c.id).toSet();
-    final colSum = _columnWidths.entries
-        .where((e) => visibleIds.contains(e.key))
-        .fold(0.0, (sum, e) => sum + e.value);
-    return colSum + 92; // 16(pad) + 28(icon) + 32(checkbox) + 16(pad)
+    final clip = _textMode == 'clip';
+    final colSum = _visibleColumns.fold<double>(
+      0.0,
+      (sum, c) =>
+          sum +
+          (_columnWidths[c.id] ?? _CnColumnWidths.forId(c.id, clip: clip)),
+    );
+    return colSum +
+        ZTableMetrics.chrome(hasSelection: _selectedIndices.isNotEmpty);
   }
 
   void _resizeColumn(String id, double delta) {
@@ -39,96 +316,50 @@ class _CreditNotesOverviewPageState extends State<CreditNotesOverviewPage> {
     });
   }
 
-  final _rows = <_CreditNoteRow>[
-    _CreditNoteRow(
-      date: '15-05-2026',
-      location: 'ZABNIX PRIVATE LIMITED',
-      creditNoteNumber: 'CN-00011',
-      referenceNumber: '-',
-      customerName: 'CUS-1',
-      invoiceNumber: 'INV-000082',
-      status: 'OPEN',
-      amount: '504.00',
-      balance: '0.00',
-      issueDate: '15-05-2026',
-      salesPerson: 'ALTHAF',
-    ),
-    _CreditNoteRow(
-      date: '12-05-2026',
-      location: 'ZABNIX PRIVATE LIMITED',
-      creditNoteNumber: 'CN-00010',
-      referenceNumber: 'REF-0042',
-      customerName: 'CUS-3',
-      invoiceNumber: 'INV-000079',
-      status: 'CLOSED',
-      amount: '1,250.00',
-      balance: '0.00',
-      issueDate: '12-05-2026',
-      salesPerson: 'MUHAMMED',
-    ),
-    _CreditNoteRow(
-      date: '10-05-2026',
-      location: 'ZABNIX PRIVATE LIMITED',
-      creditNoteNumber: 'CN-00009',
-      referenceNumber: 'REF-0039',
-      customerName: 'CUS-7',
-      invoiceNumber: 'INV-000075',
-      status: 'DRAFT',
-      amount: '320.00',
-      balance: '320.00',
-      issueDate: '10-05-2026',
-      salesPerson: 'ALTHAF',
-    ),
-    _CreditNoteRow(
-      date: '08-05-2026',
-      location: 'ZABNIX PRIVATE LIMITED',
-      creditNoteNumber: 'CN-00008',
-      referenceNumber: '-',
-      customerName: 'CUS-12',
-      invoiceNumber: 'INV-000071',
-      status: 'VOID',
-      amount: '780.50',
-      balance: '0.00',
-      issueDate: '08-05-2026',
-      salesPerson: 'RASHID',
-    ),
-    _CreditNoteRow(
-      date: '05-05-2026',
-      location: 'ZABNIX PRIVATE LIMITED',
-      creditNoteNumber: 'CN-00007',
-      referenceNumber: 'REF-0035',
-      customerName: 'CUS-5',
-      invoiceNumber: 'INV-000068',
-      status: 'PENDING APPROVAL',
-      amount: '2,100.00',
-      balance: '2,100.00',
-      issueDate: '05-05-2026',
-      salesPerson: 'MUHAMMED',
-    ),
-    _CreditNoteRow(
-      date: '02-05-2026',
-      location: 'ZABNIX PRIVATE LIMITED',
-      creditNoteNumber: 'CN-00006',
-      referenceNumber: 'REF-0031',
-      customerName: 'CUS-9',
-      invoiceNumber: 'INV-000063',
-      status: 'OPEN',
-      amount: '945.75',
-      balance: '945.75',
-      issueDate: '02-05-2026',
-      salesPerson: 'RASHID',
-    ),
-  ];
+  /// Rows shown in the table, rebuilt from [creditNotesListProvider] on every
+  /// build. Mutations here (bulk toolbar) are visual only and are overwritten
+  /// on the next provider refresh — the source of truth is Supabase.
+  List<_CreditNoteRow> _rows = <_CreditNoteRow>[];
+
+  /// Maps a persisted credit note onto a table row. Columns the API does not
+  /// carry (location, invoice, salesperson, balance) stay explicitly empty
+  /// rather than showing invented values.
+  static _CreditNoteRow _rowFromModel(CreditNoteModel m) {
+    return _CreditNoteRow(
+      id: m.id,
+      date: m.formattedDate,
+      location: '-',
+      creditNoteNumber: m.creditNoteNumber,
+      referenceNumber: (m.referenceNumber?.trim().isNotEmpty ?? false)
+          ? m.referenceNumber!.trim()
+          : '-',
+      customerName: m.customerName ?? m.customerNumber ?? '-',
+      invoiceNumber: '-',
+      status: m.status,
+      amount: m.formattedAmount,
+      balance: '-',
+      issueDate: m.formattedDate,
+      salesPerson: '-',
+    );
+  }
 
   final ScrollController _horizontalScrollController = ScrollController();
-  String _selectedView = 'All';
+  FavoriteFilterOption _activeOption = _cnFilterOptions.first;
+  String get _selectedView => _activeOption.label;
   bool _sortAscending = false;
-  bool _dropdownOpen = false;
+  String _sortColumn = 'creditNoteNumber';
+
+  // Anchors for the list-header "more" menu — one per view (full / split), only
+  // one of which is mounted at a time.
+  final GlobalKey _fullMoreMenuKey = GlobalKey();
+  final GlobalKey _compactMoreMenuKey = GlobalKey();
   bool _columnMenuOpen = false;
-  bool _favoritesExpanded = true;
+  bool _isDeleting = false;
+  /// Guards the one-shot `?cn=` selection so it can't fight the user's own
+  /// navigation on every later rebuild.
+  bool _deepLinkResolved = false;
   // 'clip' = ellipsis, 'wrap' = text wraps
   String _textMode = 'clip';
-  final Set<String> _starredViews = {'Draft', 'Approved', 'Open', 'Closed', 'Void', 'Invoice unassociated'};
   final Set<int> _selectedIndices = {};
   int? _detailIndex;
   List<ColumnConfig> _columns = _defaultColumns();
@@ -149,28 +380,54 @@ class _CreditNotesOverviewPageState extends State<CreditNotesOverviewPage> {
   final LayerLink _moreActionLink = LayerLink();
   OverlayEntry? _moreActionOverlay;
 
-  static const _viewOptions = [
-    'All',
-    'Draft',
-    'Locked',
-    'Pending Approval',
-    'Approved',
-    'Open',
-    'Closed',
-    'Void',
-    'Invoice unassociated',
+  /// Shared with the credit note report page so a view starred in one place
+  /// shows up as a favorite in the other (same `credit_notes` module bucket).
+  static const _cnFilterOptions = <FavoriteFilterOption>[
+    FavoriteFilterOption(label: 'All', value: 'All'),
+    FavoriteFilterOption(label: 'Draft', value: 'Draft'),
+    FavoriteFilterOption(label: 'Locked', value: 'Locked'),
+    FavoriteFilterOption(label: 'Pending Approval', value: 'Pending Approval'),
+    FavoriteFilterOption(label: 'Approved', value: 'Approved'),
+    FavoriteFilterOption(label: 'Open', value: 'Open'),
+    FavoriteFilterOption(label: 'Closed', value: 'Closed'),
+    FavoriteFilterOption(label: 'Void', value: 'Void'),
+    FavoriteFilterOption(
+      label: 'Invoice unassociated',
+      value: 'Invoice unassociated',
+    ),
   ];
+
+  void _onFilterChanged(FavoriteFilterOption option) {
+    setState(() {
+      _activeOption = option;
+      _columnMenuOpen = false;
+      _detailIndex = null;
+      _selectedIndices.clear();
+    });
+  }
 
   List<_CreditNoteRow> get _filteredRows {
     final base = _selectedView == 'All'
         ? List<_CreditNoteRow>.from(_rows)
         : _rows.where((r) => r.status.toUpperCase() == _selectedView.toUpperCase()).toList();
     base.sort((a, b) {
-      final cmp = a.creditNoteNumber.compareTo(b.creditNoteNumber);
+      final cmp = switch (_sortColumn) {
+        'date' => a.date.compareTo(b.date),
+        'referenceNumber' => a.referenceNumber.compareTo(b.referenceNumber),
+        'customerName' => a.customerName.toLowerCase().compareTo(
+          b.customerName.toLowerCase(),
+        ),
+        'amount' => _amountValue(a.amount).compareTo(_amountValue(b.amount)),
+        _ => a.creditNoteNumber.compareTo(b.creditNoteNumber),
+      };
       return _sortAscending ? cmp : -cmp;
     });
     return base;
   }
+
+  /// Parses a formatted amount like "1,250.00" back to a number for sorting.
+  static double _amountValue(String formatted) =>
+      double.tryParse(formatted.replaceAll(',', '')) ?? 0;
 
   bool get _allSelected =>
       _filteredRows.isNotEmpty && _selectedIndices.length == _filteredRows.length;
@@ -263,6 +520,73 @@ class _CreditNotesOverviewPageState extends State<CreditNotesOverviewPage> {
         _selectedIndices.remove(index);
       }
     });
+  }
+
+  /// Opens the list-header "more" menu anchored under [anchorKey]. Mirrors the
+  /// Anchored list-header "more" menu button handler (the `...` icon near +New).
+  /// Sort by / Export / Manage Custom Fields / Refresh List, with submenus
+  /// expanding to the right.
+  void _showListMoreMenu(BuildContext context, GlobalKey anchorKey) {
+    final box = anchorKey.currentContext?.findRenderObject() as RenderBox?;
+    final screenWidth = MediaQuery.of(context).size.width;
+    // Main card is 200 wide and submenus add 184 to its right.
+    const menuWidth = 200.0;
+    const submenuWidth = 184.0;
+    double menuTop = 65;
+    double menuLeft = screenWidth - menuWidth - 16;
+    if (box != null) {
+      final pos = box.localToGlobal(Offset.zero);
+      menuTop = pos.dy + box.size.height + 4;
+      // Anchor by the LEFT edge so the main card holds its place when a submenu
+      // opens; right-anchoring would shove it aside by the submenu's width.
+      // Keep enough room on the right for the submenu to stay on screen.
+      final maxLeft = screenWidth - 8 - (menuWidth + submenuWidth);
+      final desiredLeft = pos.dx + box.size.width - menuWidth;
+      menuLeft = desiredLeft.clamp(8.0, maxLeft < 8.0 ? 8.0 : maxLeft);
+    }
+    showDialog<void>(
+      context: context,
+      barrierColor: Colors.transparent,
+      barrierDismissible: true,
+      useRootNavigator: true,
+      builder: (dialogContext) => Stack(
+        children: [
+          Positioned.fill(
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: () => Navigator.of(dialogContext).pop(),
+              child: const SizedBox.expand(),
+            ),
+          ),
+          Positioned(
+            top: menuTop,
+            left: menuLeft,
+            child: Material(
+              color: Colors.transparent,
+              child: _CnListMoreMenu(
+                sortColumn: _sortColumn,
+                sortAscending: _sortAscending,
+                onSortChanged: (col, asc) {
+                  Navigator.of(dialogContext).pop();
+                  setState(() {
+                    _sortColumn = col;
+                    _sortAscending = asc;
+                  });
+                },
+                onManageCustomFields: () {
+                  Navigator.of(dialogContext).pop();
+                  _openColumnCustomizer();
+                },
+                onRefreshList: () {
+                  Navigator.of(dialogContext).pop();
+                  ref.invalidate(creditNotesListProvider);
+                },
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
   }
 
   void _openColumnCustomizer() {
@@ -692,11 +1016,7 @@ class _CreditNotesOverviewPageState extends State<CreditNotesOverviewPage> {
                       onTap: () {
                         Navigator.of(ctx).pop();
                         if (rowIndex != null) {
-                          setState(() {
-                            _rows.remove(rowIndex);
-                            _detailIndex = null;
-                            _selectedIndices.clear();
-                          });
+                          _deleteCreditNote(rowIndex);
                         }
                       },
                       child: Container(
@@ -747,6 +1067,41 @@ class _CreditNotesOverviewPageState extends State<CreditNotesOverviewPage> {
         ),
       ),
     );
+  }
+
+  /// Deletes the credit note after the confirmation dialog. The server
+  /// cascades to credit_note_items and the posted ledger rows, so this is one
+  /// call; on success the list refetches and the detail pane closes.
+  Future<void> _deleteCreditNote(_CreditNoteRow row) async {
+    if (_isDeleting) return;
+    if (row.id.isEmpty) {
+      ZerpaiToast.error(context, 'This credit note cannot be deleted.');
+      return;
+    }
+
+    setState(() => _isDeleting = true);
+    try {
+      await ref.read(deleteCreditNoteProvider)(row.id);
+      if (!mounted) return;
+      setState(() {
+        _detailIndex = null;
+        _selectedIndices.clear();
+      });
+      ref.invalidate(creditNotesListProvider);
+      ZerpaiToast.success(context, 'Credit note deleted successfully.');
+    } catch (e, st) {
+      AppLogger.error(
+        'Failed to delete credit note',
+        error: e,
+        stackTrace: st,
+        module: 'credit_note',
+      );
+      if (mounted) {
+        ZerpaiToast.error(context, 'Failed to delete credit note.');
+      }
+    } finally {
+      if (mounted) setState(() => _isDeleting = false);
+    }
   }
 
   void _showVoidReasonDialog(BuildContext context) {
@@ -953,19 +1308,70 @@ class _CreditNotesOverviewPageState extends State<CreditNotesOverviewPage> {
     );
   }
 
-  void _showApplyToInvoicesDialog(BuildContext context, _CreditNoteRow row) {
-    showDialog<void>(
+  /// Invoices each credit note has been applied to, keyed by credit note
+  /// number. Drives the "Credit Applied Invoices" panel and hides the "Apply to
+  /// Invoices" action once the note's credit is spent.
+  final Map<String, List<_CnAppliedInvoice>> _appliedByCreditNote = {};
+
+  List<_CnAppliedInvoice> _appliedFor(_CreditNoteRow row) =>
+      _appliedByCreditNote[row.creditNoteNumber] ?? const [];
+
+  double _appliedTotalFor(_CreditNoteRow row) =>
+      _appliedFor(row).fold(0.0, (sum, a) => sum + a.amountCredited);
+
+  /// True once the note has no credit left to hand out.
+  bool _isFullyApplied(_CreditNoteRow row) {
+    final total = double.tryParse(row.amount.replaceAll(',', '')) ?? 0.0;
+    if (total <= 0) return false;
+    return _appliedTotalFor(row) >= total - 0.005;
+  }
+
+  Future<void> _showApplyToInvoicesDialog(
+    BuildContext context,
+    _CreditNoteRow row,
+  ) async {
+    final result = await showDialog<List<_CnAppliedInvoice>>(
       context: context,
       useRootNavigator: false,
       barrierColor: Colors.black.withValues(alpha: 0.4),
-      builder: (_) => _ApplyToInvoicesDialog(creditNote: row),
+      builder: (_) => _ApplyToInvoicesDialog(
+        creditNote: row,
+        alreadyApplied: _appliedTotalFor(row),
+      ),
     );
+
+    if (result == null || result.isEmpty || !mounted) return;
+    setState(() {
+      _appliedByCreditNote
+          .putIfAbsent(row.creditNoteNumber, () => [])
+          .addAll(result);
+      if (_isFullyApplied(row)) {
+        row.status = 'CLOSED';
+      }
+    });
+  }
+
+  void _removeAppliedInvoice(_CreditNoteRow row, _CnAppliedInvoice applied) {
+    setState(() {
+      _appliedByCreditNote[row.creditNoteNumber]?.remove(applied);
+      if (_appliedByCreditNote[row.creditNoteNumber]?.isEmpty ?? false) {
+        _appliedByCreditNote.remove(row.creditNoteNumber);
+      }
+    });
   }
 
   @override
   void initState() {
     super.initState();
     _columnWidths = _CnColumnWidths.defaults(clip: true);
+  }
+
+  @override
+  void didUpdateWidget(covariant CreditNotesOverviewPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (_detailIndex != null) {
+      setState(() => _detailIndex = null);
+    }
   }
 
   @override
@@ -979,26 +1385,93 @@ class _CreditNotesOverviewPageState extends State<CreditNotesOverviewPage> {
     super.dispose();
   }
 
+  Widget _buildLoadErrorState(Object? error) {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Text(
+              'Failed to load credit notes',
+              style: TextStyle(
+                color: AppTheme.errorRed,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              '$error',
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                fontSize: 12,
+                color: AppTheme.textSecondary,
+              ),
+            ),
+            const SizedBox(height: 16),
+            ZButton.secondary(
+              label: 'Retry',
+              onPressed: () => ref.invalidate(creditNotesListProvider),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
-    return ZerpaiLayout(
-      pageTitle: '',
-      enableBodyScroll: false,
-      useTopPadding: false,
-      useHorizontalPadding: false,
-      child: GestureDetector(
+    // Source of truth is Supabase. Rebuild the table from the provider each
+    // build; keep the last data during a background refresh so the list does
+    // not blank out while a delete is refetching.
+    final creditNotesAsync = ref.watch(creditNotesListProvider(null));
+    final models = creditNotesAsync.valueOrNull;
+    if (models != null) {
+      _rows = models.map(_rowFromModel).toList();
+    }
+    final showLoading = creditNotesAsync.isLoading && _rows.isEmpty;
+    final showError = creditNotesAsync.hasError && _rows.isEmpty;
+
+    // Rows only exist once the fetch resolves, so the deep-linked note can't be
+    // selected until then — resolve it on the first build that has data.
+    if (!_deepLinkResolved && _rows.isNotEmpty) {
+      _deepLinkResolved = true;
+      final target = widget.initialCreditNoteNumber?.trim();
+      if (target != null && target.isNotEmpty) {
+        final index = _filteredRows.indexWhere(
+          (r) => r.creditNoteNumber == target,
+        );
+        if (index >= 0) _detailIndex = index;
+      }
+    }
+
+    return PopScope(
+      canPop: _detailIndex == null,
+      onPopInvokedWithResult: (didPop, result) {
+        if (didPop) return;
+        if (_detailIndex != null) {
+          setState(() => _detailIndex = null);
+        }
+      },
+      child: ZerpaiLayout(
+        pageTitle: '',
+        enableBodyScroll: false,
+        useTopPadding: false,
+        useHorizontalPadding: false,
+        child: GestureDetector(
         behavior: HitTestBehavior.translucent,
         onTap: () {
-          if (_dropdownOpen || _columnMenuOpen) {
-            setState(() {
-              _dropdownOpen = false;
-              _columnMenuOpen = false;
-            });
+          if (_columnMenuOpen) {
+            setState(() => _columnMenuOpen = false);
           }
         },
         child: Container(
           color: AppTheme.backgroundColor,
-          child: Stack(
+          child: showLoading
+              ? _CreditNotesOverviewSkeleton(split: _detailIndex != null)
+              : showError
+                  ? _buildLoadErrorState(creditNotesAsync.error)
+                  : Stack(
             children: [
               if (_detailIndex != null)
                 Positioned.fill(child: _buildSplitView())
@@ -1012,101 +1485,6 @@ class _CreditNotesOverviewPageState extends State<CreditNotesOverviewPage> {
                     const Divider(height: 1, color: AppTheme.borderLight),
                     Expanded(child: _buildFullTable()),
                   ],
-                ),
-              // Dropdown overlay
-              if (_dropdownOpen)
-                Positioned(
-                  top: _detailIndex != null ? 94 : 60,
-                  left: _detailIndex != null ? 30 : 24,
-                  child: Material(
-                    elevation: 0,
-                    color: Colors.transparent,
-                    child: Container(
-                      width: 240,
-                      decoration: BoxDecoration(
-                        color: Colors.white,
-                        borderRadius: BorderRadius.circular(8),
-                        border: Border.all(color: AppTheme.borderLight),
-                        boxShadow: [
-                          BoxShadow(
-                            color: Colors.black.withValues(alpha: 0.12),
-                            blurRadius: 12,
-                            offset: const Offset(0, 4),
-                          ),
-                        ],
-                      ),
-                      child: ConstrainedBox(
-                        constraints: const BoxConstraints(maxHeight: 520),
-                        child: Scrollbar(
-                          thumbVisibility: true,
-                          child: SingleChildScrollView(
-                            child: Column(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                // ── FAVORITES header ─────────────────────────
-                                GestureDetector(
-                                  onTap: () => setState(() =>
-                                      _favoritesExpanded = !_favoritesExpanded),
-                                  child: _DropdownSectionHeader(
-                                    label: 'FAVORITES',
-                                    count: _starredViews.length,
-                                    countColor: AppTheme.primaryBlue,
-                                    expanded: _favoritesExpanded,
-                                  ),
-                                ),
-                                // ── Starred items ─────────────────────────────
-                                if (_favoritesExpanded && _starredViews.isNotEmpty)
-                                  ..._viewOptions
-                                      .where((opt) => _starredViews.contains(opt))
-                                      .map(
-                                        (opt) => _ViewFilterOption(
-                                          label: opt,
-                                          selected: opt == _selectedView,
-                                          starred: true,
-                                          onStarTap: () => setState(() => _starredViews.remove(opt)),
-                                          onTap: () => setState(() {
-                                            _selectedView = opt;
-                                            _dropdownOpen = false;
-                                            _detailIndex = null;
-                                            _selectedIndices.clear();
-                                          }),
-                                        ),
-                                      ),
-                                // ── DEFAULT FILTERS header (non-collapsible) ──
-                                _DropdownSectionHeader(
-                                  label: 'DEFAULT FILTERS',
-                                  count: _viewOptions.length,
-                                  countColor: AppTheme.accentGreen,
-                                  expanded: true,
-                                ),
-                                // ── All 9 view options always visible ─────────
-                                ..._viewOptions.map(
-                                  (opt) => _ViewFilterOption(
-                                    label: opt,
-                                    selected: opt == _selectedView,
-                                    starred: _starredViews.contains(opt),
-                                    onStarTap: () => setState(() {
-                                      if (_starredViews.contains(opt)) {
-                                        _starredViews.remove(opt);
-                                      } else {
-                                        _starredViews.add(opt);
-                                      }
-                                    }),
-                                    onTap: () => setState(() {
-                                      _selectedView = opt;
-                                      _dropdownOpen = false;
-                                      _detailIndex = null;
-                                      _selectedIndices.clear();
-                                    }),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
                 ),
               if (_columnMenuOpen)
                 Positioned(
@@ -1157,7 +1535,8 @@ class _CreditNotesOverviewPageState extends State<CreditNotesOverviewPage> {
           ),
         ),
       ),
-    );
+    ),
+  );
   }
 
   Widget _buildToolbar(BuildContext context) {
@@ -1166,29 +1545,12 @@ class _CreditNotesOverviewPageState extends State<CreditNotesOverviewPage> {
       padding: const EdgeInsets.symmetric(horizontal: 24),
       child: Row(
         children: [
-          GestureDetector(
-            onTap: () => setState(() => _dropdownOpen = !_dropdownOpen),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  _selectedView == 'All' ? 'All Credit Notes' : _selectedView,
-                  style: AppTheme.pageTitle.copyWith(
-                    fontSize: 20,
-                    fontWeight: FontWeight.w600,
-                    color: AppTheme.textPrimary,
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Icon(
-                  _dropdownOpen
-                      ? LucideIcons.chevronUp
-                      : LucideIcons.chevronDown,
-                  size: 18,
-                  color: AppTheme.primaryBlueDark,
-                ),
-              ],
-            ),
+          FavoriteFilterDropdown(
+            moduleName: 'credit_notes',
+            options: _cnFilterOptions,
+            selectedOption: _activeOption,
+            showChevron: true,
+            onChanged: _onFilterChanged,
           ),
           const Spacer(),
           ZButton.primary(
@@ -1198,13 +1560,14 @@ class _CreditNotesOverviewPageState extends State<CreditNotesOverviewPage> {
           ),
           const SizedBox(width: 12),
           Container(
+            key: _fullMoreMenuKey,
             decoration: BoxDecoration(
               border: Border.all(color: AppTheme.borderLight),
               borderRadius: BorderRadius.circular(4),
             ),
             child: IconButton(
               icon: const Icon(LucideIcons.moreHorizontal, size: 18),
-              onPressed: () {},
+              onPressed: () => _showListMoreMenu(context, _fullMoreMenuKey),
               constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
               padding: EdgeInsets.zero,
               color: AppTheme.textPrimary,
@@ -1216,7 +1579,13 @@ class _CreditNotesOverviewPageState extends State<CreditNotesOverviewPage> {
   }
 
   Widget _buildFullTable() {
-    return Scrollbar(
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        // Floor the table at the *viewport* width, not the window width:
+        // MediaQuery still counts the sidebar, which forced the table ~240px
+        // wider than the content area and left it permanently scrolled right.
+        final viewportWidth = constraints.maxWidth;
+        return Scrollbar(
       controller: _horizontalScrollController,
       thumbVisibility: true,
       trackVisibility: true,
@@ -1226,9 +1595,7 @@ class _CreditNotesOverviewPageState extends State<CreditNotesOverviewPage> {
         controller: _horizontalScrollController,
         scrollDirection: Axis.horizontal,
         child: ConstrainedBox(
-          constraints: BoxConstraints(
-            minWidth: MediaQuery.of(context).size.width,
-          ),
+          constraints: BoxConstraints(minWidth: viewportWidth),
           child: SizedBox(
             width: _tableWidth,
             child: Column(
@@ -1241,7 +1608,6 @@ class _CreditNotesOverviewPageState extends State<CreditNotesOverviewPage> {
                   onSelectAll: _toggleSelectAll,
                   columnMenuOpen: _columnMenuOpen,
                   onColumnMenuTap: () => setState(() {
-                    _dropdownOpen = false;
                     _columnMenuOpen = !_columnMenuOpen;
                   }),
                   columns: _visibleColumns,
@@ -1278,6 +1644,8 @@ class _CreditNotesOverviewPageState extends State<CreditNotesOverviewPage> {
           ),
         ),
       ),
+        );
+      },
     );
   }
 
@@ -1309,32 +1677,13 @@ class _CreditNotesOverviewPageState extends State<CreditNotesOverviewPage> {
                   ),
             child: Row(
               children: [
-                GestureDetector(
-                  onTap: () =>
-                      setState(() => _dropdownOpen = !_dropdownOpen),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(
-                        _selectedView == 'All'
-                            ? 'All Credit Notes'
-                            : _selectedView,
-                        style: const TextStyle(
-                          fontSize: 16,
-                          fontWeight: FontWeight.w700,
-                          color: AppTheme.textPrimary,
-                        ),
-                      ),
-                      const SizedBox(width: 6),
-                      Icon(
-                        _dropdownOpen
-                            ? LucideIcons.chevronUp
-                            : LucideIcons.chevronDown,
-                        size: 16,
-                        color: AppTheme.primaryBlueDark,
-                      ),
-                    ],
-                  ),
+                FavoriteFilterDropdown(
+                  moduleName: 'credit_notes',
+                  options: _cnFilterOptions,
+                  selectedOption: _activeOption,
+                  showChevron: true,
+                  isCompact: true,
+                  onChanged: _onFilterChanged,
                 ),
                 const Spacer(),
                 GestureDetector(
@@ -1351,15 +1700,20 @@ class _CreditNotesOverviewPageState extends State<CreditNotesOverviewPage> {
                   ),
                 ),
                 const SizedBox(width: 10),
-                Container(
-                  width: 32,
-                  height: 32,
-                  decoration: BoxDecoration(
-                    border: Border.all(color: AppTheme.borderLight),
-                    borderRadius: BorderRadius.circular(4),
+                GestureDetector(
+                  onTap: () =>
+                      _showListMoreMenu(context, _compactMoreMenuKey),
+                  child: Container(
+                    key: _compactMoreMenuKey,
+                    width: 32,
+                    height: 32,
+                    decoration: BoxDecoration(
+                      border: Border.all(color: AppTheme.borderLight),
+                      borderRadius: BorderRadius.circular(4),
+                    ),
+                    child: const Icon(LucideIcons.moreHorizontal,
+                        size: 16, color: AppTheme.textPrimary),
                   ),
-                  child: const Icon(LucideIcons.moreHorizontal,
-                      size: 16, color: AppTheme.textPrimary),
                 ),
               ],
             ),
@@ -1388,7 +1742,7 @@ class _CreditNotesOverviewPageState extends State<CreditNotesOverviewPage> {
   Widget _buildDetailPanel() {
     final row = _filteredRows[_detailIndex!];
     return Container(
-      color: AppTheme.bgLight,
+      color: Colors.white,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -1402,6 +1756,11 @@ class _CreditNotesOverviewPageState extends State<CreditNotesOverviewPage> {
             ),
             child: Row(
               children: [
+                _DetailHeaderIconButton(
+                  icon: LucideIcons.arrowLeft,
+                  onTap: () => setState(() => _detailIndex = null),
+                ),
+                const SizedBox(width: 12),
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -1475,9 +1834,12 @@ class _CreditNotesOverviewPageState extends State<CreditNotesOverviewPage> {
                   _DetailActionBtn(
                       icon: LucideIcons.pencil,
                       label: 'Edit',
+                      // The create page loads the note by id and saving updates
+                      // it. edit_id is a query param, not `state.extra`: the
+                      // top-level org-id redirect drops `extra` across a
+                      // redirect, and a query param is also refresh-safe.
                       onTap: () => context.go(
-                        '${AppRoutes.creditNotesEdit}/${row.creditNoteNumber}',
-                        extra: row.customerName,
+                        '${AppRoutes.creditNotesCreate}?edit_id=${row.id}',
                       )),
                   const _DetailActionDivider(),
                   _DetailActionBtn(
@@ -1495,16 +1857,20 @@ class _CreditNotesOverviewPageState extends State<CreditNotesOverviewPage> {
                 ),
                 const _DetailActionDivider(),
                 if (row.status.toUpperCase() != 'VOID') ...[
-                  _DetailActionBtn(
-                      icon: LucideIcons.fileUp,
-                      label: 'Apply to Invoices',
-                      onTap: () => _showApplyToInvoicesDialog(context, row)),
-                  const _DetailActionDivider(),
-                  _DetailActionBtn(
-                      icon: LucideIcons.rotateCcw,
-                      label: 'Refund',
-                      onTap: () {}),
-                  const _DetailActionDivider(),
+                  // Drops off once the note's credit is fully applied — there
+                  // is nothing left to hand to another invoice.
+                  if (!_isFullyApplied(row)) ...[
+                    _DetailActionBtn(
+                        icon: LucideIcons.fileUp,
+                        label: 'Apply to Invoices',
+                        onTap: () => _showApplyToInvoicesDialog(context, row)),
+                    const _DetailActionDivider(),
+                    _DetailActionBtn(
+                        icon: LucideIcons.rotateCcw,
+                        label: 'Refund',
+                        onTap: () {}),
+                    const _DetailActionDivider(),
+                  ],
                 ] else ...[
                   _DetailActionBtn(
                       icon: LucideIcons.rotateCw,
@@ -1606,7 +1972,20 @@ class _CreditNotesOverviewPageState extends State<CreditNotesOverviewPage> {
                           ),
                         ),
                       ],
-                      MouseRegion(
+                      if (_appliedFor(row).isNotEmpty) ...[
+                        _CnAppliedInvoicesPanel(
+                          applied: _appliedFor(row),
+                          onRemove: (a) => _removeAppliedInvoice(row, a),
+                        ),
+                        const SizedBox(height: 20),
+                      ],
+                      // Paper capped and centred. The ribbon is scaled to match
+                      // in _CnDocumentPreview, so it stays proportional rather
+                      // than looking oversized on the narrower page.
+                      Center(
+                        child: ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 900),
+                          child: MouseRegion(
                         onEnter: (_) => setState(() => _pdfHovered = true),
                         onExit: (_) => setState(() => _pdfHovered = false),
                         child: Stack(
@@ -1616,8 +1995,8 @@ class _CreditNotesOverviewPageState extends State<CreditNotesOverviewPage> {
                             // Customize button — visible only on hover or when dropdown is open
                             if (_pdfHovered || _customizeOverlay != null)
                               Positioned(
-                                top: 12,
-                                right: 12,
+                                top: 72,
+                                right: 72,
                                 child: CompositedTransformTarget(
                                   link: _customizeLink,
                                   child: GestureDetector(
@@ -1652,6 +2031,8 @@ class _CreditNotesOverviewPageState extends State<CreditNotesOverviewPage> {
                                 ),
                               ),
                           ],
+                        ),
+                          ),
                         ),
                       ),
                       const SizedBox(height: 24),
@@ -1950,16 +2331,19 @@ class _BulkActionButtonState extends State<_BulkActionButton> {
     return MouseRegion(
       onEnter: (_) => setState(() => _hovered = true),
       onExit: (_) => setState(() => _hovered = false),
+      cursor: SystemMouseCursors.click,
       child: GestureDetector(
         onTap: widget.onTap,
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 120),
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+          // Hover lifts the button onto a white chip with a darker border, the
+          // same treatment as the document action bars elsewhere in sales.
           decoration: BoxDecoration(
-            color: _hovered
-                ? AppTheme.primaryBlue.withValues(alpha: 0.06)
-                : Colors.transparent,
-            border: Border.all(color: AppTheme.borderLight),
+            color: _hovered ? Colors.white : Colors.transparent,
+            border: Border.all(
+              color: _hovered ? AppTheme.borderColor : AppTheme.borderLight,
+            ),
             borderRadius: BorderRadius.circular(4),
           ),
           child: Row(
@@ -2014,6 +2398,7 @@ class _MoreActionMenuOptionState extends State<_MoreActionMenuOption> {
     return MouseRegion(
       onEnter: (_) => setState(() => _hovered = true),
       onExit: (_) => setState(() => _hovered = false),
+      cursor: SystemMouseCursors.click,
       child: GestureDetector(
         onTap: widget.onTap,
         child: Container(
@@ -2063,6 +2448,7 @@ class _DownloadMenuOptionState extends State<_DownloadMenuOption> {
     return MouseRegion(
       onEnter: (_) => setState(() => _hovered = true),
       onExit: (_) => setState(() => _hovered = false),
+      cursor: SystemMouseCursors.click,
       child: GestureDetector(
         onTap: widget.onTap,
         child: Container(
@@ -2114,6 +2500,7 @@ class _CustomizeMenuOptionState extends State<_CustomizeMenuOption> {
     return MouseRegion(
       onEnter: (_) => setState(() => _hovered = true),
       onExit: (_) => setState(() => _hovered = false),
+      cursor: SystemMouseCursors.click,
       child: GestureDetector(
         onTap: widget.onTap,
         child: Container(
@@ -2129,145 +2516,6 @@ class _CustomizeMenuOptionState extends State<_CustomizeMenuOption> {
               color: _hovered ? Colors.white : AppTheme.textPrimary,
               fontWeight: FontWeight.w400,
             ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _DropdownSectionHeader extends StatelessWidget {
-  const _DropdownSectionHeader({
-    required this.label,
-    required this.count,
-    required this.countColor,
-    required this.expanded,
-  });
-
-  final String label;
-  final int count;
-  final Color countColor;
-  final bool expanded;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      height: 32,
-      padding: const EdgeInsets.symmetric(horizontal: 14),
-      color: const Color(0xFFF5F6FA),
-      child: Row(
-        children: [
-          Icon(
-            expanded ? LucideIcons.chevronDown : LucideIcons.chevronRight,
-            size: 13,
-            color: AppTheme.textSecondary,
-          ),
-          const SizedBox(width: 6),
-          Expanded(
-            child: Text(
-              label,
-              style: const TextStyle(
-                fontSize: 11,
-                fontWeight: FontWeight.w700,
-                color: AppTheme.textSecondary,
-                letterSpacing: 0.4,
-              ),
-            ),
-          ),
-          if (count > 0)
-            Container(
-              padding:
-                  const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
-              decoration: BoxDecoration(
-                color: countColor,
-                borderRadius: BorderRadius.circular(10),
-              ),
-              child: Text(
-                '$count',
-                style: const TextStyle(
-                  fontSize: 11,
-                  fontWeight: FontWeight.w600,
-                  color: Colors.white,
-                ),
-              ),
-            ),
-        ],
-      ),
-    );
-  }
-}
-
-class _ViewFilterOption extends StatefulWidget {
-  final String label;
-  final bool selected;
-  final bool starred;
-  final VoidCallback onTap;
-  final VoidCallback onStarTap;
-  const _ViewFilterOption({
-    required this.label,
-    required this.selected,
-    required this.onTap,
-    required this.onStarTap,
-    this.starred = false,
-  });
-
-  @override
-  State<_ViewFilterOption> createState() => _ViewFilterOptionState();
-}
-
-class _ViewFilterOptionState extends State<_ViewFilterOption> {
-  bool _hovered = false;
-
-  @override
-  Widget build(BuildContext context) {
-    return MouseRegion(
-      onEnter: (_) => setState(() => _hovered = true),
-      onExit: (_) => setState(() => _hovered = false),
-      child: GestureDetector(
-        onTap: widget.onTap,
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
-          decoration: BoxDecoration(
-            color: widget.selected
-                ? AppTheme.primaryBlue
-                : _hovered
-                    ? AppTheme.primaryBlue.withValues(alpha: 0.06)
-                    : Colors.transparent,
-          ),
-          child: Row(
-            children: [
-              Expanded(
-                child: Text(
-                  widget.label,
-                  style: TextStyle(
-                    fontSize: 13,
-                    fontWeight: widget.selected
-                        ? FontWeight.w500
-                        : FontWeight.w400,
-                    color: widget.selected
-                        ? Colors.white
-                        : AppTheme.textPrimary,
-                  ),
-                ),
-              ),
-              // Toggleable star
-              GestureDetector(
-                onTap: widget.onStarTap,
-                behavior: HitTestBehavior.opaque,
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
-                  child: Icon(
-                    widget.starred ? Icons.star : Icons.star_border,
-                    size: 16,
-                    color: widget.selected
-                        ? Colors.white.withValues(alpha: 0.85)
-                        : widget.starred
-                            ? const Color(0xFFE8A838)   // orange when starred
-                            : AppTheme.borderLight,      // grey when not starred
-                  ),
-                ),
-              ),
-            ],
           ),
         ),
       ),
@@ -2312,6 +2560,7 @@ class _ColumnMenuOptionState extends State<_ColumnMenuOption> {
     return MouseRegion(
       onEnter: (_) => setState(() => _hovered = true),
       onExit: (_) => setState(() => _hovered = false),
+      cursor: SystemMouseCursors.click,
       child: GestureDetector(
         onTap: widget.onTap,
         child: Container(
@@ -2401,12 +2650,14 @@ class _CnTableHeader extends StatelessWidget {
     return Container(
       height: 40,
       color: AppTheme.bgLight,
-      padding: const EdgeInsets.symmetric(horizontal: 16),
+      padding: const EdgeInsets.symmetric(
+        horizontal: ZTableMetrics.hPad,
+      ),
       child: Row(
         children: [
           if (!hasSelection)
             SizedBox(
-              width: 28,
+              width: ZTableMetrics.menuIcon,
               child: GestureDetector(
                 onTap: onColumnMenuTap,
                 child: Icon(
@@ -2419,7 +2670,7 @@ class _CnTableHeader extends StatelessWidget {
               ),
             ),
           SizedBox(
-            width: 32,
+            width: ZTableMetrics.checkbox,
             child: Checkbox(
               value: allSelected || someSelected,
               tristate: false,
@@ -2448,7 +2699,7 @@ class _CnTableHeader extends StatelessWidget {
   }
 }
 
-class _CnTableRow extends StatelessWidget {
+class _CnTableRow extends StatefulWidget {
   const _CnTableRow({
     required this.row,
     required this.selected,
@@ -2468,6 +2719,35 @@ class _CnTableRow extends StatelessWidget {
   final Map<String, double> columnWidths;
   final VoidCallback? onTap;
 
+  /// Kept on the widget rather than the state: `_CnCompactItem` calls it
+  /// statically to colour the same statuses in the split-view list.
+  static Color _statusColor(String status) {
+    switch (status.toUpperCase()) {
+      case 'OPEN': return AppTheme.primaryBlue;
+      case 'CLOSED': return AppTheme.textSecondary;
+      case 'DRAFT': return const Color(0xFFE67E22);
+      case 'VOID': return const Color(0xFF666666);
+      case 'PENDING APPROVAL': return const Color(0xFF9B59B6);
+      default: return AppTheme.primaryBlue;
+    }
+  }
+
+  @override
+  State<_CnTableRow> createState() => _CnTableRowState();
+}
+
+class _CnTableRowState extends State<_CnTableRow> {
+  bool _hovered = false;
+
+  _CreditNoteRow get row => widget.row;
+  bool get selected => widget.selected;
+  bool get hasSelection => widget.hasSelection;
+  ValueChanged<bool?> get onChanged => widget.onChanged;
+  List<ColumnConfig> get columns => widget.columns;
+  bool get clipText => widget.clipText;
+  Map<String, double> get columnWidths => widget.columnWidths;
+  VoidCallback? get onTap => widget.onTap;
+
   @override
   Widget build(BuildContext context) {
     final isClip = clipText;
@@ -2475,13 +2755,13 @@ class _CnTableRow extends StatelessWidget {
       crossAxisAlignment:
           isClip ? CrossAxisAlignment.center : CrossAxisAlignment.start,
       children: [
-        if (!hasSelection) const SizedBox(width: 28),
+        if (!hasSelection) const SizedBox(width: ZTableMetrics.menuIcon),
         SizedBox(
           height: isClip ? 48 : null,
           child: Align(
             alignment: Alignment.centerLeft,
             child: SizedBox(
-              width: 32,
+              width: ZTableMetrics.checkbox,
               child: Checkbox(
                 value: selected,
                 onChanged: onChanged,
@@ -2503,34 +2783,36 @@ class _CnTableRow extends StatelessWidget {
       ],
     );
 
-    return GestureDetector(
-      onTap: onTap,
-      child: Container(
-        // Clip mode: fixed 48 px row. Wrap mode: grows with content (min 48).
-        height: isClip ? 48 : null,
-        constraints: isClip ? null : const BoxConstraints(minHeight: 48),
-        color: selected
-            ? AppTheme.primaryBlue.withValues(alpha: 0.07)
-            : Colors.transparent,
-        padding: EdgeInsets.symmetric(
-          horizontal: 16,
-          vertical: isClip ? 0 : 10,
+    // Matches the sales return report: selection is the stronger tint, hover a
+    // lighter one, so a hovered row never outshines the selected one.
+    return MouseRegion(
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      cursor: onTap != null
+          ? SystemMouseCursors.click
+          : MouseCursor.defer,
+      child: GestureDetector(
+        onTap: onTap,
+        child: Container(
+          // Clip mode: fixed 48 px row. Wrap mode: grows with content (min 48).
+          height: isClip ? 48 : null,
+          constraints: isClip ? null : const BoxConstraints(minHeight: 48),
+          color: selected
+              ? AppTheme.primaryBlue.withValues(alpha: 0.07)
+              : _hovered
+              ? AppTheme.primaryBlue.withValues(alpha: 0.03)
+              : Colors.transparent,
+          padding: EdgeInsets.symmetric(
+            horizontal: ZTableMetrics.hPad,
+            vertical: isClip ? 0 : 10,
+          ),
+          child: rowContent,
         ),
-        child: rowContent,
       ),
     );
   }
 
-  static Color _statusColor(String status) {
-    switch (status.toUpperCase()) {
-      case 'OPEN': return AppTheme.primaryBlue;
-      case 'CLOSED': return AppTheme.textSecondary;
-      case 'DRAFT': return const Color(0xFFE67E22);
-      case 'VOID': return const Color(0xFF666666);
-      case 'PENDING APPROVAL': return const Color(0xFF9B59B6);
-      default: return AppTheme.primaryBlue;
-    }
-  }
+  Color _statusColor(String status) => _CnTableRow._statusColor(status);
 
   Widget _buildCell(String id, bool clipText) {
     switch (id) {
@@ -2788,6 +3070,7 @@ class _CnBodyText extends StatelessWidget {
 
 class _CreditNoteRow {
   _CreditNoteRow({
+    required this.id,
     required this.date,
     required this.location,
     required this.creditNoteNumber,
@@ -2801,6 +3084,7 @@ class _CreditNoteRow {
     required this.salesPerson,
   });
 
+  final String id;
   final String date;
   final String location;
   final String creditNoteNumber;
@@ -2848,6 +3132,7 @@ class _CnCompactItemState extends State<_CnCompactItem> {
     return MouseRegion(
       onEnter: (_) => setState(() => _hovered = true),
       onExit: (_) => setState(() => _hovered = false),
+      cursor: SystemMouseCursors.click,
       child: GestureDetector(
         onTap: widget.onTap,
         child: Container(
@@ -2952,6 +3237,7 @@ class _DetailHeaderIconButtonState extends State<_DetailHeaderIconButton> {
     return MouseRegion(
       onEnter: (_) => setState(() => _hovered = true),
       onExit: (_) => setState(() => _hovered = false),
+      cursor: SystemMouseCursors.click,
       child: GestureDetector(
         onTap: widget.onTap,
         child: Container(
@@ -2980,10 +3266,12 @@ class _DetailActionDivider extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // 16px tall with 4px gutters, matching the sales return action bar so the
+    // hover chip clears the rule on both sides.
     return Container(
       width: 1,
-      height: 20,
-      margin: const EdgeInsets.symmetric(horizontal: 5),
+      height: 16,
+      margin: const EdgeInsets.symmetric(horizontal: 4),
       color: AppTheme.borderLight,
     );
   }
@@ -3013,38 +3301,231 @@ class _DetailActionBtnState extends State<_DetailActionBtn> {
     return MouseRegion(
       onEnter: (_) => setState(() => _hovered = true),
       onExit: (_) => setState(() => _hovered = false),
+      cursor: SystemMouseCursors.click,
       child: GestureDetector(
         onTap: widget.onTap,
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+        // Matches the sales return overview action bar: the button lifts onto a
+        // white chip with a light border on hover, rather than tinting blue.
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 100),
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
           decoration: BoxDecoration(
-            color: _hovered
-                ? AppTheme.primaryBlue.withValues(alpha: 0.06)
-                : AppTheme.backgroundColor.withValues(alpha: 0),
+            color: _hovered ? Colors.white : Colors.transparent,
+            border: Border.all(
+              color: _hovered ? AppTheme.borderColor : Colors.transparent,
+              width: 1,
+            ),
             borderRadius: BorderRadius.circular(4),
           ),
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
               if (widget.icon != null)
-                Icon(widget.icon, size: 13, color: AppTheme.textSecondary),
+                Icon(widget.icon, size: 14, color: AppTheme.textSecondary),
               if (widget.icon != null && widget.label != null)
-                const SizedBox(width: 5),
+                const SizedBox(width: 6),
               if (widget.label != null)
                 Text(
                   widget.label!,
                   style: const TextStyle(
                     fontSize: 13,
+                    fontWeight: FontWeight.w500,
                     color: AppTheme.textPrimary,
                   ),
                 ),
               if (widget.trailingIcon != null) ...[
-                const SizedBox(width: 3),
+                const SizedBox(width: 4),
                 Icon(widget.trailingIcon,
-                    size: 11, color: AppTheme.textSecondary),
+                    size: 12, color: AppTheme.textSecondary),
               ],
             ],
           ),
+        ),
+      ),
+    );
+  }
+}
+
+// ─── Credit applied invoices panel ───────────────────────────────────────────
+
+/// Collapsible summary of the invoices this credit note has been applied to.
+///
+/// Appears above the document preview once credit has been applied, and is the
+/// counterpart to the "Apply to Invoices" action disappearing from the bar.
+class _CnAppliedInvoicesPanel extends StatefulWidget {
+  const _CnAppliedInvoicesPanel({
+    required this.applied,
+    required this.onRemove,
+  });
+
+  final List<_CnAppliedInvoice> applied;
+  final ValueChanged<_CnAppliedInvoice> onRemove;
+
+  @override
+  State<_CnAppliedInvoicesPanel> createState() =>
+      _CnAppliedInvoicesPanelState();
+}
+
+class _CnAppliedInvoicesPanelState extends State<_CnAppliedInvoicesPanel> {
+  bool _expanded = true;
+  final _money = NumberFormat.currency(
+    locale: 'en_IN',
+    symbol: '₹',
+    decimalDigits: 2,
+  );
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      decoration: BoxDecoration(
+        color: Colors.white,
+        border: Border.all(color: AppTheme.borderLight),
+        borderRadius: BorderRadius.circular(6),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          InkWell(
+            onTap: () => setState(() => _expanded = !_expanded),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+              child: Row(
+                children: [
+                  const Text(
+                    'Credit Applied Invoices',
+                    style: TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w600,
+                      color: AppTheme.textPrimary,
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Text(
+                    '${widget.applied.length}',
+                    style: const TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                      color: AppTheme.primaryBlueDark,
+                    ),
+                  ),
+                  const Spacer(),
+                  Icon(
+                    _expanded
+                        ? LucideIcons.chevronUp
+                        : LucideIcons.chevronDown,
+                    size: 16,
+                    color: AppTheme.textSecondary,
+                  ),
+                ],
+              ),
+            ),
+          ),
+          if (_expanded) ...[
+            const Divider(height: 1, color: AppTheme.borderLight),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
+              child: Row(
+                children: const [
+                  Expanded(
+                    flex: 3,
+                    child: Text('Date', style: _kAppliedHeaderStyle),
+                  ),
+                  Expanded(
+                    flex: 4,
+                    child: Text('Invoice Number',
+                        style: _kAppliedHeaderStyle),
+                  ),
+                  Expanded(
+                    flex: 4,
+                    child: Text('Amount Credited',
+                        style: _kAppliedHeaderStyle),
+                  ),
+                  SizedBox(width: 32),
+                ],
+              ),
+            ),
+            const Divider(height: 1, color: AppTheme.borderLight),
+            for (final a in widget.applied) ...[
+              Padding(
+                padding: const EdgeInsets.symmetric(
+                    horizontal: 16, vertical: 12),
+                child: Row(
+                  children: [
+                    Expanded(
+                      flex: 3,
+                      child: Text(a.date, style: _kAppliedCellStyle),
+                    ),
+                    Expanded(
+                      flex: 4,
+                      child: Text(
+                        a.invoiceNumber,
+                        style: const TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w500,
+                          color: AppTheme.primaryBlueDark,
+                        ),
+                      ),
+                    ),
+                    Expanded(
+                      flex: 4,
+                      child: Text(
+                        _money.format(a.amountCredited),
+                        style: _kAppliedCellStyle,
+                      ),
+                    ),
+                    SizedBox(
+                      width: 32,
+                      child: _CnAppliedDeleteButton(
+                        onTap: () => widget.onRemove(a),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              if (a != widget.applied.last)
+                const Divider(height: 1, color: AppTheme.borderLight),
+            ],
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+const TextStyle _kAppliedHeaderStyle = TextStyle(
+  fontSize: 12,
+  fontWeight: FontWeight.w600,
+  color: AppTheme.textSecondary,
+);
+
+const TextStyle _kAppliedCellStyle = TextStyle(
+  fontSize: 13,
+  color: AppTheme.textPrimary,
+);
+
+class _CnAppliedDeleteButton extends StatefulWidget {
+  const _CnAppliedDeleteButton({required this.onTap});
+  final VoidCallback onTap;
+
+  @override
+  State<_CnAppliedDeleteButton> createState() => _CnAppliedDeleteButtonState();
+}
+
+class _CnAppliedDeleteButtonState extends State<_CnAppliedDeleteButton> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    return MouseRegion(
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      cursor: SystemMouseCursors.click,
+      child: GestureDetector(
+        onTap: widget.onTap,
+        child: Icon(
+          LucideIcons.trash2,
+          size: 15,
+          color: _hovered ? AppTheme.errorRed : AppTheme.textSecondary,
         ),
       ),
     );
@@ -3059,22 +3540,23 @@ class _CnDocumentPreview extends ConsumerWidget {
 
   static const Color _border = Color(0xFFCCCCCC);
   static const Color _outerBorder = Color(0xFFBBBBBB);
-  static const Color _outermost = Color(0xFFDDDDDD);
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final orgSettings = ref.watch(orgSettingsProvider).valueOrNull;
-    return Stack(
-      clipBehavior: Clip.none,
-      children: [
-        // ── Outermost border with padding ──────────────────────────
-        Container(
-          decoration: BoxDecoration(
-            color: Colors.white,
-            border: Border.all(color: _outermost, width: 1.0),
-          ),
-          padding: const EdgeInsets.all(60),
-          child: Container(
+    // The ribbon belongs on the paper's corner, inside the outer frame's
+    // padding — not on the frame itself, which would float it 60px away from
+    // the document. ClipRect wraps the paper so the fold clips at its corner
+    // with no cut-off tail, matching the sales return preview.
+    return Container(
+      // No border here — the paper below carries the only frame. The padding
+      // stays as the margin the corner ribbon sits within.
+      color: Colors.white,
+      padding: const EdgeInsets.all(60),
+      child: ClipRect(
+        child: Stack(
+          children: [
+            Container(
             decoration: BoxDecoration(
               color: Colors.white,
               border: Border.all(color: _outerBorder, width: 1.5),
@@ -3097,14 +3579,19 @@ class _CnDocumentPreview extends ConsumerWidget {
                   border: Border(
                       bottom: BorderSide(color: _border, width: 0.8)),
                 ),
-                padding: const EdgeInsets.all(12),
+                // Extra top padding so the header sits below the corner ribbon
+                // instead of under it — the same 80px allowance the sales
+                // return preview uses.
+                padding: const EdgeInsets.fromLTRB(12, 80, 12, 12),
                 child: Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
+                    // 200x80, the same size the sales return preview uses.
+                    // This one had been shrunk to 110x44.
                     _OrgLogoBox(
                       orgSettings: orgSettings,
-                      width: 110,
-                      height: 44,
+                      width: 200,
+                      height: 80,
                     ),
                     const SizedBox(width: 12),
                     // Company details — Expanded takes all remaining space
@@ -3353,55 +3840,24 @@ class _CnDocumentPreview extends ConsumerWidget {
             ],
           ),
         ),
-      ),
 
-        // ── Corner status ribbon — on outermost border corner ─────
-        Positioned(
-          top: 0,
-          left: 0,
-          child: ClipRect(
-            child: SizedBox(
-              width: 110,
-              height: 110,
-              child: Stack(
-                children: [
-                  Positioned(
-                    top: 18,
-                    left: -28,
-                    child: Transform.rotate(
-                      angle: -0.785,
-                      child: Container(
-                        width: 130,
-                        height: 36,
-                        color: (row.status.toUpperCase() == 'VOID' || row.status.toUpperCase() == 'DRAFT')
-                            ? const Color(0xFF7F8C8D)
-                            : row.status.toUpperCase() == 'CLOSED'
-                                ? AppTheme.textSecondary
-                                : row.status.toUpperCase() == 'PENDING APPROVAL'
-                                    ? const Color(0xFF9B59B6)
-                                    : AppTheme.primaryBlue,
-                        alignment: Alignment.center,
-                        child: Text(
-                          row.status.toUpperCase() == 'PENDING APPROVAL'
-                              ? 'Pending'
-                              : row.status.substring(0, 1).toUpperCase() +
-                                  row.status.substring(1).toLowerCase(),
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 12,
-                            fontWeight: FontWeight.w600,
-                            decoration: TextDecoration.none,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
+            // ── Corner status ribbon ────────────────────────────────────
+            // Scaled down from the 110 default to stay proportional to the
+            // capped paper width.
+            Positioned(
+              top: 0,
+              left: 0,
+              child: PdfCornerRibbon(
+                label: row.status,
+                color: _CnTableRow._statusColor(row.status),
+                size: 88,
+                // Band only — no triangular corner fold.
+                showFold: false,
               ),
             ),
-          ),
+          ],
         ),
-      ],
+      ),
     );
   }
 
@@ -3497,6 +3953,20 @@ class _CnDocumentPreview extends ConsumerWidget {
 
 // ── Apply to Invoices Dialog ──────────────────────────────────────────────────
 
+/// One invoice a credit note has been applied to, as shown in the
+/// "Credit Applied Invoices" panel after saving.
+class _CnAppliedInvoice {
+  const _CnAppliedInvoice({
+    required this.date,
+    required this.invoiceNumber,
+    required this.amountCredited,
+  });
+
+  final String date;
+  final String invoiceNumber;
+  final double amountCredited;
+}
+
 class _AtiInvoiceRow {
   final String invoiceNumber;
   final String invoiceDate;
@@ -3522,7 +3992,14 @@ class _AtiInvoiceRow {
 class _ApplyToInvoicesDialog extends StatefulWidget {
   final _CreditNoteRow creditNote;
 
-  const _ApplyToInvoicesDialog({required this.creditNote});
+  /// Credit already applied to other invoices, so reopening the dialog offers
+  /// only what is genuinely left.
+  final double alreadyApplied;
+
+  const _ApplyToInvoicesDialog({
+    required this.creditNote,
+    this.alreadyApplied = 0,
+  });
 
   @override
   State<_ApplyToInvoicesDialog> createState() => _ApplyToInvoicesDialogState();
@@ -3534,8 +4011,17 @@ class _ApplyToInvoicesDialogState extends State<_ApplyToInvoicesDialog> {
   final _fmt = NumberFormat('#,##,##0.00', 'en_IN');
   final _dateFmt = DateFormat('dd-MM-yyyy');
 
-  double get _availableCredits =>
-      double.tryParse(widget.creditNote.balance.replaceAll(',', '')) ?? 0.0;
+  /// Credit still available to apply.
+  ///
+  /// This is the note's own value less whatever has already been applied — not
+  /// `balance`, which is the *invoice* balance and is 0 on a fully paid
+  /// invoice. Reading `balance` here made "Pay in Full" clamp every amount to
+  /// zero, so the link appeared to do nothing.
+  double get _availableCredits {
+    final total =
+        double.tryParse(widget.creditNote.amount.replaceAll(',', '')) ?? 0.0;
+    return (total - widget.alreadyApplied).clamp(0.0, double.infinity);
+  }
 
   double get _creditsApplied => _invoices.fold(0.0, (sum, inv) =>
       sum + (double.tryParse(inv.creditsToApplyController.text.replaceAll(',', '')) ?? 0.0));
@@ -3550,8 +4036,19 @@ class _ApplyToInvoicesDialogState extends State<_ApplyToInvoicesDialog> {
         invoiceNumber: widget.creditNote.invoiceNumber,
         invoiceDate: widget.creditNote.date,
         location: widget.creditNote.location,
-        invoiceAmount: double.tryParse(widget.creditNote.amount.replaceAll(',', '')) ?? 0.0,
-        invoiceBalance: double.tryParse(widget.creditNote.balance.replaceAll(',', '')) ?? 0.0,
+        invoiceAmount:
+            double.tryParse(widget.creditNote.amount.replaceAll(',', '')) ?? 0.0,
+        // Outstanding on the invoice. Falls back to the full invoice amount
+        // when no balance is recorded, so "Pay in Full" still has something to
+        // apply against.
+        invoiceBalance:
+            (double.tryParse(widget.creditNote.balance.replaceAll(',', '')) ??
+                    0.0) >
+                0
+            ? double.tryParse(widget.creditNote.balance.replaceAll(',', ''))!
+            : double.tryParse(
+                    widget.creditNote.amount.replaceAll(',', '')) ??
+                0.0,
         creditsAppliedOn: _dateFmt.format(DateTime.now()),
       ),
     ];
@@ -3578,6 +4075,27 @@ class _ApplyToInvoicesDialogState extends State<_ApplyToInvoicesDialog> {
         TextSelection.collapsed(offset: inv.creditsToApplyController.text.length);
   }
 
+  /// The invoices that actually received credit, stamped with the date the
+  /// credit was applied on.
+  List<_CnAppliedInvoice> _appliedInvoices() {
+    final today = _dateFmt.format(DateTime.now());
+    return [
+      for (final inv in _invoices)
+        if ((double.tryParse(
+                  inv.creditsToApplyController.text.replaceAll(',', ''),
+                ) ??
+                0) >
+            0)
+          _CnAppliedInvoice(
+            date: _setAppliedOnDate ? inv.creditsAppliedOn : today,
+            invoiceNumber: inv.invoiceNumber,
+            amountCredited: double.parse(
+              inv.creditsToApplyController.text.replaceAll(',', ''),
+            ),
+          ),
+    ];
+  }
+
   void _clearAppliedAmount() {
     for (final inv in _invoices) {
       inv.creditsToApplyController.text = '0';
@@ -3590,7 +4108,8 @@ class _ApplyToInvoicesDialogState extends State<_ApplyToInvoicesDialog> {
       backgroundColor: AppTheme.backgroundColor,
       alignment: Alignment.topCenter,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-      insetPadding: const EdgeInsets.fromLTRB(48, 12, 48, 48),
+      // Flush to the top of the viewport — no inset above the card.
+      insetPadding: const EdgeInsets.fromLTRB(48, 0, 48, 48),
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 1100, minWidth: 700),
         child: Column(
@@ -3788,15 +4307,24 @@ class _ApplyToInvoicesDialogState extends State<_ApplyToInvoicesDialog> {
                         width: 1,
                         borderRadius: BorderRadius.circular(4),
                       ),
-                      columnWidths: const {
-                        0: FlexColumnWidth(1.8), // INVOICE NUMBER
-                        1: FlexColumnWidth(1.4), // INVOICE DATE
-                        2: FlexColumnWidth(2.2), // LOCATION
-                        3: FlexColumnWidth(1.6), // INVOICE AMOUNT
-                        4: FlexColumnWidth(1.6), // INVOICE BALANCE
-                        5: FlexColumnWidth(1.6), // CREDITS APPLIED ON
-                        6: FlexColumnWidth(2.0), // CREDITS TO APPLY
-                      },
+                      columnWidths: _setAppliedOnDate
+                          ? const {
+                              0: FlexColumnWidth(1.8), // INVOICE NUMBER
+                              1: FlexColumnWidth(1.4), // INVOICE DATE
+                              2: FlexColumnWidth(2.2), // LOCATION
+                              3: FlexColumnWidth(1.6), // INVOICE AMOUNT
+                              4: FlexColumnWidth(1.6), // INVOICE BALANCE
+                              5: FlexColumnWidth(1.6), // CREDITS APPLIED ON
+                              6: FlexColumnWidth(2.0), // CREDITS TO APPLY
+                            }
+                          : const {
+                              0: FlexColumnWidth(1.8), // INVOICE NUMBER
+                              1: FlexColumnWidth(1.4), // INVOICE DATE
+                              2: FlexColumnWidth(2.2), // LOCATION
+                              3: FlexColumnWidth(1.6), // INVOICE AMOUNT
+                              4: FlexColumnWidth(1.6), // INVOICE BALANCE
+                              5: FlexColumnWidth(2.0), // CREDITS TO APPLY
+                            },
                       defaultVerticalAlignment: TableCellVerticalAlignment.middle,
                       children: [
                         // Header row
@@ -3808,7 +4336,8 @@ class _ApplyToInvoicesDialogState extends State<_ApplyToInvoicesDialog> {
                             _AtiCell(child: _AtiColHeader('LOCATION')),
                             _AtiCell(child: _AtiColHeader('INVOICE AMOUNT', align: TextAlign.right)),
                             _AtiCell(child: _AtiColHeader('INVOICE BALANCE', align: TextAlign.right)),
-                            _AtiCell(child: _AtiColHeader('CREDITS APPLIED ON')),
+                            if (_setAppliedOnDate)
+                              _AtiCell(child: _AtiColHeader('CREDITS APPLIED ON')),
                             _AtiCell(child: _AtiColHeader('CREDITS TO APPLY', align: TextAlign.right)),
                           ],
                         ),
@@ -3847,11 +4376,12 @@ class _ApplyToInvoicesDialogState extends State<_ApplyToInvoicesDialog> {
                                     style: const TextStyle(
                                         fontSize: 13, color: AppTheme.textPrimary)),
                               ),
-                              _AtiCell(
-                                child: Text(inv.creditsAppliedOn,
-                                    style: const TextStyle(
-                                        fontSize: 13, color: AppTheme.textPrimary)),
-                              ),
+                              if (_setAppliedOnDate)
+                                _AtiCell(
+                                  child: Text(inv.creditsAppliedOn,
+                                      style: const TextStyle(
+                                          fontSize: 13, color: AppTheme.textPrimary)),
+                                ),
                               // Credits to Apply — editable + Pay in Full link
                               _AtiCell(
                                 padding: const EdgeInsets.symmetric(
@@ -3940,7 +4470,11 @@ class _ApplyToInvoicesDialogState extends State<_ApplyToInvoicesDialog> {
               child: Row(
                 children: [
                   ElevatedButton(
-                    onPressed: () => Navigator.of(context).pop(),
+                    // Returns only the invoices that actually received credit,
+                    // so the caller can render the applied-invoices panel.
+                    onPressed: _creditsApplied <= 0
+                        ? null
+                        : () => Navigator.of(context).pop(_appliedInvoices()),
                     style: ElevatedButton.styleFrom(
                       backgroundColor: AppTheme.successGreen,
                       foregroundColor: AppTheme.backgroundColor,
@@ -4099,6 +4633,356 @@ class _OrgLogoBox extends StatelessWidget {
       child: const Text(
         'LOGO',
         style: TextStyle(color: Colors.white54, fontSize: 12, letterSpacing: 0.8),
+      ),
+    );
+  }
+}
+
+// ── List-header "more" menu (mirrors sales return overview) ───────────────────
+
+class _CnListMoreMenu extends StatefulWidget {
+  const _CnListMoreMenu({
+    required this.sortColumn,
+    required this.sortAscending,
+    required this.onSortChanged,
+    required this.onManageCustomFields,
+    required this.onRefreshList,
+  });
+
+  final String sortColumn;
+  final bool sortAscending;
+  final void Function(String col, bool asc) onSortChanged;
+  final VoidCallback onManageCustomFields;
+  final VoidCallback onRefreshList;
+
+  @override
+  State<_CnListMoreMenu> createState() => _CnListMoreMenuState();
+}
+
+class _CnListMoreMenuState extends State<_CnListMoreMenu> {
+  bool _sortItemHovered = false;
+  bool _sortSubmenuHovered = false;
+  bool _exportItemHovered = false;
+  bool _exportSubmenuHovered = false;
+  bool _customFieldsHovered = false;
+  bool _refreshHovered = false;
+
+  bool get _sortSubmenuVisible => _sortItemHovered || _sortSubmenuHovered;
+  bool get _exportSubmenuVisible => _exportItemHovered || _exportSubmenuHovered;
+
+  static const _sortOptions = [
+    ('date', 'Date'),
+    ('creditNoteNumber', 'Credit Note#'),
+    ('referenceNumber', 'Reference#'),
+    ('customerName', 'Customer Name'),
+    ('amount', 'Amount'),
+  ];
+
+  BoxDecoration get _cardDecoration => BoxDecoration(
+    color: Colors.white,
+    borderRadius: BorderRadius.circular(6),
+    border: Border.all(color: AppTheme.borderLight),
+    boxShadow: [
+      BoxShadow(
+        color: AppTheme.textPrimary.withValues(alpha: 0.12),
+        blurRadius: 14,
+        offset: const Offset(0, 6),
+      ),
+    ],
+  );
+
+  Widget _menuItem({
+    required String label,
+    required IconData icon,
+    required bool hovered,
+    required bool active,
+    bool hasChevron = false,
+    VoidCallback? onTap,
+  }) {
+    final showActive = active || hovered;
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        height: 36,
+        margin: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+        padding: const EdgeInsets.symmetric(horizontal: 10),
+        decoration: BoxDecoration(
+          color: showActive ? AppTheme.primaryBlue : Colors.transparent,
+          borderRadius: BorderRadius.circular(4),
+        ),
+        child: Row(
+          children: [
+            Icon(
+              icon,
+              size: 15,
+              color: showActive ? Colors.white : AppTheme.textSecondary,
+            ),
+            const SizedBox(width: 9),
+            Expanded(
+              child: Text(
+                label,
+                style: TextStyle(
+                  fontSize: 13,
+                  color: showActive ? Colors.white : AppTheme.textPrimary,
+                  fontWeight: FontWeight.w400,
+                ),
+              ),
+            ),
+            if (hasChevron)
+              Icon(
+                LucideIcons.chevronRight,
+                size: 14,
+                color: showActive ? Colors.white : AppTheme.textSecondary,
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: Colors.transparent,
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          // Main menu card. It comes first so the submenus below open to its
+          // RIGHT; the dialog anchors this card by its left edge so it stays
+          // put under the button whether or not a submenu is showing.
+          Container(
+            width: 200,
+            decoration: _cardDecoration,
+            padding: const EdgeInsets.symmetric(vertical: 4),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                MouseRegion(
+                  onEnter: (_) => setState(() => _sortItemHovered = true),
+                  onExit: (_) => setState(() => _sortItemHovered = false),
+                  child: _menuItem(
+                    label: 'Sort by',
+                    icon: LucideIcons.arrowUpDown,
+                    hovered: _sortItemHovered,
+                    active: _sortSubmenuVisible,
+                    hasChevron: true,
+                  ),
+                ),
+                MouseRegion(
+                  onEnter: (_) => setState(() => _exportItemHovered = true),
+                  onExit: (_) => setState(() => _exportItemHovered = false),
+                  child: _menuItem(
+                    label: 'Export',
+                    icon: LucideIcons.upload,
+                    hovered: _exportItemHovered,
+                    active: _exportSubmenuVisible,
+                    hasChevron: true,
+                  ),
+                ),
+                MouseRegion(
+                  onEnter: (_) => setState(() => _customFieldsHovered = true),
+                  onExit: (_) => setState(() => _customFieldsHovered = false),
+                  child: _menuItem(
+                    label: 'Manage Custom Fields',
+                    icon: LucideIcons.columns,
+                    hovered: _customFieldsHovered,
+                    active: false,
+                    onTap: widget.onManageCustomFields,
+                  ),
+                ),
+                MouseRegion(
+                  onEnter: (_) => setState(() => _refreshHovered = true),
+                  onExit: (_) => setState(() => _refreshHovered = false),
+                  child: _menuItem(
+                    label: 'Refresh List',
+                    icon: LucideIcons.refreshCw,
+                    hovered: _refreshHovered,
+                    active: false,
+                    onTap: widget.onRefreshList,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          // Submenu card (RIGHT side, appears when Sort by or Export hovered)
+          if (_sortSubmenuVisible)
+            SizedBox(
+              width: 184,
+              child: MouseRegion(
+                onEnter: (_) => setState(() => _sortSubmenuHovered = true),
+                onExit: (_) => setState(() => _sortSubmenuHovered = false),
+                child: Container(
+                  decoration: _cardDecoration,
+                  padding: const EdgeInsets.symmetric(vertical: 4),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: _sortOptions.map((opt) {
+                      final isSelected = widget.sortColumn == opt.$1;
+                      return _CnSortOption(
+                        label: opt.$2,
+                        isSelected: isSelected,
+                        sortAscending: widget.sortAscending,
+                        onTap: () => widget.onSortChanged(
+                          opt.$1,
+                          isSelected ? !widget.sortAscending : true,
+                        ),
+                      );
+                    }).toList(),
+                  ),
+                ),
+              ),
+            )
+          else if (_exportSubmenuVisible)
+            Container(
+              width: 184,
+              margin: const EdgeInsets.only(top: 40),
+              child: MouseRegion(
+                onEnter: (_) => setState(() => _exportSubmenuHovered = true),
+                onExit: (_) => setState(() => _exportSubmenuHovered = false),
+                child: Container(
+                  decoration: _cardDecoration,
+                  padding: const EdgeInsets.symmetric(vertical: 4),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      _CnSubmenuItem(
+                        label: 'Export Credit Notes',
+                        onTap: () {
+                          Navigator.of(context).pop();
+                          ZerpaiToast.success(
+                            context,
+                            'Exporting Credit Notes...',
+                          );
+                        },
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _CnSortOption extends StatefulWidget {
+  const _CnSortOption({
+    required this.label,
+    required this.isSelected,
+    required this.sortAscending,
+    required this.onTap,
+  });
+
+  final String label;
+  final bool isSelected;
+  final bool sortAscending;
+  final VoidCallback onTap;
+
+  @override
+  State<_CnSortOption> createState() => _CnSortOptionState();
+}
+
+class _CnSortOptionState extends State<_CnSortOption> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    // Selected sits on grey, hover paints blue; hover wins when both apply.
+    final Color background = _hovered
+        ? AppTheme.primaryBlue
+        : widget.isSelected
+        ? AppTheme.bgHover
+        : Colors.transparent;
+    final Color foreground = _hovered ? Colors.white : AppTheme.textPrimary;
+
+    return MouseRegion(
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: GestureDetector(
+        onTap: widget.onTap,
+        child: Container(
+          height: 36,
+          margin: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+          padding: const EdgeInsets.symmetric(horizontal: 10),
+          decoration: BoxDecoration(
+            color: background,
+            borderRadius: BorderRadius.circular(4),
+          ),
+          child: Row(
+            children: [
+              Expanded(
+                child: Text(
+                  widget.label,
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: widget.isSelected
+                        ? FontWeight.w500
+                        : FontWeight.w400,
+                    color: foreground,
+                  ),
+                ),
+              ),
+              if (widget.isSelected)
+                Icon(
+                  widget.sortAscending
+                      ? LucideIcons.arrowUp
+                      : LucideIcons.arrowDown,
+                  size: 14,
+                  color: foreground,
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _CnSubmenuItem extends StatefulWidget {
+  const _CnSubmenuItem({required this.label, required this.onTap});
+
+  final String label;
+  final VoidCallback onTap;
+
+  @override
+  State<_CnSubmenuItem> createState() => _CnSubmenuItemState();
+}
+
+class _CnSubmenuItemState extends State<_CnSubmenuItem> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    return MouseRegion(
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: GestureDetector(
+        onTap: widget.onTap,
+        child: Container(
+          height: 36,
+          margin: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+          padding: const EdgeInsets.symmetric(horizontal: 10),
+          decoration: BoxDecoration(
+            color: _hovered ? AppTheme.primaryBlue : Colors.transparent,
+            borderRadius: BorderRadius.circular(4),
+          ),
+          child: Row(
+            children: [
+              Expanded(
+                child: Text(
+                  widget.label,
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w400,
+                    color: _hovered ? Colors.white : AppTheme.textPrimary,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }

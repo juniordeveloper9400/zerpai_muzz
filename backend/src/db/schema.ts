@@ -2251,3 +2251,105 @@ export const favorites = pgTable("favorites", {
   moduleName: varchar("module_name").notNull(),
   createdAt: timestamp("created_at", { withTimezone: false }).notNull().defaultNow(),
 });
+
+// ============================================================================
+// DELIVERY CHALLANS
+// ============================================================================
+
+export const deliveryChallans = pgTable("delivery_challans", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  entityId: uuid("entity_id")
+    .notNull()
+    .references(() => organisationBranchMaster.id),
+  customerId: uuid("customer_id")
+    .notNull()
+    .references(() => customer.id),
+  warehouseId: uuid("warehouse_id")
+    .notNull()
+    .references(() => warehouses.id),
+  transactionSeriesId: uuid("transaction_series_id"),
+  challanNumber: varchar("challan_number", { length: 100 }).notNull(),
+  referenceNumber: varchar("reference_number", { length: 100 }),
+  challanDate: date("challan_date").notNull(),
+  challanType: varchar("challan_type", { length: 100 }).notNull(),
+  priceListId: uuid("price_list_id").references(() => priceList.id),
+  placeOfSupply: varchar("place_of_supply", { length: 100 }),
+  customerNotes: text("customer_notes"),
+  termsConditions: text("terms_conditions"),
+  subtotal: numeric("subtotal").notNull().default("0"),
+  taxTotal: numeric("tax_total").notNull().default("0"),
+  adjustmentAmount: numeric("adjustment_amount").notNull().default("0"),
+  roundOff: numeric("round_off").notNull().default("0"),
+  grandTotal: numeric("grand_total").notNull().default("0"),
+  status: varchar("status", { length: 50 }).notNull().default("draft"),
+  inventoryFlowType: varchar("inventory_flow_type", { length: 50 })
+    .notNull()
+    .default("direct"),
+  isStockPosted: boolean("is_stock_posted").notNull().default(false),
+  stockPostedAt: timestamp("stock_posted_at", { withTimezone: true }),
+  isFullyInvoiced: boolean("is_fully_invoiced").notNull().default(false),
+  createdBy: uuid("created_by"),
+  approvedBy: uuid("approved_by"),
+  approvedAt: timestamp("approved_at", { withTimezone: true }),
+  createdAt: timestamp("created_at", { withTimezone: true })
+    .notNull()
+    .defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true })
+    .notNull()
+    .defaultNow(),
+  isDeleted: boolean("is_deleted").notNull().default(false),
+});
+
+export const deliveryChallanItems = pgTable("delivery_challan_items", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  deliveryChallanId: uuid("delivery_challan_id")
+    .notNull()
+    .references(() => deliveryChallans.id),
+  lineNo: integer("line_no").notNull().default(1),
+  productId: uuid("product_id")
+    .notNull()
+    .references(() => product.id),
+  description: text("description"),
+  quantity: numeric("quantity").notNull().default("0"),
+  focQuantity: numeric("foc_quantity").notNull().default("0"),
+  rate: numeric("rate").notNull().default("0"),
+  discountType: varchar("discount_type", { length: 50 }).default("percentage"),
+  discountValue: numeric("discount_value").notNull().default("0"),
+  discountAmount: numeric("discount_amount").notNull().default("0"),
+  taxId: uuid("tax_id").references(() => taxRate.id),
+  taxPercentage: numeric("tax_percentage").notNull().default("0"),
+  taxableAmount: numeric("taxable_amount").notNull().default("0"),
+  taxAmount: numeric("tax_amount").notNull().default("0"),
+  lineTotal: numeric("line_total").notNull().default("0"),
+  hsnCode: varchar("hsn_code", { length: 50 }),
+  accountId: uuid("account_id").references(() => account.id),
+  invoicedQuantity: numeric("invoiced_quantity").notNull().default("0"),
+  returnedQuantity: numeric("returned_quantity").notNull().default("0"),
+  remarks: text("remarks"),
+  createdAt: timestamp("created_at", { withTimezone: true })
+    .notNull()
+    .defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true })
+    .notNull()
+    .defaultNow(),
+});
+
+export const deliveryChallanAttachments = pgTable(
+  "delivery_challan_attachments",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    deliveryChallanId: uuid("delivery_challan_id")
+      .notNull()
+      .references(() => deliveryChallans.id),
+    fileName: varchar("file_name", { length: 255 }).notNull(),
+    originalFileName: varchar("original_file_name", { length: 255 }),
+    filePath: text("file_path").notNull(),
+    fileType: varchar("file_type", { length: 100 }),
+    fileSize: bigint("file_size", { mode: "number" }),
+    uploadedBy: uuid("uploaded_by"),
+    uploadedAt: timestamp("uploaded_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    remarks: text("remarks"),
+  },
+);

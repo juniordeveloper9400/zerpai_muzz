@@ -361,6 +361,21 @@ class _SalesItemQuickEditDialogState
     );
   }
 
+  /// Unit name for [id], or an empty label when the id resolves to nothing.
+  ///
+  /// The selected id is not guaranteed to be in the list: the credit note page
+  /// seeds this dialog with an empty `unitId`, and the dropdown's options are
+  /// filtered to active units so an inactive one is absent too. A bare
+  /// `firstWhere` threw "Bad state: No element" and replaced the whole dialog
+  /// body with an error box.
+  String _unitName(ItemsState itemsState, String? id) {
+    if (id == null || id.isEmpty) return '';
+    for (final unit in itemsState.units) {
+      if (unit.id == id) return unit.unitName;
+    }
+    return '';
+  }
+
   Widget _buildCompactLeftFields(ItemsState itemsState) {
     return ConstrainedBox(
       constraints: const BoxConstraints(maxWidth: 520),
@@ -451,7 +466,7 @@ class _SalesItemQuickEditDialogState
                 items: itemsState.units.where((u) => u.isActive).map((u) => u.id).toList(),
                 hint: "Select Unit",
                 onChanged: (v) => setState(() => selectedUnitId = v),
-                displayStringForValue: (id) => itemsState.units.firstWhere((u) => u.id == id).unitName,
+                displayStringForValue: (id) => _unitName(itemsState, id),
               ),
             ),
             SharedFieldLayout(
@@ -547,7 +562,7 @@ class _SalesItemQuickEditDialogState
                 items: itemsState.units.where((u) => u.isActive).map((u) => u.id).toList(),
                 hint: "Select Unit",
                 onChanged: (v) => setState(() => selectedUnitId = v),
-                displayStringForValue: (id) => itemsState.units.firstWhere((u) => u.id == id).unitName,
+                displayStringForValue: (id) => _unitName(itemsState, id),
               ),
             ),
             SharedFieldLayout(

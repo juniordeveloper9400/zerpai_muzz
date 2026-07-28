@@ -100,6 +100,18 @@ class ApiClient {
     if (kDebugMode) debugPrint('🗑️ Cache cleared');
   }
 
+  /// Reads an error status carried *inside* a response body. Some auth errors
+  /// come back as `{statusCode: 401, message: ...}` wrapped in a 2xx envelope,
+  /// where the HTTP status alone cannot tell a dead refresh token from a
+  /// transient failure.
+  int? _innerStatusCode(dynamic data) {
+    if (data is! Map) return null;
+    final raw = data['statusCode'];
+    if (raw is int) return raw;
+    if (raw is num) return raw.toInt();
+    return int.tryParse(raw?.toString() ?? '');
+  }
+
   Future<String?> _doRefresh(String refreshToken, dynamic box) async {
     _lastRefreshRequiresLogout = false;
     try {
@@ -107,7 +119,11 @@ class ApiClient {
         'auth/refresh',
         data: {'refresh_token': refreshToken},
       );
-      if (refreshResponse.statusCode == 200 && refreshResponse.data != null) {
+      // NestJS answers POST with 201 unless the handler declares @HttpCode(200),
+      // so gate on any 2xx — pinning this to 200 silently broke every refresh.
+      final status = refreshResponse.statusCode ?? 0;
+      final isSuccess = status >= 200 && status < 300;
+      if (isSuccess && refreshResponse.data is Map) {
         final data = Map<String, dynamic>.from(refreshResponse.data as Map);
         final newToken = data['access_token'] as String?;
         final newRefreshToken = (data['refresh_token'] as String?) ?? refreshToken;
@@ -123,9 +139,14 @@ class ApiClient {
         }
       }
     } on DioException catch (e) {
-      final status = e.response?.statusCode;
+      // Check both the HTTP status and any status embedded in the body: a
+      // 2xx-wrapped `{statusCode: 401}` is still a dead refresh token.
+      final isHardFailure = [
+        e.response?.statusCode,
+        _innerStatusCode(e.response?.data),
+      ].any((s) => s == 400 || s == 401);
       // Hard auth failures mean refresh token is invalid/revoked.
-      if (status == 400 || status == 401) {
+      if (isHardFailure) {
         _lastRefreshRequiresLogout = true;
         // First refresh 401/400: force-clear session immediately so UI
         // redirects to login instead of repeating refresh loops.

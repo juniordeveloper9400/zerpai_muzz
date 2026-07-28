@@ -592,14 +592,18 @@ export class GlobalLookupsController {
       timezoneTzdbName = timezoneRow?.tzdb_name ?? null;
     }
 
-    // Resolve country name: state_id → states(state_id FK = countries.id) → countries(name)
+    // Resolve state and country names: state_id → states(state_id FK =
+    // countries.id) → countries(name). The names are what documents print.
     let countryName: string | null = null;
+    let stateName: string | null = null;
     if (org?.state_id) {
       const { data: stateRow } = await client
         .from("states")
-        .select("state_id")
+        .select("state_id, name")
         .eq("id", org.state_id)
         .maybeSingle();
+
+      stateName = stateRow?.name ?? null;
 
       if (stateRow?.state_id) {
         const { data: countryRow } = await client
@@ -613,6 +617,7 @@ export class GlobalLookupsController {
 
     return {
       ...org,
+      state_name: stateName,
       payment_stub_address: await this.hydratePaymentStubAssembly(
         org?.payment_stub_address,
         org?.payment_stub_assembly_id,

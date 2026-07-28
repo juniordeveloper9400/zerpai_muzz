@@ -5,6 +5,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import 'package:go_router/go_router.dart';
 import 'package:file_picker/file_picker.dart';
+import 'package:zerpai_erp/shared/providers/substitution_providers.dart';
+import 'package:zerpai_erp/shared/widgets/texts/substituted_product_text.dart';
 import 'package:zerpai_erp/shared/widgets/zerpai_layout.dart';
 import 'package:zerpai_erp/shared/utils/zerpai_toast.dart';
 import 'package:zerpai_erp/shared/widgets/z_adaptive_menu.dart';
@@ -3847,6 +3849,15 @@ class _SalesOrderCreateScreenState
     final item = row.item;
     if (item == null) return const SizedBox();
 
+    // A substitution applied in the procurement demand pool shows here too, so
+    // editing the order makes the swap obvious. Only ever set in edit mode —
+    // a brand-new order has no id to look substitutions up by.
+    final substitutionChain = ref
+            .watch(salesOrderSubstitutionsProvider(_editingOrderId ?? ''))
+            .valueOrNull
+            ?.chainFor(productId: row.itemId) ??
+        const <String>[];
+
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -3875,8 +3886,10 @@ class _SalesOrderCreateScreenState
               Row(
                 children: [
                   Expanded(
-                    child: Text(
-                      item.productName,
+                    child: SubstitutedProductText(
+                      product: item.productName,
+                      substitutionChain: substitutionChain,
+                      fontSize: 14,
                       style: const TextStyle(
                         fontSize: 14,
                         fontWeight: FontWeight.w600,

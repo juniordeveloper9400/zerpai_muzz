@@ -9,8 +9,12 @@ class ApiEndpoints {
   static const String salesOrders = 'sales-orders';
   static const String invoices = 'invoices';
   static const String creditNotes = 'credit-notes';
+  static String creditNoteById(String id) => 'credit-notes/$id';
+  static String creditNoteUpdate(String id) => 'credit-notes/$id';
   static const String salesReturns = 'sales-returns';
   static const String salesReturnsNextNumber = 'sales-returns/next-number';
+  static String salesReturnById(String salesReturnId) =>
+      'sales-returns/$salesReturnId';
   static String salesReturnReceives(String salesReturnId) =>
       'sales-returns/$salesReturnId/receives';
   static String salesReturnReceive(String salesReturnId, String receiveId) =>

@@ -424,7 +424,10 @@ class _RiCreateDropdownState extends State<_RiCreateDropdown> {
                 child: AnimatedContainer(
                   duration: const Duration(milliseconds: 80),
                   width: double.infinity,
-                  color: isHovered ? AppTheme.primaryBlue : Colors.white,
+                  decoration: BoxDecoration(
+                    color: isHovered ? AppTheme.primaryBlue : Colors.white,
+                    borderRadius: AppTheme.hoverRadius,
+                  ),
                   padding: const EdgeInsets.symmetric(
                       horizontal: 16, vertical: 14),
                   child: Text(
@@ -639,11 +642,14 @@ class _RiTabDropdownState extends State<_RiTabDropdown> {
                   onTap: () => widget.onSelect(filter),
                   child: AnimatedContainer(
                     duration: const Duration(milliseconds: 80),
-                    color: isHovered
-                        ? AppTheme.primaryBlue
-                        : isActive
-                            ? const Color(0xFFF0F4FF)
-                            : Colors.white,
+                    decoration: BoxDecoration(
+                      color: isHovered
+                          ? AppTheme.primaryBlue
+                          : isActive
+                              ? const Color(0xFFF0F4FF)
+                              : Colors.white,
+                      borderRadius: AppTheme.hoverRadius,
+                    ),
                     padding: const EdgeInsets.symmetric(
                         horizontal: 16, vertical: 11),
                     child: SizedBox(
@@ -1185,11 +1191,14 @@ class _RiSortMenuItemState extends State<_RiSortMenuItem> {
         onTap: widget.onTap,
         child: Container(
           width: double.infinity,
-          color: _hovered
-              ? AppTheme.infoBlue
-              : widget.isActive
-                  ? AppTheme.bgHover
-                  : Colors.white,
+          decoration: BoxDecoration(
+            color: _hovered
+                ? AppTheme.infoBlue
+                : widget.isActive
+                    ? AppTheme.bgHover
+                    : Colors.white,
+            borderRadius: AppTheme.hoverRadius,
+          ),
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
           child: Text(
             widget.label,
@@ -1237,7 +1246,10 @@ class _RiActionMenuItemState extends State<_RiActionMenuItem> {
         onTap: widget.onTap,
         child: Container(
           width: double.infinity,
-          color: _hovered ? AppTheme.infoBlue : Colors.white,
+          decoration: BoxDecoration(
+            color: _hovered ? AppTheme.infoBlue : Colors.white,
+            borderRadius: AppTheme.hoverRadius,
+          ),
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
           child: Row(
             children: [

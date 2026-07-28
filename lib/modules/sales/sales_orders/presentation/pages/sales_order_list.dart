@@ -17,6 +17,8 @@ import 'package:zerpai_erp/core/models/org_settings_model.dart';
 import 'package:zerpai_erp/app/providers/org_settings_provider.dart';
 import 'package:zerpai_erp/core/theme/app_theme.dart';
 import 'package:zerpai_erp/shared/utils/zerpai_toast.dart';
+import 'package:zerpai_erp/shared/providers/substitution_providers.dart';
+import 'package:zerpai_erp/shared/widgets/texts/substituted_product_text.dart';
 import 'package:zerpai_erp/shared/widgets/z_expandable_tabs.dart';
 import 'package:zerpai_erp/shared/widgets/email_composer.dart';
 import 'package:zerpai_erp/shared/widgets/inputs/dropdown_input.dart';
@@ -3203,6 +3205,12 @@ class _SalesOrderOverviewScreenState
   }
 
   Widget _itemsTable(List<SalesOrderItem> items, SalesOrder order) {
+    // Substitutions are applied in the procurement demand pool; the order that
+    // raised the demand shows the swap too. Absent/failed load = plain names.
+    final substitutions = ref
+        .watch(salesOrderSubstitutionsProvider(order.id))
+        .valueOrNull;
+
     return Container(
       decoration: BoxDecoration(
         border: Border.all(color: AppTheme.borderLight),
@@ -3358,12 +3366,18 @@ class _SalesOrderOverviewScreenState
                                         );
                                       }
                                     },
-                                    child: Text(
-                                      item.item?.productName ??
+                                    child: SubstitutedProductText(
+                                      product: item.item?.productName ??
                                           item.item?.billingName ??
                                           item.description ??
                                           item.item?.itemCode ??
                                           'Unnamed item',
+                                      substitutionChain:
+                                          substitutions?.chainFor(
+                                                salesOrderItemId: item.id,
+                                                productId: item.itemId,
+                                              ) ??
+                                              const [],
                                       style: AppTheme.linkText,
                                     ),
                                   ),

@@ -77,6 +77,33 @@ class StorageService {
     }
   }
 
+  /// Uploads a file attached to a delivery challan and returns its URL.
+  Future<String?> uploadDeliveryChallanAttachment(PlatformFile file) async {
+    if (file.bytes == null) return null;
+
+    return _uploadViaBackend(
+      fileName: '${DateTime.now().millisecondsSinceEpoch}_${file.name}',
+      fileBytes: file.bytes!,
+      mimeType: mimeTypeForExtension(file.extension),
+      prefix: 'delivery-challans',
+    );
+  }
+
+  /// Best-effort content type from a file extension, defaulting to binary.
+  static String mimeTypeForExtension(String? extension) {
+    switch (extension?.toLowerCase()) {
+      case 'pdf':
+        return 'application/pdf';
+      case 'jpg':
+      case 'jpeg':
+        return 'image/jpeg';
+      case 'png':
+        return 'image/png';
+      default:
+        return 'application/octet-stream';
+    }
+  }
+
   Future<void> deleteProductImage(String url) async {
     try {
       await ApiClient().delete(

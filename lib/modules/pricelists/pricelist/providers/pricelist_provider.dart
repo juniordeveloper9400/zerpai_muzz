@@ -51,6 +51,23 @@ final activeSalesPriceListsAsyncProvider = Provider<AsyncValue<List<PriceList>>>
   );
 });
 
+/// Provider for Active Purchase Price Lists only (used by Purchase modules)
+///
+/// Mirrors [activeSalesPriceListsAsyncProvider]: a purchase document must not
+/// offer sales price lists, so the transaction type is filtered here rather than
+/// at each call site.
+final activePurchasePriceListsProvider =
+    Provider<AsyncValue<List<PriceList>>>((ref) {
+  final priceListsAsync = ref.watch(priceListNotifierProvider);
+  return priceListsAsync.whenData(
+    (priceLists) => priceLists
+        .where((pl) =>
+            pl.status == 'active' &&
+            pl.transactionType.toLowerCase() == 'purchase')
+        .toList(),
+  );
+});
+
 /// Provider for a specific Price List by ID
 final priceListByIdProvider = Provider.family<PriceList?, String>((ref, id) {
   return ref

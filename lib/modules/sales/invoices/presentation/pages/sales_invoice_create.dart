@@ -28,6 +28,7 @@ import 'package:zerpai_erp/modules/items/items/models/item_model.dart';
 import 'package:zerpai_erp/modules/sales/sales_orders/controllers/sales_order_controller.dart';
 import 'package:zerpai_erp/modules/sales/sales_orders/data/models/sales_order_model.dart';
 import 'package:zerpai_erp/modules/sales/sales_orders/data/models/sales_order_item_model.dart';
+import 'package:zerpai_erp/modules/sales/delivery_challans/data/services/delivery_challan_api_service.dart';
 import 'package:zerpai_erp/modules/sales/customers/data/models/sales_customer_model.dart';
 import 'package:zerpai_erp/modules/sales/customers/presentation/widgets/customer_sidebar.dart';
 import 'package:zerpai_erp/modules/pricelists/pricelist/providers/pricelist_provider.dart';
@@ -115,6 +116,9 @@ class SalesInvoiceCreateScreen extends ConsumerStatefulWidget {
   final String? cloneId;
   final String? fromOrderId;
 
+  /// Deep-link support: prefill from a delivery challan's customer and items.
+  final String? fromChallanId;
+
   const SalesInvoiceCreateScreen({
     super.key,
     this.initialOrder,
@@ -122,6 +126,7 @@ class SalesInvoiceCreateScreen extends ConsumerStatefulWidget {
     this.initialCustomerId,
     this.cloneId,
     this.fromOrderId,
+    this.fromChallanId,
   });
 
   @override
@@ -343,6 +348,9 @@ class _SalesInvoiceCreateScreenState
     } else if (widget.fromOrderId != null &&
         widget.fromOrderId!.isNotEmpty) {
       _loadInitialOrder(widget.fromOrderId!);
+    } else if (widget.fromChallanId != null &&
+        widget.fromChallanId!.isNotEmpty) {
+      _loadFromChallan(widget.fromChallanId!);
     } else {
       rows.add(_createItemRow());
       _loadNextInvoiceNumber();
@@ -358,6 +366,71 @@ class _SalesInvoiceCreateScreenState
     WidgetsBinding.instance.addPostFrameCallback((_) {
       ref.read(itemsControllerProvider.notifier).loadLookupData();
     });
+  }
+
+  /// Prefills the invoice from a delivery challan: its customer, line items,
+  /// notes, terms, place of supply and adjustment. Items are resolved to full
+  /// [Item]s from the lookups so the item dropdowns show the picked product.
+  Future<void> _loadFromChallan(String challanId) async {
+    setState(() => _isHydratingInitialOrder = true);
+    try {
+      final challan =
+          await DeliveryChallanApiService().getChallanById(challanId);
+      // Item lookups must be loaded before we can resolve each line's product.
+      await ref.read(itemsControllerProvider.notifier).loadLookupData();
+      if (!mounted) return;
+
+      final products = ref.read(itemsControllerProvider).items;
+      Item? findItem(String id) =>
+          products.where((p) => p.id == id).firstOrNull;
+      final customer = ref
+          .read(salesCustomersProvider)
+          .valueOrNull
+          ?.where((c) => c.id == challan.customerId)
+          .firstOrNull;
+
+      setState(() {
+        _selectedCustomerId = challan.customerId;
+        _selectedCustomer = customer;
+        referenceCtrl.text = challan.referenceNumber ?? '';
+        notesCtrl.text = challan.customerNotes ?? '';
+        termsCtrl.text = challan.termsConditions ?? '';
+        adjustmentCtrl.text = challan.adjustmentAmount.toStringAsFixed(2);
+        placeOfSupply = challan.placeOfSupply;
+
+        rows.clear();
+        if (challan.items.isEmpty) {
+          rows.add(_createItemRow());
+        } else {
+          for (final item in challan.items) {
+            rows.add(
+              _createItemRow(
+                quantity: item.quantity.toString(),
+                rate: item.rate.toString(),
+                discount: item.discountValue.toString(),
+                description: item.description ?? '',
+                itemId: item.productId,
+                item: findItem(item.productId),
+                discountType: item.discountType == 'amount' ? 'Value' : '%',
+                taxId: item.taxId,
+                hsnCode: item.hsnCode,
+              ),
+            );
+          }
+        }
+        _isHydratingInitialOrder = false;
+      });
+
+      _calculateTotals();
+      _loadNextInvoiceNumber();
+      if (_selectedCustomerId != null) {
+        _loadConfirmedCustomerOrders();
+      }
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _isHydratingInitialOrder = false);
+      ZerpaiToast.error(context, 'Failed to load delivery challan: $e');
+    }
   }
 
   Future<void> _loadInitialOrder(String orderId) async {

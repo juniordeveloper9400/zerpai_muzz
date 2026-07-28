@@ -31,6 +31,10 @@ class OrgSettings {
   final String? country;
   final String? email;
 
+  /// Resolved from `state_id` server-side; what documents print.
+  final String? stateName;
+  final String? gstin;
+
   const OrgSettings({
     required this.id,
     required this.systemId,
@@ -60,6 +64,8 @@ class OrgSettings {
     this.phone,
     this.country,
     this.email,
+    this.stateName,
+    this.gstin,
   });
 
   factory OrgSettings.fromJson(Map<String, dynamic> json) => OrgSettings(
@@ -107,6 +113,8 @@ class OrgSettings {
         json['email']?.toString() ??
         json['company_email']?.toString() ??
         json['companyEmail']?.toString(),
+    stateName: json['state_name']?.toString(),
+    gstin: json['gstin']?.toString(),
   );
 
   /// Returns a copy with updated fields.
@@ -193,5 +201,27 @@ class OrgSettings {
       return null;
     }
     return parts.join(', ');
+  }
+
+  /// The organisation's own postal address, one entry per line, for document
+  /// letterheads (challans, invoices).
+  ///
+  /// This is deliberately NOT [resolvedPaymentStubAddress]: the payment stub
+  /// address is a separate address used on payment stubs, and it is stored as
+  /// a JSON blob rather than display text.
+  List<String> get letterheadAddressLines {
+    final cityLine = [
+      city?.trim() ?? '',
+      stateName?.trim() ?? '',
+      pincode?.trim() ?? '',
+    ].where((p) => p.isNotEmpty).join(' ');
+
+    return <String>[
+      attention?.trim() ?? '',
+      street?.trim() ?? '',
+      place?.trim() ?? '',
+      cityLine,
+      country?.trim() ?? '',
+    ].where((line) => line.isNotEmpty).toList();
   }
 }

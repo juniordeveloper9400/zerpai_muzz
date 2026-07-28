@@ -1,11 +1,14 @@
 import {
+  BadRequestException,
   Body,
   Controller,
   Get,
   Headers,
+  HttpCode,
   HttpStatus,
   Post,
   Req,
+  UnauthorizedException,
 } from "@nestjs/common";
 import { Request } from "express";
 import { AuthService } from "./auth.service";
@@ -30,6 +33,7 @@ export class AuthController {
   }
 
   @Post("login")
+  @HttpCode(HttpStatus.OK)
   async login(@Body() body: any) {
     const email = body?.email?.toString().trim().toLowerCase();
     const password = body?.password?.toString() ?? "";
@@ -48,25 +52,33 @@ export class AuthController {
     }
   }
 
+  // Refresh must answer with a real HTTP status: the client decides between
+  // "retry the original request" and "the refresh token is dead, force login"
+  // purely from 200 vs 400/401. An error object inside a 2xx envelope makes
+  // those two cases indistinguishable, so this endpoint throws instead.
   @Post("refresh")
+  @HttpCode(HttpStatus.OK)
   async refresh(@Body() body: any) {
     const refreshToken = body?.refresh_token?.toString() ?? "";
 
     if (!refreshToken) {
-      return {
-        statusCode: HttpStatus.BAD_REQUEST,
-        message: "refresh_token is required",
-      };
+      throw new BadRequestException("refresh_token is required");
     }
 
     try {
       return await this.authService.refreshToken(refreshToken);
     } catch (error: any) {
-      return this.toErrorResponse(error, HttpStatus.UNAUTHORIZED);
+      if (typeof error?.getStatus === "function") {
+        throw error;
+      }
+      throw new UnauthorizedException(
+        error?.message ?? "Unexpected auth error",
+      );
     }
   }
 
   @Post("logout")
+  @HttpCode(HttpStatus.OK)
   async logout(
     @Body() body: any,
     @Headers("authorization") authHeader?: string,
@@ -84,6 +96,7 @@ export class AuthController {
   }
 
   @Post("forgot-password")
+  @HttpCode(HttpStatus.OK)
   async forgotPassword(@Body() body: any) {
     const email = body?.email?.toString().trim().toLowerCase();
     const redirectTo = body?.redirect_to?.toString();
@@ -103,6 +116,7 @@ export class AuthController {
   }
 
   @Post("change-password")
+  @HttpCode(HttpStatus.OK)
   async changePassword(
     @Body() body: any,
     @Headers("authorization") authHeader?: string,
